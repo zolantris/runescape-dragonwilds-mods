@@ -183,37 +183,33 @@ function CombatEngine.PickWeightedMacroForElement(state, anchorCategory, activeS
     local requiredBase = requiredCat:gsub("_wand$", ""):gsub("_hold$", "")
     local candidates = {}
 
-    -- Priority 1: If a specific starting spell asset is active, match rules whose Stage 1 category matches
-    -- AND whose Stage 1 first step resolves to that exact starting spell asset.
-    if startSpellLower then
-        for _, m in ipairs(state.ParsedMacros) do
-            local mCat = GetMacroStartCategory(m)
-            local st1 = m.stages and m.stages[1]
-            local firstStep = st1 and st1.steps and st1.steps[1]
-            local resolvedFirst = firstStep and ConfigManager.ResolveStepEntry(state, st1, firstStep)
-            local resolvedShort = resolvedFirst and resolvedFirst.shortName and resolvedFirst.shortName:lower() or nil
-            local catMatches = (mCat == requiredCat) or (mCat == requiredBase)
-            if catMatches and resolvedShort and resolvedShort == startSpellLower and IsMacroAllowed(m) then
-                table.insert(candidates, m)
-            end
+    -- Priority 1: Exact element/category match on Stage 1 (e.g. "air" matches ALL "air@..." rules
+    -- regardless of which opener spell they start with, so weights are respected across all rules!).
+    for _, m in ipairs(state.ParsedMacros) do
+        local mCat = GetMacroStartCategory(m)
+        if mCat and mCat == requiredCat and IsMacroAllowed(m) then
+            table.insert(candidates, m)
         end
     end
 
-    -- Priority 2: Strict exact element/category match on Stage 1 (e.g. "water" matches ONLY "water@...")
-    if #candidates == 0 then
-        for _, m in ipairs(state.ParsedMacros) do
-            local mCat = GetMacroStartCategory(m)
-            if mCat and mCat == requiredCat and IsMacroAllowed(m) then
-                table.insert(candidates, m)
-            end
-        end
-    end
-
-    -- Priority 3: Same base element match (e.g. "water_wand" -> "water"), NEVER crossing into another element
+    -- Priority 2: Same base element match (e.g. "air_wand" -> "air"), NEVER crossing into another element
     if #candidates == 0 and requiredBase ~= requiredCat then
         for _, m in ipairs(state.ParsedMacros) do
             local mCat = GetMacroStartCategory(m)
             if mCat and mCat == requiredBase and IsMacroAllowed(m) then
+                table.insert(candidates, m)
+            end
+        end
+    end
+
+    -- Priority 3: Fallback match by exact starting spell asset if no category rule matched
+    if #candidates == 0 and startSpellLower then
+        for _, m in ipairs(state.ParsedMacros) do
+            local st1 = m.stages and m.stages[1]
+            local firstStep = st1 and st1.steps and st1.steps[1]
+            local resolvedFirst = firstStep and ConfigManager.ResolveStepEntry(state, st1, firstStep)
+            local resolvedShort = resolvedFirst and resolvedFirst.shortName and resolvedFirst.shortName:lower() or nil
+            if resolvedShort and resolvedShort == startSpellLower and IsMacroAllowed(m) then
                 table.insert(candidates, m)
             end
         end
@@ -290,20 +286,6 @@ function CombatEngine.IsSpellCastInFlight(state, pawn, combatMagic)
     if state and state.StepInFlight == true then
         return true, "step-in-flight"
     end
-    if combatMagic and combatMagic:IsValid() then
-        local hasActiveSpellActor = false
-        pcall(function()
-            if combatMagic.CurrentSpellActor and combatMagic.CurrentSpellActor:IsValid() then
-                hasActiveSpellActor = true
-            end
-        end)
-        if hasActiveSpellActor then
-            return true, "active-spell-actor"
-        end
-    end
-    if CombatEngine.GetActiveMontageObj(pawn) ~= nil then
-        return true, "active-montage"
-    end
     if state and type(state.ActiveTimelines) == "table" then
         for _, tl in ipairs(state.ActiveTimelines) do
             if type(tl) == "table" and tl.finished ~= true then
@@ -312,6 +294,31 @@ function CombatEngine.IsSpellCastInFlight(state, pawn, combatMagic)
                     return true, "active-timeline"
                 end
             end
+        end
+    end
+    -- Only treat CurrentSpellActor as blocking if it matches a spell triggered by ArcaneWilds
+    -- (never let vanilla basic wand/staff attacks outside the mod block combos or Quick-Cast).
+    if state and state.ModCastInFlightSpellObj and combatMagic and combatMagic:IsValid() then
+        local matchesModSpell = false
+        pcall(function()
+            local curActor = combatMagic.CurrentSpellActor
+            if curActor and curActor:IsValid() and curActor.Data and curActor.Data:IsValid() then
+                if curActor.Data == state.ModCastInFlightSpellObj then
+                    matchesModSpell = true
+                end
+            end
+        end)
+        if matchesModSpell then
+            return true, "active-mod-spell"
+        else
+            state.ModCastInFlightSpellObj = nil
+        end
+    end
+    -- Only treat an active montage as blocking if it is a mod-forced montage.
+    if state and state.LastForcedMontageObj then
+        local activeMontage = CombatEngine.GetActiveMontageObj(pawn)
+        if activeMontage and activeMontage == state.LastForcedMontageObj then
+            return true, "active-mod-montage"
         end
     end
     return false, nil
@@ -429,6 +436,7 @@ function CombatEngine.ResetAllState(config, state, combatMagic, pawn, debugLogFn
     state.PendingAnchorReturn = false
     state.StepInFlight = false
     state.InFlightSpellObj = nil
+    state.ModCastInFlightSpellObj = nil
     state.InFlightStartedTime = 0
     state.ActiveStageTargetSpeed = 1.0
     state.ActiveStageIsAirSmash = false
@@ -461,6 +469,7 @@ function CombatEngine.RestoreAnchorElementAndReset(config, state, combatMagic, d
     state.PendingAnchorReturn = false
     state.StepInFlight = false
     state.InFlightSpellObj = nil
+    state.ModCastInFlightSpellObj = nil
     state.ActiveStageTargetSpeed = 1.0
     state.ActiveStageIsAirSmash = false
     state.LastObservedChainedSpell = nil
@@ -633,6 +642,7 @@ function CombatEngine.TriggerSpellEntryForPlayer(config, state, pawn, entry, deb
         end
         local okSpec = TryTriggerSpecialAbility(pawn, entry.spellObj, debugLogFn)
         if okSpec then
+            state.ModCastInFlightSpellObj = entry.spellObj
             EquipmentRunes.ConsumeRunesForSpellEntry(config, state, pawn, entry, debugLogFn)
             if entry.isCustomSpell and entry.hasTimeline then
                 local rate = tonumber(entry.customOverrideSpeed) or tonumber(state.ActiveStageTargetSpeed) or 1.0
@@ -664,6 +674,7 @@ function CombatEngine.TriggerSpellEntryForPlayer(config, state, pawn, entry, deb
         end
         -- Already running on the serialized Game Thread via main.lua
         fireAbility()
+        state.ModCastInFlightSpellObj = entry.spellObj
         -- Apply stage play rate immediately on frame 0 via Montage_SetPlayRate (without squaring RateScale)
         local targetSpd = tonumber(entry.customOverrideSpeed) or tonumber(state.ActiveStageTargetSpeed) or 1.0
         if targetSpd ~= 1.0 then

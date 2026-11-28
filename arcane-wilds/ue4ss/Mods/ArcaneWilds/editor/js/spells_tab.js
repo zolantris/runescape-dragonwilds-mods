@@ -69,6 +69,24 @@ export class SpellsTab {
     return Object.keys(defaults).some((k) => k.toLowerCase() === lower);
   }
 
+  createSpellFromDefinition(suggestedName, spellDef) {
+    const uState = this.getUserSpellsState();
+    const spells = uState.spells;
+    let baseId = suggestedName || "ComboSpell";
+    let candidate = baseId;
+    let n = 1;
+    while (spells[candidate] || this.hasBuiltInId(candidate)) {
+      n++;
+      candidate = `${baseId}${n}`;
+    }
+    spells[candidate] = structuredClone(spellDef);
+    this.selectedId = candidate;
+    this.selectedLayer = "user";
+    this.onDirty();
+    this.render();
+    return candidate;
+  }
+
   createNewSpell(suggestedName = "") {
     const uState = this.getUserSpellsState();
     const spells = uState.spells;

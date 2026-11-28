@@ -286,6 +286,49 @@
         }
       ]
     },
+    "ElementalCataclysm": {
+      "enabled": true,
+      "displayName": "All 4 Elemental Finishers",
+      "description": "Four-element finisher combo packaged as a single custom spell: chains Air Slam -> Water Tsunami -> Earth Boulder -> Fire Explosion.",
+      "baseSpell": null,
+      "category": "Air",
+      "speed": 1.5,
+      "clamp": true,
+      "runeCost": {
+        "type": "air",
+        "count": 2
+      },
+      "timelineDuration": "auto",
+      "stepAdvanceAt": 2.55,
+      "cancelOnRelease": false,
+      "overlapPolicy": "replace",
+      "cues": [
+        {
+          "type": "spell",
+          "id": "air_slam",
+          "at": "@0.00",
+          "asset": "DA_Spell_Primary_Air_04"
+        },
+        {
+          "type": "spell",
+          "id": "water_tsunami",
+          "at": "@0.65",
+          "asset": "DA_Spell_Primary_Water_04"
+        },
+        {
+          "type": "spell",
+          "id": "earth_boulder",
+          "at": "@1.30",
+          "asset": "DA_Spell_Primary_Earth_04_NEW"
+        },
+        {
+          "type": "spell",
+          "id": "fire_explosion",
+          "at": "@1.95",
+          "asset": "DA_Spell_Primary_Fire_04"
+        }
+      ]
+    },
     "SaradominGodsword": {
       "enabled": false,
       "displayName": "Saradomin Godsword",

@@ -786,7 +786,7 @@ local function TickActiveMacro(now, pawn, combatMagic)
                 suppressStepReady = (elapsed >= 0.65)
             end
         end
-        local castCompleted = suppressStepReady or (not isSuppressStep and ((curActor == nil and elapsed >= 0.20) or (curActorData ~= nil and curActorData ~= State.InFlightSpellObj) or specialCastReady))
+        local castCompleted = suppressStepReady or (not isSuppressStep and ((curActor == nil and not stillPlayingMontage and elapsed >= 0.20) or (curActorData ~= nil and curActorData ~= State.InFlightSpellObj) or specialCastReady))
         local safetyTimeout = elapsed >= stepSafetyCap
         if castCompleted or safetyTimeout then
             if isSpecialInFlight then
