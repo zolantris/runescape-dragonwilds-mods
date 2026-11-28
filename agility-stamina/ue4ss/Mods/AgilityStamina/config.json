@@ -1,0 +1,8 @@
+{
+  "$schema": "./schemas/config.schema.json",
+  "enabled": true,
+  "stamina_per_level": 2.0,
+  "start_level": 1,
+  "max_bonus": null,
+  "debug": false
+}
