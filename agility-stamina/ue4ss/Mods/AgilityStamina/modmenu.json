@@ -1,0 +1,50 @@
+{
+  "schema": 1,
+  "mod": {
+    "id": "AgilityStamina",
+    "name": "Agility Stamina",
+    "author": "Community",
+    "version": "1.0.0",
+    "description": "Grants configurable runtime-only Max Stamina bonus based on your Agility skill level without modifying character save files."
+  },
+  "config": {
+    "file": "config.json",
+    "format": "json"
+  },
+  "settings": [
+    {
+      "key": "enabled",
+      "type": "toggle",
+      "label": "Enable Agility Stamina Bonus",
+      "description": "Toggle the runtime Agility max stamina bonus on or off.",
+      "default": true
+    },
+    {
+      "key": "stamina_per_level",
+      "type": "slider",
+      "label": "Bonus Max Stamina Per Level",
+      "description": "Extra Max Stamina granted for each Agility level above Start Level.",
+      "min": 0.0,
+      "max": 10.0,
+      "step": 0.5,
+      "default": 2.0
+    },
+    {
+      "key": "start_level",
+      "type": "slider",
+      "label": "Start Level (0 Bonus Baseline)",
+      "description": "Baseline Agility level that grants 0 bonus stamina (1 = level 2 starts giving bonus; 0 = level 1 also counts).",
+      "min": 0,
+      "max": 50,
+      "step": 1,
+      "default": 1
+    },
+    {
+      "key": "debug",
+      "type": "toggle",
+      "label": "Enable Debug Logging",
+      "description": "Log detailed diagnostic messages to UE4SS.log.",
+      "default": false
+    }
+  ]
+}
