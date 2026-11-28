@@ -132,6 +132,16 @@ T.Suite("StaminaScaler", function()
         T.AssertNear(StaminaScaler.CalculateBonus(1, cfgStart0), 2.0, 1e-6)
         T.AssertNear(StaminaScaler.CalculateBonus(10, cfgStart0), 20.0, 1e-6)
 
+        -- fractional stamina_per_level rounds up to whole numbers
+        local cfgFrac = { enabled = true, stamina_per_level = 0.5, start_level = 1, max_bonus = nil }
+        T.AssertEq(StaminaScaler.CalculateBonus(2, cfgFrac), 1)
+        T.AssertEq(StaminaScaler.CalculateBonus(3, cfgFrac), 1)
+        T.AssertEq(StaminaScaler.CalculateBonus(4, cfgFrac), 2)
+
+        local cfgFrac2 = { enabled = true, stamina_per_level = 1.5, start_level = 1, max_bonus = nil }
+        T.AssertEq(StaminaScaler.CalculateBonus(2, cfgFrac2), 2)
+        T.AssertEq(StaminaScaler.CalculateBonus(3, cfgFrac2), 3)
+
         -- max_bonus cap
         local cfgCapped = { enabled = true, stamina_per_level = 2.0, start_level = 1, max_bonus = 50.0 }
         T.AssertNear(StaminaScaler.CalculateBonus(99, cfgCapped), 50.0, 1e-6)

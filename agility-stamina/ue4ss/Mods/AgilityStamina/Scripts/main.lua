@@ -15,6 +15,18 @@ local CONFIG_PATH = modRoot .. "/config.json"
 local cfg, loadErr, warnings = ConfigLoader.Load(CONFIG_PATH)
 local state = StaminaScaler.NewState()
 
+local function readFileText(path)
+    local f = io.open(path, "r")
+    if not f then
+        return nil
+    end
+    local content = f:read("*a")
+    f:close()
+    return content
+end
+
+local lastConfigRaw = readFileText(CONFIG_PATH)
+
 local function logInfo(msg)
     print(LOG_PREFIX .. tostring(msg) .. "\n")
 end
@@ -114,3 +126,61 @@ end)
 
 -- Initial delayed pass (supports hot-reload while already in-game)
 scheduleRefresh("Startup", 1500)
+
+local function reloadConfigAndRefresh(reason)
+    local raw = readFileText(CONFIG_PATH)
+    if raw ~= nil and raw ~= lastConfigRaw then
+        lastConfigRaw = raw
+        local newCfg, err, newWarnings = ConfigLoader.Load(CONFIG_PATH)
+        if err then
+            logInfo("Config reload failed (keeping previous config): " .. tostring(err))
+            return
+        end
+        cfg = newCfg
+        for _, w in ipairs(newWarnings or {}) do
+            logInfo("Config warning: " .. tostring(w))
+        end
+        logInfo(string.format(
+            "Config reloaded (%s): enabled=%s, stamina_per_level=%.2f, start_level=%d, max_bonus=%s",
+            tostring(reason),
+            tostring(cfg.enabled),
+            cfg.stamina_per_level,
+            cfg.start_level,
+            tostring(cfg.max_bonus)
+        ))
+        refreshPlayer(reason)
+    end
+end
+
+-- Event-driven ModMenu reload (zero background polling):
+-- ModMenu flushes config.json when the Pause Menu / ModMenu closes.
+safeRegisterHook("/Script/Dominion.PauseMenuScreen:Resume", function()
+    if type(ExecuteWithDelay) == "function" then
+        ExecuteWithDelay(150, function()
+            if type(ExecuteInGameThread) == "function" then
+                ExecuteInGameThread(function() reloadConfigAndRefresh("PauseMenuResume") end)
+            else
+                reloadConfigAndRefresh("PauseMenuResume")
+            end
+        end)
+    else
+        reloadConfigAndRefresh("PauseMenuResume")
+    end
+end)
+
+safeRegisterHook("/Script/Engine.PlayerController:SetPause", function(_, bPauseParam)
+    local isPaused = bPauseParam and bPauseParam:get()
+    if isPaused == false then
+        if type(ExecuteWithDelay) == "function" then
+            ExecuteWithDelay(150, function()
+                if type(ExecuteInGameThread) == "function" then
+                    ExecuteInGameThread(function() reloadConfigAndRefresh("Unpause") end)
+                else
+                    reloadConfigAndRefresh("Unpause")
+                end
+            end)
+        else
+            reloadConfigAndRefresh("Unpause")
+        end
+    end
+end)

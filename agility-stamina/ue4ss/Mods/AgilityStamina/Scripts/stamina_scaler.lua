@@ -105,7 +105,7 @@ function StaminaScaler.CalculateBonus(agilityLevel, cfg)
         return 0
     end
 
-    local bonus = effectiveLevels * perLevel
+    local bonus = math.ceil(effectiveLevels * perLevel)
     if type(cfg.max_bonus) == "number" and bonus > cfg.max_bonus then
         bonus = cfg.max_bonus
     end
