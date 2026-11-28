@@ -6,7 +6,7 @@ param(
 )
 
 $ErrorActionPreference = "Stop"
-$repoRoot   = $PSScriptRoot
+$repoRoot = $PSScriptRoot
 $scriptsDir = Join-Path $repoRoot "scripts"
 
 function Get-RepoMods {
@@ -60,6 +60,53 @@ function Resolve-ModFolderName {
     return $trimmed
 }
 
+function Resolve-ModTargets {
+    param(
+        [hashtable]$Named,
+        [System.Collections.Generic.List[object]]$Positional,
+        [string]$DefaultMod = $null,
+        [string]$ExampleCommand = "build arcane-wilds"
+    )
+
+    $rawTargets = New-Object System.Collections.Generic.List[string]
+    if ($Named.ContainsKey("ModFolder")) {
+        foreach ($item in @($Named["ModFolder"])) {
+            if (-not [string]::IsNullOrWhiteSpace([string]$item)) {
+                $rawTargets.Add([string]$item)
+            }
+        }
+    }
+    foreach ($p in $Positional) {
+        if (-not [string]::IsNullOrWhiteSpace([string]$p)) {
+            $rawTargets.Add([string]$p)
+        }
+    }
+
+    if ($rawTargets.Count -eq 0) {
+        if ($DefaultMod) {
+            $rawTargets.Add($DefaultMod)
+        }
+        else {
+            throw "Missing mod name. Example: .\mod.ps1 $ExampleCommand"
+        }
+    }
+
+    $seen = New-Object System.Collections.Generic.HashSet[string]([System.StringComparer]::OrdinalIgnoreCase)
+    $resolved = New-Object System.Collections.Generic.List[string]
+    foreach ($t in $rawTargets) {
+        if ($t -ieq "all" -or $t -eq "*") {
+            foreach ($m in (Get-RepoMods)) {
+                if ($seen.Add($m.Folder)) { $resolved.Add($m.Folder) }
+            }
+        }
+        else {
+            $folder = Resolve-ModFolderName $t
+            if ($seen.Add($folder)) { $resolved.Add($folder) }
+        }
+    }
+    return @($resolved)
+}
+
 function Parse-CliArgs {
     param(
         [object[]]$RawArgs,
@@ -73,8 +120,8 @@ function Parse-CliArgs {
     $passSet = New-Object System.Collections.Generic.HashSet[string]([System.StringComparer]::OrdinalIgnoreCase)
     foreach ($p in $PassThroughFlags) { [void]$passSet.Add($p) }
 
-    $named       = @{}
-    $positional  = New-Object System.Collections.Generic.List[object]
+    $named = @{}
+    $positional = New-Object System.Collections.Generic.List[object]
     $passthrough = New-Object System.Collections.Generic.List[string]
 
     $i = 0
@@ -88,7 +135,7 @@ function Parse-CliArgs {
 
         if ($tok -is [string] -and $tok -match '^-([A-Za-z][A-Za-z0-9_-]*)(:?)$') {
             $paramName = $Matches[1]
-            $hasColon  = ($Matches[2] -eq ":")
+            $hasColon = ($Matches[2] -eq ":")
 
             if ($hasColon) {
                 if (($i + 1) -ge $RawArgs.Count) {
@@ -157,6 +204,9 @@ Commands:
   editor       <mod>   Launch the standalone Web/HTML Spell & Combo Editor GUI (aliases: gui, editor-dev)
                        Options: -Sandbox, -CleanSandbox, -SeedMockCatalog, -SmokeTest,
                                 -Deployed, -GameDir <path>, -UserDir <path>, -Port <n>, -NoBrowser
+  pr                   Create or update a GitHub PR with local Llama AI summary & risk table
+                       Options: --base <branch>, --target <branch>, -u / --update, --model <name>,
+                                --title <text>, --draft, --dry-run
   backup               Back up local RuneScape: Dragonwilds saves
   list                 List mods in this repo, versions, pak status, and local deploy status (aliases: ls, status)
                        Options: -GameDir <path>
@@ -195,9 +245,11 @@ switch ($cmd) {
         $parsed = Parse-CliArgs -RawArgs $RemainingArgs -SwitchNames @()
         $gameDir = if ($parsed.Named.ContainsKey("GameDir")) {
             [string]$parsed.Named["GameDir"]
-        } elseif ($env:RSDW_GAME_DIR) {
+        }
+        elseif ($env:RSDW_GAME_DIR) {
             $env:RSDW_GAME_DIR
-        } else {
+        }
+        else {
             "C:\steam\steamapps\common\RSDragonwilds"
         }
 
@@ -209,9 +261,11 @@ switch ($cmd) {
 
         $gameSub = if (Test-Path -LiteralPath (Join-Path $gameDir "RSDragonwilds\Binaries\Win64")) {
             Join-Path $gameDir "RSDragonwilds"
-        } elseif ((Split-Path -Leaf $gameDir) -ieq "RSDragonwilds" -and (Test-Path -LiteralPath (Join-Path $gameDir "Binaries\Win64"))) {
+        }
+        elseif ((Split-Path -Leaf $gameDir) -ieq "RSDragonwilds" -and (Test-Path -LiteralPath (Join-Path $gameDir "Binaries\Win64"))) {
             $gameDir
-        } else {
+        }
+        else {
             $null
         }
 
@@ -219,19 +273,24 @@ switch ($cmd) {
             $deployedStatus = "n/a (game dir not found)"
             if ($gameSub) {
                 $modDirPresent = Test-Path -LiteralPath (Join-Path $gameSub "Binaries\Win64\ue4ss\Mods\$($m.ModName)")
-                $pakPresent    = if ($m.PakName) {
+                $pakPresent = if ($m.PakName) {
                     Test-Path -LiteralPath (Join-Path $gameSub "Content\Paks\$($m.PakInstallFolder)\$($m.PakName).pak")
-                } else { $false }
+                }
+                else { $false }
 
                 if ($modDirPresent -and $pakPresent) {
                     $deployedStatus = "deployed (UE4SS + Pak)"
-                } elseif ($modDirPresent -and $m.PakName) {
+                }
+                elseif ($modDirPresent -and $m.PakName) {
                     $deployedStatus = "deployed (UE4SS only)"
-                } elseif ($modDirPresent) {
+                }
+                elseif ($modDirPresent) {
                     $deployedStatus = "deployed (UE4SS)"
-                } elseif ($pakPresent) {
+                }
+                elseif ($pakPresent) {
                     $deployedStatus = "partial (Pak only)"
-                } else {
+                }
+                else {
                     $deployedStatus = "not deployed"
                 }
             }
@@ -254,15 +313,13 @@ switch ($cmd) {
         $parsed = Parse-CliArgs -RawArgs $RemainingArgs -SwitchNames @(
             "SkipPak", "ForceRebuildPak", "Prod", "Production", "Verbose", "Debug"
         )
-        $params = $parsed.Named
-        if (-not $params.ContainsKey("ModFolder")) {
-            if ($parsed.Positional.Count -lt 1) {
-                throw "Missing mod name. Example: .\mod.ps1 build arcane-wilds"
-            }
-            $params["ModFolder"] = [string]$parsed.Positional[0]
+        $targets = Resolve-ModTargets -Named $parsed.Named -Positional $parsed.Positional -ExampleCommand "build arcane-wilds"
+        foreach ($modFolder in $targets) {
+            $params = @{}
+            foreach ($k in $parsed.Named.Keys) { $params[$k] = $parsed.Named[$k] }
+            $params["ModFolder"] = $modFolder
+            & (Join-Path $scriptsDir "build-mod.ps1") @params
         }
-        $params["ModFolder"] = Resolve-ModFolderName $params["ModFolder"]
-        & (Join-Path $scriptsDir "build-mod.ps1") @params
         return
     }
 
@@ -271,36 +328,32 @@ switch ($cmd) {
             "SkipPak", "ForceRebuildPak", "Prod", "Production", "WhatIf", "Confirm", "Verbose", "Debug"
         )
         $all = $parsed.Named
-        if (-not $all.ContainsKey("ModFolder")) {
-            if ($parsed.Positional.Count -lt 1) {
-                throw "Missing mod name. Example: .\mod.ps1 build-deploy arcane-wilds"
-            }
-            $all["ModFolder"] = [string]$parsed.Positional[0]
-        }
-        $modFolder = Resolve-ModFolderName $all["ModFolder"]
+        $targets = Resolve-ModTargets -Named $all -Positional $parsed.Positional -ExampleCommand "build-deploy arcane-wilds"
 
-        $buildKeys  = @("Version", "Channel", "Bump", "EngineDir", "SkipPak", "ForceRebuildPak", "Prod", "Production")
+        $buildKeys = @("Version", "Channel", "Bump", "EngineDir", "SkipPak", "ForceRebuildPak", "Prod", "Production")
         $deployKeys = @("GameDir", "Version", "Channel", "WhatIf", "Confirm")
 
-        $buildParams  = @{ ModFolder = $modFolder }
-        $deployParams = @{ ModFolder = $modFolder }
+        foreach ($modFolder in $targets) {
+            $buildParams = @{ ModFolder = $modFolder }
+            $deployParams = @{ ModFolder = $modFolder }
 
-        foreach ($k in $all.Keys) {
-            if ($k -ieq "ModFolder") { continue }
-            $matchedBuild  = @($buildKeys  | Where-Object { $_ -ieq $k })
-            $matchedDeploy = @($deployKeys | Where-Object { $_ -ieq $k })
-            if ($matchedBuild.Count -eq 0 -and $matchedDeploy.Count -eq 0) {
-                throw "Unknown option '-$k' for 'build-deploy'."
+            foreach ($k in $all.Keys) {
+                if ($k -ieq "ModFolder") { continue }
+                $matchedBuild = @($buildKeys  | Where-Object { $_ -ieq $k })
+                $matchedDeploy = @($deployKeys | Where-Object { $_ -ieq $k })
+                if ($matchedBuild.Count -eq 0 -and $matchedDeploy.Count -eq 0) {
+                    throw "Unknown option '-$k' for 'build-deploy'."
+                }
+                if ($matchedBuild.Count -gt 0) { $buildParams[$matchedBuild[0]] = $all[$k] }
+                if ($matchedDeploy.Count -gt 0) { $deployParams[$matchedDeploy[0]] = $all[$k] }
             }
-            if ($matchedBuild.Count -gt 0)  { $buildParams[$matchedBuild[0]]   = $all[$k] }
-            if ($matchedDeploy.Count -gt 0) { $deployParams[$matchedDeploy[0]] = $all[$k] }
-        }
-        if ($buildParams.ContainsKey("Bump") -and $deployParams.ContainsKey("Version")) {
-            $deployParams.Remove("Version")
-        }
+            if ($buildParams.ContainsKey("Bump") -and $deployParams.ContainsKey("Version")) {
+                $deployParams.Remove("Version")
+            }
 
-        & (Join-Path $scriptsDir "build-mod.ps1") @buildParams
-        & (Join-Path $scriptsDir "deploy-mod.ps1") @deployParams
+            & (Join-Path $scriptsDir "build-mod.ps1") @buildParams
+            & (Join-Path $scriptsDir "deploy-mod.ps1") @deployParams
+        }
         return
     }
 
@@ -308,15 +361,13 @@ switch ($cmd) {
         $parsed = Parse-CliArgs -RawArgs $RemainingArgs -SwitchNames @(
             "Wipe", "WhatIf", "Confirm", "Verbose", "Debug"
         )
-        $params = $parsed.Named
-        if (-not $params.ContainsKey("ModFolder")) {
-            if ($parsed.Positional.Count -lt 1) {
-                throw "Missing mod name. Example: .\mod.ps1 deploy arcane-wilds"
-            }
-            $params["ModFolder"] = [string]$parsed.Positional[0]
+        $targets = Resolve-ModTargets -Named $parsed.Named -Positional $parsed.Positional -ExampleCommand "deploy arcane-wilds"
+        foreach ($modFolder in $targets) {
+            $params = @{}
+            foreach ($k in $parsed.Named.Keys) { $params[$k] = $parsed.Named[$k] }
+            $params["ModFolder"] = $modFolder
+            & (Join-Path $scriptsDir "deploy-mod.ps1") @params
         }
-        $params["ModFolder"] = Resolve-ModFolderName $params["ModFolder"]
-        & (Join-Path $scriptsDir "deploy-mod.ps1") @params
         return
     }
 
@@ -324,16 +375,14 @@ switch ($cmd) {
         $parsed = Parse-CliArgs -RawArgs $RemainingArgs -SwitchNames @(
             "WhatIf", "Confirm", "Verbose", "Debug"
         )
-        $params = $parsed.Named
-        if (-not $params.ContainsKey("ModFolder")) {
-            if ($parsed.Positional.Count -lt 1) {
-                throw "Missing mod name. Example: .\mod.ps1 wipe arcane-wilds"
-            }
-            $params["ModFolder"] = [string]$parsed.Positional[0]
+        $targets = Resolve-ModTargets -Named $parsed.Named -Positional $parsed.Positional -ExampleCommand "wipe arcane-wilds"
+        foreach ($modFolder in $targets) {
+            $params = @{}
+            foreach ($k in $parsed.Named.Keys) { $params[$k] = $parsed.Named[$k] }
+            $params["ModFolder"] = $modFolder
+            $params["Wipe"] = $true
+            & (Join-Path $scriptsDir "deploy-mod.ps1") @params
         }
-        $params["ModFolder"] = Resolve-ModFolderName $params["ModFolder"]
-        $params["Wipe"] = $true
-        & (Join-Path $scriptsDir "deploy-mod.ps1") @params
         return
     }
 
@@ -352,7 +401,8 @@ switch ($cmd) {
         $extra = $parsed.PassThrough
         if ($extra.Count -gt 0) {
             & (Join-Path $scriptsDir "publish-release.ps1") @params @extra
-        } else {
+        }
+        else {
             & (Join-Path $scriptsDir "publish-release.ps1") @params
         }
         return
@@ -373,7 +423,8 @@ switch ($cmd) {
         $extra = $parsed.PassThrough
         if ($extra.Count -gt 0) {
             & (Join-Path $scriptsDir "publish-nexus.ps1") @params @extra
-        } else {
+        }
+        else {
             & (Join-Path $scriptsDir "publish-nexus.ps1") @params
         }
         return
@@ -411,16 +462,13 @@ switch ($cmd) {
 
     { $_ -in @("test", "t") } {
         $parsed = Parse-CliArgs -RawArgs $RemainingArgs -SwitchNames @("NoCoverage", "CoverageDetails", "Verbose", "Debug")
-        $params = $parsed.Named
-        if (-not $params.ContainsKey("ModFolder")) {
-            if ($parsed.Positional.Count -ge 1) {
-                $params["ModFolder"] = [string]$parsed.Positional[0]
-            } else {
-                $params["ModFolder"] = "arcane-wilds"
-            }
+        $targets = Resolve-ModTargets -Named $parsed.Named -Positional $parsed.Positional -DefaultMod "arcane-wilds" -ExampleCommand "test arcane-wilds"
+        foreach ($modFolder in $targets) {
+            $params = @{}
+            foreach ($k in $parsed.Named.Keys) { $params[$k] = $parsed.Named[$k] }
+            $params["ModFolder"] = $modFolder
+            & (Join-Path $scriptsDir "test-mod.ps1") @params
         }
-        $params["ModFolder"] = Resolve-ModFolderName $params["ModFolder"]
-        & (Join-Path $scriptsDir "test-mod.ps1") @params
         return
     }
 
@@ -432,12 +480,23 @@ switch ($cmd) {
         if (-not $params.ContainsKey("ModFolder")) {
             if ($parsed.Positional.Count -ge 1) {
                 $params["ModFolder"] = [string]$parsed.Positional[0]
-            } else {
+            }
+            else {
                 $params["ModFolder"] = "arcane-wilds"
             }
         }
         $params["ModFolder"] = Resolve-ModFolderName $params["ModFolder"]
         & (Join-Path $scriptsDir "dev-editor.ps1") @params
+        return
+    }
+
+    "pr" {
+        if ($RemainingArgs -and $RemainingArgs.Count -gt 0) {
+            $prArgs = @($RemainingArgs | Where-Object { $null -ne $_ } | ForEach-Object { [string]$_ })
+            & (Join-Path $scriptsDir "create-pr.ps1") @prArgs
+        } else {
+            & (Join-Path $scriptsDir "create-pr.ps1")
+        }
         return
     }
 
