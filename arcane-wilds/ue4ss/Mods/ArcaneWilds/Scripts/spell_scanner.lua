@@ -972,7 +972,7 @@ function SpellScanner.ScanAndPatchSpells(cfg, modVersion, detectedPath, nameMapB
     local outLines = {
         "=== Arcane Wilds v" .. tostring(modVersion) .. " Discovered Spells & Direct Asset Names ===",
         "Reference ANY friendly name from spell_names.txt OR exact DA_Spell_* / Montage name in combo_rules.txt!",
-        "Example: Water@wave,bolt:3.0 -> Fire@bolt,explosion,volcano,meteor:3.0 :5;",
+        "Example: Water@wave,bolt:3.0 -> Fire@bolt_1,bolt_2,burst:3.0 :5;",
         ""
     }
 

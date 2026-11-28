@@ -212,7 +212,7 @@ T.Suite("combo_rules + rule_parser + combat_engine", function()
         T.AssertContains(err, "missing 'stages' array or 'chain' string")
     end)
 
-    T.Test("Earth.boulder and Earth.slam resolve to DA_Spell_Primary_Earth_04_NEW", function()
+    T.Test("Earth.boulder resolves to DA_Spell_Primary_Earth_04_NEW and spell_names.txt has no duplicate aliases", function()
         local byCat, globalMap = LoadDefaultNameMaps()
         local raw = [[{
             "rules": [
@@ -231,7 +231,18 @@ T.Suite("combo_rules + rule_parser + combat_engine", function()
         T.AssertEq(#macros, 1)
         T.AssertEq(macros[1].stages[1].steps[4].assetName, "DA_Spell_Primary_Earth_04_NEW")
         T.AssertEq(byCat["earth"]["boulder"], "DA_Spell_Primary_Earth_04_NEW")
-        T.AssertEq(byCat["earth"]["slam"], "DA_Spell_Primary_Earth_04_NEW")
+
+        -- Ensure every asset in spell_names.txt has at most one alias (no duplicate synonyms)
+        local seenAssets = {}
+        for cat, entries in pairs(byCat) do
+            for alias, asset in pairs(entries) do
+                local key = asset:lower()
+                T.AssertNil(seenAssets[key], string.format(
+                    "duplicate alias for asset '%s': '%s.%s' conflicts with '%s'",
+                    asset, cat, alias, tostring(seenAssets[key])))
+                seenAssets[key] = cat .. "." .. alias
+            end
+        end
     end)
 
     T.Test("PickWeightedMacroForElement returns lockedInfo when element-matching rule is level-locked", function()
@@ -358,30 +369,51 @@ T.Suite("combo_rules + rule_parser + combat_engine", function()
         T.AssertTrue(blockedStep)
         T.AssertEq(reasonStep, "step-in-flight")
 
-        -- 2. Active CurrentSpellActor blocks
-        local busyMagic = Mock.MakeUObject("CombatMagicComponent_2", {
-            CurrentSpellActor = Mock.MakeUObject("BP_SpellActor_1"),
+        -- 2. Vanilla basic attack (CurrentSpellActor / montage NOT started by mod) must NOT block
+        local vanillaSpellData = Mock.MakeUObject("DA_Spell_Primary_Earth_Wand_01")
+        local vanillaSpellActor = Mock.MakeUObject("BP_SpellActor_Vanilla_1", { Data = vanillaSpellData })
+        local vanillaMagic = Mock.MakeUObject("CombatMagicComponent_2", {
+            CurrentSpellActor = vanillaSpellActor,
+        })
+        local vanillaMontage = Mock.MakeUObject("AM_Vanilla_Wand_01")
+        local vanillaAnimInst = Mock.MakeUObject("AnimInstance_Vanilla", {
+            GetCurrentActiveMontage = function() return vanillaMontage end,
+        })
+        local vanillaMesh = Mock.MakeUObject("SkeletalMeshComponent_Vanilla", {
+            GetAnimInstance = function() return vanillaAnimInst end,
+        })
+        local vanillaPawn = Mock.MakeUObject("BP_PlayerCharacter_Vanilla", { Mesh = vanillaMesh })
+        local blockedVanilla, reasonVanilla = CombatEngine.ShouldBlockForInFlightCast(
+            cfg, idleState, vanillaPawn, vanillaMagic, nil)
+        T.AssertFalse(blockedVanilla, "vanilla basic attack must NOT block combos or Quick-Cast")
+        T.AssertNil(reasonVanilla)
+
+        -- 3. Mod-initiated spell actor blocks when Data matches ModCastInFlightSpellObj
+        local modSpellData = Mock.MakeUObject("DA_Spell_Primary_Fire_03")
+        local modSpellActor = Mock.MakeUObject("BP_SpellActor_Mod_1", { Data = modSpellData })
+        local modMagic = Mock.MakeUObject("CombatMagicComponent_3", {
+            CurrentSpellActor = modSpellActor,
         })
         local blockedActor, reasonActor = CombatEngine.ShouldBlockForInFlightCast(
-            cfg, idleState, idlePawn, busyMagic, nil)
+            cfg, { ModCastInFlightSpellObj = modSpellData }, idlePawn, modMagic, nil)
         T.AssertTrue(blockedActor)
-        T.AssertEq(reasonActor, "active-spell-actor")
+        T.AssertEq(reasonActor, "active-mod-spell")
 
-        -- 3. Active montage blocks
-        local activeMontage = Mock.MakeUObject("AM_Spell_Cast")
-        local animInst = Mock.MakeUObject("AnimInstance_1", {
-            GetCurrentActiveMontage = function() return activeMontage end,
+        -- 4. Mod-forced montage blocks when active montage matches LastForcedMontageObj
+        local modMontage = Mock.MakeUObject("AM_Mod_Custom_Cast")
+        local modAnimInst = Mock.MakeUObject("AnimInstance_Mod", {
+            GetCurrentActiveMontage = function() return modMontage end,
         })
-        local mesh = Mock.MakeUObject("SkeletalMeshComponent_1", {
-            GetAnimInstance = function() return animInst end,
+        local modMesh = Mock.MakeUObject("SkeletalMeshComponent_Mod", {
+            GetAnimInstance = function() return modAnimInst end,
         })
-        local busyPawn = Mock.MakeUObject("BP_PlayerCharacter_C_2", { Mesh = mesh })
+        local modPawn = Mock.MakeUObject("BP_PlayerCharacter_Mod", { Mesh = modMesh })
         local blockedMontage, reasonMontage = CombatEngine.ShouldBlockForInFlightCast(
-            cfg, idleState, busyPawn, idleMagic, nil)
+            cfg, { LastForcedMontageObj = modMontage }, modPawn, idleMagic, nil)
         T.AssertTrue(blockedMontage)
-        T.AssertEq(reasonMontage, "active-montage")
+        T.AssertEq(reasonMontage, "active-mod-montage")
 
-        -- 4. Active non-parallel timeline blocks; parallel/finished timelines do not
+        -- 5. Active non-parallel timeline blocks; parallel/finished timelines do not
         local blockedTl, reasonTl = CombatEngine.ShouldBlockForInFlightCast(
             cfg, { ActiveTimelines = { { finished = false, overlapPolicy = "replace" } } }, idlePawn, idleMagic, nil)
         T.AssertTrue(blockedTl)
@@ -392,16 +424,16 @@ T.Suite("combo_rules + rule_parser + combat_engine", function()
             idlePawn, idleMagic, nil)
         T.AssertFalse(blockedParallel)
 
-        -- 5. Parallel-policy entry bypasses block even during an active cast
+        -- 6. Parallel-policy entry bypasses block even during an active mod cast
         local parallelEntry = {
             isCustomSpell = true,
             hasTimeline = true,
             timeline = { overlapPolicy = "parallel" },
         }
-        T.AssertFalse(CombatEngine.ShouldBlockForInFlightCast(cfg, { StepInFlight = true }, busyPawn, busyMagic, parallelEntry))
+        T.AssertFalse(CombatEngine.ShouldBlockForInFlightCast(cfg, { StepInFlight = true }, modPawn, modMagic, parallelEntry))
 
-        -- 6. Feature flag off disables the guard completely
+        -- 7. Feature flag off disables the guard completely
         local cfgOff = { PreventAbilityCanceling = false }
-        T.AssertFalse(CombatEngine.ShouldBlockForInFlightCast(cfgOff, { StepInFlight = true }, busyPawn, busyMagic, nil))
+        T.AssertFalse(CombatEngine.ShouldBlockForInFlightCast(cfgOff, { StepInFlight = true }, modPawn, modMagic, nil))
     end)
 end)
