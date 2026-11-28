@@ -8,6 +8,7 @@ _Summary of changes will be generated here._
 _No risks identified._
 <!-- AI:RISKS:END -->
 
+<!--
 ## Testing
-- [ ] Ran `.\mod.ps1 test arcane-wilds` (if applicable)
-- [ ] Verified changes manually
+Automated tests and validation run in CI. Note any additional manual or in-game verification done here if applicable.
+-->
