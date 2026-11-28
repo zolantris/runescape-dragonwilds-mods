@@ -190,6 +190,42 @@
           "speed": 1.6
         }
       ]
+    },
+    {
+      "id": "default.all_four_finishers",
+      "name": "All 4 Elemental Finishers",
+      "enabled": false,
+      "weight": 5,
+      "stages": [
+        {
+          "category": "Air",
+          "spells": [
+            "slam"
+          ],
+          "speed": 1.5
+        },
+        {
+          "category": "Water",
+          "spells": [
+            "tsunami"
+          ],
+          "speed": 1.5
+        },
+        {
+          "category": "Earth",
+          "spells": [
+            "boulder"
+          ],
+          "speed": 1.5
+        },
+        {
+          "category": "Fire",
+          "spells": [
+            "explosion"
+          ],
+          "speed": 1.5
+        }
+      ]
     }
   ]
 }

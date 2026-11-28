@@ -436,4 +436,58 @@ T.Suite("combo_rules + rule_parser + combat_engine", function()
         local cfgOff = { PreventAbilityCanceling = false }
         T.AssertFalse(CombatEngine.ShouldBlockForInFlightCast(cfgOff, { StepInFlight = true }, modPawn, modMagic, nil))
     end)
+
+    T.Test("PickWeightedMacroForElement respects weights across all rules of the same element regardless of opener spell", function()
+        Mock.Reset()
+        local byCat, globalMap = LoadDefaultNameMaps()
+        local raw = [[{
+            "rules": [
+                {
+                    "name": "Air Opener -> Air Blast",
+                    "enabled": true,
+                    "weight": 5,
+                    "stages": [
+                        { "category": "Air", "spells": ["bolt", "gust"], "speed": 2.2 }
+                    ]
+                },
+                {
+                    "name": "All 4 Elemental Finishers",
+                    "enabled": true,
+                    "weight": 5,
+                    "stages": [
+                        { "category": "Air", "spells": ["slam"], "speed": 1.5 },
+                        { "category": "Water", "spells": ["tsunami"], "speed": 1.5 }
+                    ]
+                }
+            ]
+        }]]
+        local macros, err = RuleParser.ParseWeightedMacros(raw, byCat, globalMap, {})
+        T.AssertNil(err)
+        local air01 = { shortName = "DA_Spell_Primary_Air_01", spellObj = Mock.MakeUObject("DA_Spell_Primary_Air_01"), categoryTag = "Air" }
+        local air04 = { shortName = "DA_Spell_Primary_Air_04", spellObj = Mock.MakeUObject("DA_Spell_Primary_Air_04"), categoryTag = "Air" }
+        local state = {
+            ParsedMacros = macros,
+            SpellRegistry = {
+                ["da_spell_primary_air_01"] = air01,
+                ["da_spell_primary_air_04"] = air04,
+            },
+            SpellChains = {},
+        }
+        local origRandom = math.random
+        local ok, testErr = pcall(function()
+            -- Roll 0.1 -> should pick rule #1 (weight 5 / 10)
+            math.random = function() return 0.1 end
+            local m1 = CombatEngine.PickWeightedMacroForElement(state, "air", "DA_Spell_Primary_Air_01")
+            T.AssertNotNil(m1)
+            T.AssertEq(m1.name, "Air Opener -> Air Blast")
+
+            -- Roll 0.9 -> MUST pick rule #2 (must NOT be starved by rule #1 starting with Air_01!)
+            math.random = function() return 0.9 end
+            local m2 = CombatEngine.PickWeightedMacroForElement(state, "air", "DA_Spell_Primary_Air_01")
+            T.AssertNotNil(m2)
+            T.AssertEq(m2.name, "All 4 Elemental Finishers")
+        end)
+        math.random = origRandom
+        if not ok then error(testErr) end
+    end)
 end)

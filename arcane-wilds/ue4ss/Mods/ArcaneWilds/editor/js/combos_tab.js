@@ -50,6 +50,88 @@ export function cleanRuleForSave(rule) {
   return out;
 }
 
+export function buildCustomSpellFromCombo(rule, catalogStore) {
+  const rawName = String(rule?.name || "ComboSpell").trim();
+  const baseId = rawName
+    .replace(/[^A-Za-z0-9]+/g, " ")
+    .trim()
+    .split(/\s+/)
+    .map((w) => w.charAt(0).toUpperCase() + w.slice(1))
+    .join("") || "ComboSpell";
+
+  const catalogSpells = catalogStore?.catalog?.spells || [];
+  const resolveTokenToAsset = (token, category) => {
+    const clean = String(token || "").trim();
+    if (!clean) return null;
+    const cleanLower = clean.toLowerCase();
+    const catLower = String(category || "").trim().toLowerCase();
+    // Prefer exact category + alias match in detected catalog
+    if (catLower) {
+      for (const sp of catalogSpells) {
+        if (String(sp.category || "").toLowerCase() === catLower) {
+          if (Array.isArray(sp.aliases) && sp.aliases.some((a) => String(a).toLowerCase() === cleanLower)) {
+            return sp.shortName || clean;
+          }
+        }
+      }
+    }
+    // Fallback: exact shortName match in detected catalog
+    for (const sp of catalogSpells) {
+      if (String(sp.shortName || "").toLowerCase() === cleanLower) {
+        return sp.shortName;
+      }
+    }
+    return clean;
+  };
+
+  const stages = normalizeStages(rule);
+  const cues = [];
+  let cursor = 0.0;
+  let firstCategory = "Air";
+  for (let sIdx = 0; sIdx < stages.length; sIdx++) {
+    const st = stages[sIdx];
+    if (sIdx === 0 && st.category) {
+      firstCategory = st.category;
+    }
+    const speed = Math.max(0.25, Number(st.speed) || 1.0);
+    const stepSpacing = Math.round((0.65 / speed) * 100) / 100;
+    const spList = Array.isArray(st.spells) ? st.spells : [];
+    for (const tok of spList) {
+      const asset = resolveTokenToAsset(tok, st.category);
+      if (!asset) continue;
+      cues.push({
+        at: Math.round(cursor * 100) / 100,
+        type: "spell",
+        asset,
+        speed,
+      });
+      cursor += Math.max(0.2, stepSpacing);
+    }
+  }
+
+  const totalDur = Math.round(Math.max(0.4, cursor) * 100) / 100;
+  return {
+    suggestedId: baseId,
+    spellDef: {
+      enabled: true,
+      displayName: rawName || baseId,
+      description: `Created from combo "${rawName || baseId}" (${cues.length} spell step(s)).`,
+      category: firstCategory,
+      baseSpell: null,
+      speed: 1.0,
+      clamp: true,
+      requiredMagicLevel: 0,
+      scaleWithStaff: true,
+      damageScaling: "full",
+      suppressBaseSpell: true,
+      timelineDuration: "auto",
+      overlapPolicy: "replace",
+      stepAdvanceAt: totalDur,
+      cues,
+    },
+  };
+}
+
 export class CombosTab {
   constructor({
     containerEl,
@@ -60,6 +142,7 @@ export class CombosTab {
     getUserCombosState,
     onDirty,
     onCreateCustomSpell,
+    onConvertComboToSpell,
   }) {
     this.containerEl = containerEl;
     this.searchInputEl = searchInputEl;
@@ -69,6 +152,7 @@ export class CombosTab {
     this.getUserCombosState = getUserCombosState;
     this.onDirty = onDirty;
     this.onCreateCustomSpell = onCreateCustomSpell;
+    this.onConvertComboToSpell = onConvertComboToSpell;
     this.expandedIndex = null;
     this.filterText = "";
 
@@ -239,6 +323,12 @@ export class CombosTab {
         this.onDirty();
         this.render();
       });
+      const toSpellBtn = makeBtn("Create Custom Spell", "btn-secondary btn-sm", () => {
+        if (typeof this.onConvertComboToSpell === "function") {
+          this.onConvertComboToSpell(rule);
+        }
+      });
+      toSpellBtn.title = "Convert this entire combo into a reusable Custom Spell timeline";
       const delBtn = makeBtn("Delete", "btn-danger btn-sm", () => {
         rules.splice(idx, 1);
         if (this.expandedIndex === idx) this.expandedIndex = null;
@@ -247,7 +337,7 @@ export class CombosTab {
         this.render();
       });
 
-      actionsCol.append(editBtn, upBtn, downBtn, dupBtn, delBtn);
+      actionsCol.append(editBtn, toSpellBtn, upBtn, downBtn, dupBtn, delBtn);
       topRow.append(leftGroup, actionsCol);
       header.append(topRow, flowCol);
       row.appendChild(header);
@@ -351,6 +441,11 @@ export class CombosTab {
 
         const actionsCol = document.createElement("div");
         actionsCol.className = "combo-row-actions";
+        actionsCol.appendChild(makeBtn("Create Custom Spell", "btn-secondary btn-sm", () => {
+          if (typeof this.onConvertComboToSpell === "function") {
+            this.onConvertComboToSpell(defRule);
+          }
+        }));
         actionsCol.appendChild(makeBtn("Clone to My Combos", "btn-secondary btn-sm", () => {
           this.cloneDefaultToUser(defRule);
         }));

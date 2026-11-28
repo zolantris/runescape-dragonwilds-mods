@@ -1,7 +1,7 @@
 // Arcane Wilds - Main Web GUI Controller (Two-Layer: Immutable Mod Defaults + Persistent User Profile)
 
 import { CatalogStore } from "./catalog_store.js";
-import { CombosTab, cleanRuleForSave } from "./combos_tab.js";
+import { CombosTab, cleanRuleForSave, buildCustomSpellFromCombo } from "./combos_tab.js";
 import { SpellsTab } from "./spells_tab.js";
 import { QuickCastTab } from "./quickcast_tab.js";
 import { ImportModal } from "./io_modal.js";
@@ -147,6 +147,12 @@ const combosTab = new CombosTab({
     switchTab("spells");
     toast(`Created '${newId}' in My Custom Spells — customize it and switch back to Combos!`, "success");
     if (typeof onCreatedCb === "function") onCreatedCb(newId);
+  },
+  onConvertComboToSpell: (rule) => {
+    const { suggestedId, spellDef } = buildCustomSpellFromCombo(rule, catalogStore);
+    const newId = spellsTab.createSpellFromDefinition(suggestedId, spellDef);
+    switchTab("spells");
+    toast(`Created custom spell '${newId}' from combo '${rule?.name || suggestedId}' (${spellDef.cues.length} step(s))!`, "success");
   },
 });
 
