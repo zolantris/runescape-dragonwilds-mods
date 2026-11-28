@@ -62,7 +62,7 @@ Run everything from the repo root through the unified **[`mod.ps1`](../mod.ps1)*
 | **`update-changelog.ps1`** | Updates the `# Title` version header and injects folder-scoped Git commits into the `<!-- CHANGELOG:START -->` ... `<!-- CHANGELOG:END -->` block of `<ModFolder>/README.md`. | `-ModFolder` *(required)*, `-Version`, `-MaxCommits` *(default: `50`)* |
 | **`publish-release.ps1`** | Updates `<ModFolder>/README.md` changelog via `update-changelog.ps1`, builds the release archive, commits & pushes updated release metadata (`README.md` / `version.json`), creates an annotated Git tag (`<ModName>-v<Version>`), pushes the tag, and publishes a GitHub Release with the `.zip` asset and extracted changelog notes via `gh`. Bails out if the tag/release already exists unless `--force-update` is passed. | `-ModFolder` *(required)*, `-Version`, `-Channel`, `--force-update` (`-ForceUpdate`), `--dry-run` (`-DryRun`), `-SkipBuild` |
 | **`publish-nexus.ps1`** | Reads `<ModFolder>/nexus.json` and `<ModFolder>/version.json`, optionally builds the archive, extracts the version's changelog from `<ModFolder>/README.md`, and uploads a new file version to Nexus Mods via the v3 Upload API using `$env:NEXUSMODS_API_KEY`. | `-ModFolder` *(required)*, `-Version`, `-Channel`, `-Category`, `-ArchivePath`, `-NotesFile`, `-ApiKey`, `--dry-run` (`-DryRun`), `-SkipBuild`, `-NoArchiveOld`, `-NoUpdateModVersion` |
-| **`create-pr.ps1`** | Creates or updates a GitHub PR via `gh` CLI using a local Ollama model (default: `qwen3-coder:30b`) to summarize `origin/<base>...origin/<target>` into `.github/pull_request_template.md`'s **Description** and color-coded **Risks** sections. Pushes the current branch first when summarizing it; `-u`/`--update` surgically updates only Description and Risks. | `--base`, `--target`, `-u` / `--update`, `--model`, `--title`, `--draft`, `--dry-run` |
+| **`create-pr.ps1`** | Creates or updates a GitHub PR via `gh` CLI using a local Ollama model (default: `qwen3-coder:30b`) to summarize `origin/<base>...origin/<target>` into `.github/pull_request_template.md`'s **Description** and color-coded **Risks** sections. Pushes the current branch first when summarizing it; `-u`/`--update` surgically updates only Description and Risks; `--skip-summary` skips Ollama and just pushes + creates the PR from the template. | `--base`, `--target`, `-u` / `--update`, `--model`, `--title`, `--draft`, `--skip-summary`, `--dry-run` |
 | **`auto-backup-saves.ps1`** | Local utility script for backing up *RuneScape: Dragonwilds* character and world save files. | *(Run directly via PowerShell)* |
 
 ---
@@ -116,8 +116,11 @@ Requires the [GitHub CLI (`gh`)](https://cli.github.com/) (`winget install --id 
 ### 6. Create or Update a GitHub PR with Local AI (`.\mod.ps1 pr`)
 Requires [GitHub CLI (`gh`)](https://cli.github.com/) (`gh auth login`) and [Ollama](https://ollama.com/) running locally:
 ```powershell
-# Create a PR for the current branch against main (pushes current branch first)
+# Create a PR for the current branch against main (pushes current branch & auto-summarizes)
 .\mod.ps1 pr
+
+# Push and create a PR using the template without running Ollama
+.\mod.ps1 pr --skip-summary
 
 # Update ONLY Description and Risks on the existing PR for the current branch
 .\mod.ps1 pr -u

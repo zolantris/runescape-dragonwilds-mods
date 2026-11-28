@@ -1,4 +1,4 @@
-<#
+﻿<#
 .SYNOPSIS
 Creates or updates a GitHub Pull Request with AI-generated Description and Risks using a local Ollama Llama model.
 
@@ -44,6 +44,7 @@ Options:
   --model <name>       Local Ollama model (default: qwen3-coder:30b or `$env:PR_AI_MODEL)
   --title <text>       Explicit PR title (create mode only)
   --draft              Create PR as a draft (create mode only)
+  --skip-summary       Skip Ollama AI summarization; just push and create PR from template
   --dry-run            Print generated Description & Risks without creating/updating PR
   -h, --help           Show this help message
 "@ | Write-Host
@@ -57,10 +58,11 @@ function Parse-PrCliArgs {
         Target = $null
         Update = $false
         Model  = $script:DefaultModel
-        Title  = $null
-        Draft  = $false
-        DryRun = $false
-        Help   = $false
+        Title       = $null
+        Draft       = $false
+        SkipSummary = $false
+        DryRun      = $false
+        Help        = $false
     }
 
     $i = 0
@@ -81,6 +83,10 @@ function Parse-PrCliArgs {
             }
             '^(--draft|-Draft)$' {
                 $opts.Draft = $true
+                $i++
+            }
+            '^(--skip-summary|-SkipSummary)$' {
+                $opts.SkipSummary = $true
                 $i++
             }
             '^(--dry-run|-DryRun)$' {
@@ -361,18 +367,39 @@ Diff:
 $DiffPatch
 "@
 
+    $jsonSchema = @{
+        type       = "object"
+        properties = @{
+            description = @{ type = "string" }
+            risks       = @{
+                type  = "array"
+                items = @{
+                    type       = "object"
+                    properties = @{
+                        description = @{ type = "string" }
+                        type        = @{ type = "string" }
+                        level       = @{ type = "string"; enum = @("High", "Medium", "Low") }
+                    }
+                    required   = @("description", "type", "level")
+                }
+            }
+        }
+        required   = @("description", "risks")
+    }
+
     $body = @{
         model    = $ModelName
         stream   = $false
-        format   = "json"
+        format   = $jsonSchema
         options  = @{
             temperature = 0.2
+            num_ctx     = 32768
         }
         messages = @(
             @{ role = "system"; content = $systemPrompt }
             @{ role = "user";   content = $userPrompt }
         )
-    } | ConvertTo-Json -Depth 6
+    } | ConvertTo-Json -Depth 10
 
     Write-Host "Summarizing diff with local Ollama model '$ModelName'..." -ForegroundColor Cyan
     $resp = Invoke-RestMethod `
@@ -399,11 +426,10 @@ $DiffPatch
         throw "Failed to parse JSON from Ollama response: $($_.Exception.Message)`nRaw response:`n$rawContent"
     }
 
-    $desc = if ($parsed.PSObject.Properties['description'] -and -not [string]::IsNullOrWhiteSpace([string]$parsed.description)) {
-        ([string]$parsed.description).Trim()
-    } else {
-        "Summary unavailable."
+    if (-not $parsed.PSObject.Properties['description'] -or [string]::IsNullOrWhiteSpace([string]$parsed.description)) {
+        throw "Ollama response did not include a non-empty 'description' field.`nRaw response:`n$rawContent"
     }
+    $desc = ([string]$parsed.description).Trim()
 
     $risks = @()
     if ($parsed.PSObject.Properties['risks'] -and $null -ne $parsed.risks) {
@@ -489,7 +515,13 @@ function Invoke-CreatePrMain {
         }
     }
 
-    Test-OllamaModelAvailable -ModelName $opts.Model
+    if ($opts.SkipSummary -and $opts.Update) {
+        throw "Cannot combine --skip-summary with -u/--update (update mode only updates AI-generated Description and Risks)."
+    }
+
+    if (-not $opts.SkipSummary) {
+        Test-OllamaModelAvailable -ModelName $opts.Model
+    }
 
     # Resolve current branch and target branch
     $currentBranch = (Invoke-Git -GitArgs @("rev-parse", "--abbrev-ref", "HEAD")).Output.Trim()
@@ -527,27 +559,35 @@ function Invoke-CreatePrMain {
         throw "No commits found on origin/$targetBranch ahead of origin/$baseBranch."
     }
 
-    $diffStat = (Invoke-Git -GitArgs @("diff", "--stat", "origin/$baseBranch...origin/$targetBranch")).Output.Trim()
-    $diffPatch = Get-FilteredRemoteDiff -BaseBranch $baseBranch -TargetBranch $targetBranch
+    $summary = $null
+    $risksMarkdown = $null
+    if (-not $opts.SkipSummary) {
+        $diffStat = (Invoke-Git -GitArgs @("diff", "--stat", "origin/$baseBranch...origin/$targetBranch")).Output.Trim()
+        $diffPatch = Get-FilteredRemoteDiff -BaseBranch $baseBranch -TargetBranch $targetBranch
 
-    # Run local Ollama summarization
-    $summary = Invoke-OllamaPrSummary `
-        -ModelName $opts.Model `
-        -BaseBranch $baseBranch `
-        -TargetBranch $targetBranch `
-        -CommitLog ($commitLines -join "`n") `
-        -DiffStat $diffStat `
-        -DiffPatch $diffPatch
+        # Run local Ollama summarization
+        $summary = Invoke-OllamaPrSummary `
+            -ModelName $opts.Model `
+            -BaseBranch $baseBranch `
+            -TargetBranch $targetBranch `
+            -CommitLog ($commitLines -join "`n") `
+            -DiffStat $diffStat `
+            -DiffPatch $diffPatch
 
-    $risksMarkdown = Format-RisksMarkdown -Risks $summary.Risks
+        $risksMarkdown = Format-RisksMarkdown -Risks $summary.Risks
+    }
 
     if ($opts.DryRun) {
         Write-Host "`n--- DRY RUN OUTPUT ---" -ForegroundColor Yellow
         Write-Host "Base:   origin/$baseBranch"
         Write-Host "Target: origin/$targetBranch"
         Write-Host "Mode:   $(if ($opts.Update) { 'Update' } else { 'Create' })"
-        Write-Host "`n## Description`n$($summary.Description)"
-        Write-Host "`n## Risks`n$risksMarkdown"
+        if ($opts.SkipSummary) {
+            Write-Host "Summary: Skipped (--skip-summary; PR will use .github/pull_request_template.md as-is)"
+        } else {
+            Write-Host "`n## Description`n$($summary.Description)"
+            Write-Host "`n## Risks`n$risksMarkdown"
+        }
         Write-Host "`n--- END DRY RUN ---" -ForegroundColor Yellow
         return
     }
@@ -584,10 +624,14 @@ function Invoke-CreatePrMain {
                 "## Description`n<!-- AI:DESCRIPTION:START -->`n<!-- AI:DESCRIPTION:END -->`n`n## Risks`n<!-- AI:RISKS:START -->`n<!-- AI:RISKS:END -->`n"
             }
 
-            $prBody = Update-PrBodySections `
-                -ExistingBody $templateBody `
-                -DescriptionMarkdown $summary.Description `
-                -RisksMarkdown $risksMarkdown
+            $prBody = if ($opts.SkipSummary) {
+                $templateBody
+            } else {
+                Update-PrBodySections `
+                    -ExistingBody $templateBody `
+                    -DescriptionMarkdown $summary.Description `
+                    -RisksMarkdown $risksMarkdown
+            }
 
             Write-Utf8NoBom -Path $tempBodyFile -Content $prBody
 
