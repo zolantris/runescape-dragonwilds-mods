@@ -658,7 +658,8 @@ T.Suite("equipment_runes coverage", function()
             state.LastKnownEquippedElement = "Earth"
             T.AssertEq(EquipmentRunes.DetectEquippedCategory(pawnNoLoadout, nil, state, logFn), "Earth")
 
-            -- ResolveLoadoutComponent fallback via FindFirstOf("DominionPlayerController") and FindFirstOf("LoadoutComponent")
+            -- ResolveLoadoutComponent fallback via FindFirstOf("LoadoutComponent")
+            pawnNoLoadout.PlayerEquipmentComponent = eqComp
             Mock.RegisterClassInstance("LoadoutComponent", loadout)
             T.AssertEq(EquipmentRunes.DetectEquippedCategory(pawnNoLoadout, nil, state, logFn), "Fire")
         end)
@@ -1220,10 +1221,12 @@ T.Suite("combat_engine coverage", function()
         state.SpellRegistry["da_spell_primary_fire_02"] = {
             shortName = "DA_Spell_Primary_Fire_02", spellObj = sp2, prevSpellObj = sp1, montageObj = m1, categoryTag = "Fire"
         }
+        state.DiscoveredLookup["da_spell_primary_fire_01"] = "DA_Spell_Primary_Fire_01"
+        state.DiscoveredLookup["da_spell_primary_fire_02"] = "DA_Spell_Primary_Fire_02"
         state.SpellRegistry["da_spell_primary_air_04"] = {
             shortName = "DA_Spell_Primary_Air_04", montageObj = m2, isSmash = true, categoryTag = "Air"
         }
-        state.SpellChains["fire"] = { stepNames = { [0] = "DA_Spell_Primary_Fire_01" }, montages = { [0] = m1 } }
+        state.SpellChains["fire"] = { stepNames = { [0] = "DA_Spell_Primary_Fire_01", [1] = "DA_Spell_Primary_Fire_02" }, montages = { [0] = m1 } }
         state.SpellChains["custommod"] = { stepNames = { [0] = "DA_Mod_01" } }
 
         -- ResolveClosestElementSpellAndCategory
@@ -1249,13 +1252,9 @@ T.Suite("combat_engine coverage", function()
         local logFn = function(m) table.insert(logs, m) end
         local cfg = { DebugMode = true, BonusSpeedVariancePct = 0 }
         state.LastKnownEquippedElement = "Fire"
-        state.ActiveMacro = {
-            raw = "Fire@1,2 -> Fire@1",
-            stages = {
-                { elementLower = "fire", speed = 1.5, steps = { { token = "DA_Spell_Primary_Fire_01" }, { token = "DA_Spell_Primary_Fire_02" } } },
-                { elementLower = "fire", speed = 1.2, steps = { { token = "DA_Spell_Primary_Fire_01" } } },
-            }
-        }
+        local RuleParser = require("rule_parser")
+        local parsed = RuleParser.ParseWeightedMacros("Fire@DA_Spell_Primary_Fire_01,DA_Spell_Primary_Fire_02:1.5 -> Fire@DA_Spell_Primary_Fire_01:1.2 :1;", {}, {}, state.DiscoveredLookup)
+        state.ActiveMacro = parsed[1]
         state.StageIndex = 1
         state.StepInStage = 1
 
@@ -1328,6 +1327,75 @@ T.Suite("combat_engine coverage", function()
             CombatEngine.EngageModifierAndRollMacro({}, state, pawn, cm, logFn, debugLogFn)
             T.AssertNil(state.ActiveMacro)
             T.AssertContains(debugLogs[#debugLogs], "no elemental runes equipped")
+
+            -- Engage without magic weapon equipped
+            local swordData = MakeUObj("HeldEquipmentData /Game/ITEM_Sword.ITEM_Sword", { AmmoType = 2 })
+            eqComp.GetHeldEquipmentDataRight = function() return swordData end
+            CombatEngine.EngageModifierAndRollMacro({}, state, pawn, cm, logFn, debugLogFn)
+            T.AssertContains(debugLogs[#debugLogs], "without staff/wand equipped")
+
+            -- RollAndEngageMacroForAnchor without magic weapon
+            CombatEngine.RollAndEngageMacroForAnchor({}, state, pawn, cm, nil, logFn, debugLogFn)
+            T.AssertContains(debugLogs[#debugLogs], "no staff/wand equipped")
         end)
+    end)
+
+    T.Test("PickWeightedMacroForElement, RecoverFromDeathOrRespawn, ResetAllState, and TriggerSpellEntryForPlayer edge cases", function()
+        Mock.Reset()
+        local state = MakeState()
+        local logs = {}
+        local logFn = function(m) table.insert(logs, m) end
+
+        -- RecoverFromDeathOrRespawn with logFn and ResetAllState with debugLogFn
+        local pawn = Mock.MakeUObject("Pawn", {})
+        local cm = Mock.MakeUObject("CM", {})
+        CombatEngine.RecoverFromDeathOrRespawn({}, state, cm, pawn, logFn, logFn, "respawn-test")
+        T.AssertContains(logs[#logs], "Recovered combat/casting state")
+
+        -- PickWeightedMacroForElement: empty, wildcard stage falling back to token, Priority 3 by starting spell, totalWeight <= 0
+        T.AssertNil(CombatEngine.PickWeightedMacroForElement(state, "fire"))
+        local sp1 = Mock.MakeUObject("Spell /Game/DA_Spell_Primary_Fire_01.DA_Spell_Primary_Fire_01")
+        state.SpellRegistry["da_spell_primary_fire_01"] = { shortName = "DA_Spell_Primary_Fire_01", spellObj = sp1, categoryTag = "Fire" }
+        state.DiscoveredLookup["da_spell_primary_fire_01"] = "DA_Spell_Primary_Fire_01"
+        local RuleParser = require("rule_parser")
+        local parsedW = RuleParser.ParseWeightedMacros("*@DA_Spell_Primary_Fire_01:1.0 :1;", {}, {}, state.DiscoveredLookup)
+        local mWild = parsedW[1]
+        mWild.weight = 0
+        state.ParsedMacros = { mWild }
+        local picked = CombatEngine.PickWeightedMacroForElement(state, "fire", "DA_Spell_Primary_Fire_01")
+        T.AssertNotNil(picked)
+
+        -- FindSpecialEnergyTarget via PlayerActionPerformerComponent & AbilitySystemComponent & no target
+        local pap = Mock.MakeUObject("PAP", { SpecialEnergy = 100.0, MaxSpecialEnergy = 100.0 })
+        local pawnPap = Mock.MakeUObject("PawnPap", { PlayerActionPerformerComponent = pap })
+        T.AssertTrue(CombatEngine.InjectSpecialEnergy({}, pawnPap, nil, logFn)) -- already at max (desiredVal <= curVal)
+        local asc = Mock.MakeUObject("ASC", { Adrenaline = 20.0, MaxAdrenaline = 100.0 })
+        local pawnAsc = Mock.MakeUObject("PawnAsc", { AbilitySystemComponent = asc })
+        T.AssertTrue(CombatEngine.InjectSpecialEnergy({}, pawnAsc, nil, logFn))
+        T.AssertNear(asc.Adrenaline, 100.0)
+        T.AssertFalse(CombatEngine.InjectSpecialEnergy({}, Mock.MakeUObject("EmptyPawn", {}), nil, logFn))
+
+        -- TriggerSpellEntryForPlayer edge cases: nil pawn, dead pawn, missing spellObj, locked spell with notifyIfLocked
+        T.AssertFalse(CombatEngine.TriggerSpellEntryForPlayer({}, state, nil, nil, logFn))
+        local deadPawn = Mock.MakeUObject("DeadPawn", { HealthComponent = Mock.MakeUObject("HC", { IsDead = function() return true end }) })
+        T.AssertFalse(CombatEngine.TriggerSpellEntryForPlayer({}, state, deadPawn, { shortName = "S" }, logFn))
+        T.AssertFalse(CombatEngine.TriggerSpellEntryForPlayer({}, state, pawn, { shortName = "S", spellObj = nil }, logFn))
+
+        local lockedEntry = { shortName = "LockedSpell", spellObj = sp1, requiredMagicLevel = 99 }
+        T.AssertFalse(CombatEngine.TriggerSpellEntryForPlayer({}, state, pawn, lockedEntry, logFn, cm, true))
+        T.AssertFalse(CombatEngine.TriggerSpellEntryForPlayer({}, state, pawn, lockedEntry, logFn, cm, false))
+
+        -- ReleaseModifierAndRevert with nil pawn falling back to combatMagic:GetOwner() and FindFirstOf("DominionPlayerController")
+        local cmWithOwner = Mock.MakeUObject("CM2", { GetOwner = function() return pawn end })
+        CombatEngine.ReleaseModifierAndRevert({}, state, nil, cmWithOwner, logFn, logFn)
+        local pcWithPawn = Mock.MakeUObject("DominionPlayerController", { Pawn = pawn })
+        Mock.RegisterClassInstance("DominionPlayerController", pcWithPawn)
+        CombatEngine.ReleaseModifierAndRevert({}, state, nil, nil, logFn, logFn)
+
+        -- AdvanceLockedMacro with invalid StageIndex restores anchor
+        state.ActiveMacro = { raw = "Bad", stages = { { steps = {} } } }
+        state.StageIndex = 99
+        CombatEngine.AdvanceLockedMacro({}, state, pawn, cm, logFn)
+        T.AssertNil(state.ActiveMacro)
     end)
 end)
