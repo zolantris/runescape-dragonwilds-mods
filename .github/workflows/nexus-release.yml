@@ -19,7 +19,7 @@ on:
       dry_run:
         description: "Preview upload without publishing to Nexus Mods"
         required: false
-        default: true
+        default: false
         type: boolean
       upload_id:
         description: "Optional finalized Nexus upload_id to reuse (skips download & steps 1-3)"

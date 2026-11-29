@@ -11,7 +11,6 @@ on:
         options:
           - arcane-wilds
           - agility-adds-stamina
-          - agility-adds-stamina
           - ultra-wide-menu-alignment
       version:
         description: "Version override (optional; defaults to <mod>/version.json)"
@@ -41,7 +40,7 @@ on:
       dry_run:
         description: "Preview release without committing, tagging, or publishing"
         required: false
-        default: true
+        default: false
         type: boolean
 
 permissions:

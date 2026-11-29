@@ -84,14 +84,77 @@ if (Test-Path $srcMain) {
 
 # Optional UE Blueprint .pak pipeline when <ModFolder>/pak.json is present
 $pakConfigPath = Join-Path $modRoot "pak.json"
+$staticPaksDir = Join-Path $modRoot "paks"
 $builtPakFiles = @()
 $pakInstallFolder = "~mods"
 
-if (-not $SkipPak -and (Test-Path $pakConfigPath)) {
+function Get-UnrealPakSourceHash {
+    param(
+        [string]$RepoRoot,
+        [string]$PakConfigPath
+    )
+    $relFiles = @()
+    $gitFiles = @(git -C $RepoRoot ls-files "unreal-engine/" 2>$null)
+    foreach ($f in $gitFiles) {
+        if (-not [string]::IsNullOrWhiteSpace($f) -and $f -ne "unreal-engine/README.md") {
+            $relFiles += $f
+        }
+    }
+    $repoPrefix = $RepoRoot.TrimEnd('\', '/') + '\'
+    $pakRel = if ($PakConfigPath.StartsWith($repoPrefix, [System.StringComparison]::OrdinalIgnoreCase)) {
+        $PakConfigPath.Substring($repoPrefix.Length) -replace '\\', '/'
+    } else {
+        "$ModFolder/pak.json"
+    }
+    $relFiles += $pakRel
+    $relFiles = @($relFiles | Sort-Object -Unique)
+
+    $lines = New-Object System.Collections.Generic.List[string]
+    foreach ($rel in $relFiles) {
+        $full = Join-Path $RepoRoot ($rel -replace '/', '\')
+        if (Test-Path $full) {
+            $h = (Get-FileHash -Path $full -Algorithm SHA256).Hash
+            $lines.Add("${rel}:${h}")
+        }
+    }
+    $joined = ($lines -join "`n")
+    $bytes = [System.Text.Encoding]::UTF8.GetBytes($joined)
+    $sha = [System.Security.Cryptography.SHA256]::Create()
+    try {
+        return ([System.BitConverter]::ToString($sha.ComputeHash($bytes)) -replace '-', '').ToLowerInvariant()
+    } finally {
+        $sha.Dispose()
+    }
+}
+
+if (Test-Path $pakConfigPath) {
     $pakCfg = Get-Content $pakConfigPath -Raw | ConvertFrom-Json
     $pakName          = if ($pakCfg.pakName) { [string]$pakCfg.pakName } else { "${modName}_P" }
-    $contentSubPath   = if ($pakCfg.contentSubPath) { [string]$pakCfg.contentSubPath } else { "Mods/$modName" }
     $pakInstallFolder = if ($pakCfg.installFolder) { [string]$pakCfg.installFolder } else { "~mods" }
+    $currentSourceHash = Get-UnrealPakSourceHash -RepoRoot $repoRoot -PakConfigPath $pakConfigPath
+    $manifestPath     = Join-Path $staticPaksDir "pak-manifest.json"
+    $requiredExts     = @(".pak", ".utoc", ".ucas")
+
+    $prebuiltPakUpToDate = $false
+    if ((Test-Path $manifestPath)) {
+        $existingManifest = Get-Content $manifestPath -Raw | ConvertFrom-Json
+        $allPrebuiltExist = $true
+        foreach ($ext in $requiredExts) {
+            if (-not (Test-Path (Join-Path $staticPaksDir ($pakName + $ext)))) {
+                $allPrebuiltExist = $false
+                break
+            }
+        }
+        if ($allPrebuiltExist -and [string]$existingManifest.sourceHash -eq $currentSourceHash) {
+            $prebuiltPakUpToDate = $true
+        }
+    }
+}
+
+if (-not $SkipPak -and (Test-Path $pakConfigPath) -and $prebuiltPakUpToDate -and -not $ForceRebuildPak) {
+    Write-Host "Pre-built pak in $staticPaksDir is up to date (sourceHash=$currentSourceHash); skipping UE 5.6 compile (use -ForceRebuildPak to force)." -ForegroundColor Green
+} elseif (-not $SkipPak -and (Test-Path $pakConfigPath)) {
+    $contentSubPath   = if ($pakCfg.contentSubPath) { [string]$pakCfg.contentSubPath } else { "Mods/$modName" }
     $ueProjectRel     = if ($pakCfg.ueProject) { [string]$pakCfg.ueProject } else { "unreal-engine/RSDragonwilds/RSDragonwilds.uproject" }
     $editorTarget     = if ($pakCfg.editorTarget) { [string]$pakCfg.editorTarget } else { "RSDragonwildsEditor" }
     $genCommandlet    = if ($pakCfg.generatorCommandlet) { [string]$pakCfg.generatorCommandlet } else { $null }
@@ -192,11 +255,59 @@ if (-not $SkipPak -and (Test-Path $pakConfigPath)) {
     }
 
     Write-Host "Built IoStore Blueprint container: $pakName.{pak,utoc,ucas}" -ForegroundColor Green
+
+    # Sync built pak files + manifest into <ModFolder>/paks/ for git-tracked CI releases
+    New-Item -ItemType Directory -Force -Path $staticPaksDir | Out-Null
+    foreach ($ext in $requiredExts) {
+        $srcFile = Join-Path $pakStageDir ($pakName + $ext)
+        Copy-Item -Path $srcFile -Destination (Join-Path $staticPaksDir ($pakName + $ext)) -Force
+    }
+    $manifestObj = [ordered]@{
+        pakName    = $pakName
+        sourceHash = $currentSourceHash
+        builtAt    = (Get-Date).ToUniversalTime().ToString("yyyy-MM-ddTHH:mm:ssZ")
+    }
+    $manifestObj | ConvertTo-Json -Depth 4 | Set-Content -Path $manifestPath -Encoding UTF8
+    Write-Host "Synced pre-built pak + manifest to $staticPaksDir" -ForegroundColor DarkGray
+} elseif ($SkipPak -and (Test-Path $pakConfigPath)) {
+    # Guardrail: -SkipPak is ONLY allowed if pre-built paks exist AND no UE game code changed since last compile/release
+    $missingPakFiles = @()
+    foreach ($ext in $requiredExts) {
+        $p = Join-Path $staticPaksDir ($pakName + $ext)
+        if (-not (Test-Path $p)) {
+            $missingPakFiles += ($pakName + $ext)
+        }
+    }
+    if ($missingPakFiles.Count -gt 0) {
+        throw "Cannot use -SkipPak for '$ModFolder': missing pre-built pak file(s) in '$staticPaksDir': $($missingPakFiles -join ', '). Run '.\mod.ps1 build $ModFolder' locally with UE 5.6 and commit '$ModFolder/paks/'."
+    }
+
+    if (-not (Test-Path $manifestPath)) {
+        throw "Cannot use -SkipPak for '$ModFolder': missing '$manifestPath'. Run '.\mod.ps1 build $ModFolder' locally with UE 5.6 and commit '$ModFolder/paks/'."
+    }
+
+    $manifest = Get-Content $manifestPath -Raw | ConvertFrom-Json
+    if ([string]$manifest.sourceHash -ne $currentSourceHash) {
+        throw "Cannot use -SkipPak for '$ModFolder': Unreal Engine / pak source files have changed since the committed pak was compiled (manifest=$($manifest.sourceHash), current=$currentSourceHash). Run '.\mod.ps1 build $ModFolder' locally with UE 5.6 and commit the updated '$ModFolder/paks/'."
+    }
+
+    # Also verify git delta since the latest release tag has no uncompiled unreal-engine/ changes
+    $latestTag = @(git -C $repoRoot tag -l "$modName-v*" --sort=-v:refname 2>$null | Select-Object -First 1)
+    if ($latestTag.Count -gt 0 -and -not [string]::IsNullOrWhiteSpace($latestTag[0])) {
+        $ueDelta = @(git -C $repoRoot diff --name-only "$($latestTag[0])..HEAD" -- "unreal-engine/" "$ModFolder/pak.json" 2>$null | Where-Object { $_ -and $_ -ne "unreal-engine/README.md" })
+        if ($ueDelta.Count -gt 0) {
+            $pakDelta = @(git -C $repoRoot diff --name-only "$($latestTag[0])..HEAD" -- "$ModFolder/paks/" 2>$null | Where-Object { $_ })
+            if ($pakDelta.Count -eq 0) {
+                throw "Cannot use -SkipPak for '$ModFolder': Unreal Engine files changed since '$($latestTag[0])' ($($ueDelta -join ', ')) without an updated '$ModFolder/paks/'. Run '.\mod.ps1 build $ModFolder' locally with UE 5.6 and commit '$ModFolder/paks/'."
+            }
+        }
+    }
+
+    Write-Host "Using verified pre-built pak from $staticPaksDir (sourceHash=$currentSourceHash)" -ForegroundColor Green
 }
 
-# Also collect any pre-built .pak/.utoc/.ucas placed in <ModFolder>/paks/
-$staticPaksDir = Join-Path $modRoot "paks"
-if (-not $SkipPak -and (Test-Path $staticPaksDir)) {
+# Collect pre-built .pak/.utoc/.ucas from <ModFolder>/paks/ if not already staged by a fresh compile
+if ($builtPakFiles.Count -eq 0 -and (Test-Path $staticPaksDir)) {
     $builtPakFiles += @(Get-ChildItem -Path $staticPaksDir -File | Where-Object { $_.Extension -in ".pak", ".utoc", ".ucas" } | ForEach-Object { $_.FullName })
 }
 
