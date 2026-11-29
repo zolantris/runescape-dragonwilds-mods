@@ -6,6 +6,7 @@
 --   --lcov <path>                 Write standard LCOV report to <path>
 --   --coverage-markdown <path>    Write Markdown coverage table to <path>
 --   --min-coverage <percent>      Fail if total line coverage is below <percent>
+--   --min-file-coverage <percent> Fail if any file's line coverage is below <percent>
 
 local thisPath = debug.getinfo(1, "S").source:match("^@?(.*)$")
 local testsDir = thisPath:match("^(.*)[\\/][^\\/]+$") or "."
@@ -22,6 +23,7 @@ local opts = {
     lcovPath = nil,
     markdownPath = nil,
     minCoverage = nil,
+    minFileCoverage = nil,
 }
 
 if type(arg) == "table" then
@@ -45,6 +47,14 @@ if type(arg) == "table" then
                 os.exit(2)
             end
             opts.minCoverage = val
+            i = i + 1
+        elseif tok == "--min-file-coverage" and arg[i + 1] then
+            local val = tonumber(arg[i + 1])
+            if not val then
+                io.stderr:write("Invalid --min-file-coverage value: " .. tostring(arg[i + 1]) .. "\n")
+                os.exit(2)
+            end
+            opts.minFileCoverage = val
             i = i + 1
         end
         i = i + 1
@@ -104,11 +114,14 @@ if collector then
         end
     end
 
-    if opts.minCoverage ~= nil and report.totalPct + 1e-9 < opts.minCoverage then
-        print(string.format(
-            "COVERAGE FAIL: total line coverage %.1f%% is below minimum threshold %.1f%%",
-            report.totalPct, opts.minCoverage
-        ))
+    local thresholdsOk, thresholdFailures = Coverage.CheckThresholds(report, {
+        minTotal = opts.minCoverage,
+        minFile = opts.minFileCoverage,
+    })
+    if not thresholdsOk then
+        for _, msg in ipairs(thresholdFailures) do
+            print(msg)
+        end
         coverageOk = false
     end
 end

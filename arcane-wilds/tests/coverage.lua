@@ -526,4 +526,32 @@ function Coverage.WriteFile(path, content)
     return true
 end
 
+-- Validate coverage report against optional total and per-file minimum thresholds.
+-- opts: { minTotal = number|nil, minFile = number|nil }
+-- Returns: ok (boolean), failures (array of formatted strings)
+function Coverage.CheckThresholds(report, opts)
+    opts = opts or {}
+    local failures = {}
+
+    if opts.minTotal ~= nil and report.totalPct + 1e-9 < opts.minTotal then
+        table.insert(failures, string.format(
+            "COVERAGE FAIL: total line coverage %.1f%% is below minimum threshold %.1f%%",
+            report.totalPct, opts.minTotal
+        ))
+    end
+
+    if opts.minFile ~= nil then
+        for _, fr in ipairs(report.files or {}) do
+            if fr.pct + 1e-9 < opts.minFile then
+                table.insert(failures, string.format(
+                    "COVERAGE FAIL: %s line coverage %.1f%% is below minimum per-file threshold %.1f%%",
+                    fr.name, fr.pct, opts.minFile
+                ))
+            end
+        end
+    end
+
+    return #failures == 0, failures
+end
+
 return Coverage

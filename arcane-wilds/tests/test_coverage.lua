@@ -156,4 +156,31 @@ T.Suite("coverage.lua", function()
             error(errRun)
         end
     end)
+
+    T.Test("CheckThresholds validates total and per-file coverage thresholds", function()
+        local report = {
+            totalPct = 90.0,
+            files = {
+                { name = "a.lua", pct = 95.0 },
+                { name = "b.lua", pct = 90.0 },
+                { name = "c.lua", pct = 85.0 },
+            },
+        }
+
+        local okPass, failPass = Coverage.CheckThresholds(report, { minTotal = 90, minFile = 85 })
+        T.AssertTrue(okPass, "exact boundary match should pass")
+        T.AssertEq(#failPass, 0)
+
+        local okFileFail, failFile = Coverage.CheckThresholds(report, { minTotal = 90, minFile = 90 })
+        T.AssertFalse(okFileFail, "file below minFile must fail")
+        T.AssertEq(#failFile, 1)
+        T.AssertContains(failFile[1], "c.lua")
+        T.AssertContains(failFile[1], "85.0%")
+
+        local okBothFail, failBoth = Coverage.CheckThresholds(report, { minTotal = 92, minFile = 90 })
+        T.AssertFalse(okBothFail, "total and file below thresholds must both be reported")
+        T.AssertEq(#failBoth, 2)
+        T.AssertContains(failBoth[1], "total line coverage 90.0%")
+        T.AssertContains(failBoth[2], "c.lua")
+    end)
 end)
