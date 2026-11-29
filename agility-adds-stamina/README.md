@@ -1,6 +1,11 @@
-# Agility Adds Stamina
+# Agility Adds Stamina (`AgilityAddsStamina` v1.0.0)
 
 A lightweight **UE4SS** Lua mod for *RuneScape: Dragonwilds* that grants bonus **Max Stamina** as your **Agility** level increases.
+
+* **Discord:** [Join our Discord](https://discord.gg/QwktYjdbtx)
+* **Support:** [Support on Ko-fi](https://ko-fi.com/zolantris)
+
+---
 
 ## Features
 

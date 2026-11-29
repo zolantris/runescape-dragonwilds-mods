@@ -37,5 +37,19 @@ This monorepo contains modular **UE4SS** Lua mods for *RuneScape: Dragonwilds* (
 
 - Use `.\mod.ps1` for testing, building, deploying, and releasing mods (`.\mod.ps1 help` for all commands).
 - Keep mods strictly offline-testable under Lua 5.4 with zero external LuaRocks dependencies so both Windows (`winget install DEVCOM.Lua`) and GitHub Actions CI run identically.
+- **Standard Mod README Structure**: Every mod's `<mod>/README.md` must follow the same structure as `arcane-wilds/README.md`:
+  1. An H1 heading in the format `# <Display Name> (\`<ModName>\` vX.Y.Z)` so `build-mod.ps1`, `update-changelog.ps1`, and `export-nexus-description.ps1` can automatically sync the version.
+  2. A short summary paragraph.
+  3. The community & support links immediately below the intro paragraph:
+     ```markdown
+     * **Discord:** [Join our Discord](https://discord.gg/QwktYjdbtx)
+     * **Support:** [Support on Ko-fi](https://ko-fi.com/zolantris)
+     ```
+  4. A `---` divider before the main sections (used by `export-nexus-description.ps1` to place the Nexus Mods GitHub repo banner).
+  5. Feature overview & configuration details (config files, Mod Menu support, hot-reload/hotkeys if applicable).
+  6. `## Requirements & Compatibility` listing required/optional dependencies for the mod to work (e.g., **UE4SS** required + tested version, **Mod Menu** optional if `modmenu.json` is present, tested **Game Version**, and any companion `.pak` or third-party mod requirements).
+  7. `## Installation` (with **Vortex (Recommended)** and **Manual Installation** steps, plus **Multiplayer** notes if applicable).
+  8. `## Development, Building & Testing` with `.\mod.ps1` commands (`test`, `build`, `build-deploy`).
+  9. `## Changelog` containing `<!-- CHANGELOG:START -->` and `<!-- CHANGELOG:END -->` markers for `update-changelog.ps1`.
 - Consult `.agents/rules/lua-testing.md` for detailed Lua test harness, mock, schema, and coverage conventions.
 - Consult `.agents/rules/debugging.md` when inspecting crashes, runtime errors, or `UE4SS.log`.
