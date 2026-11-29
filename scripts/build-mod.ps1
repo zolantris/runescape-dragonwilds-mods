@@ -113,8 +113,12 @@ function Get-UnrealPakSourceHash {
     foreach ($rel in $relFiles) {
         $full = Join-Path $RepoRoot ($rel -replace '/', '\')
         if (Test-Path $full) {
-            $h = (Get-FileHash -Path $full -Algorithm SHA256).Hash
-            $lines.Add("${rel}:${h}")
+            # Use git hash-object so CRLF/LF checkout differences between local Windows and CI runners produce identical hashes
+            $h = (git -C $RepoRoot hash-object -- $rel 2>$null)
+            if ($LASTEXITCODE -ne 0 -or [string]::IsNullOrWhiteSpace($h)) {
+                $h = (Get-FileHash -Path $full -Algorithm SHA256).Hash
+            }
+            $lines.Add("${rel}:$($h.Trim())")
         }
     }
     $joined = ($lines -join "`n")
