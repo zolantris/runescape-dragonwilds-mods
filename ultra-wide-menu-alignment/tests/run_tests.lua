@@ -4,7 +4,7 @@
 local thisPath = debug.getinfo(1, "S").source:match("^@?(.*)$")
 local testsDir = thisPath:match("^(.*)[\\/][^\\/]+$") or "."
 local modFolder = testsDir:match("^(.*)[\\/][^\\/]+$") or ".."
-local repoRoot = modFolder:match("^(.*)[\\/][^\\/]+$") or "../.."
+local repoRoot = modFolder:match("^(.*)[\\/][^\\/]+$") or (modFolder .. "/..")
 local modRoot = modFolder .. "/ue4ss/Mods/UltraWideMenuAlignment"
 local scriptsDir = modRoot .. "/Scripts"
 local sharedTestsDir = repoRoot .. "/arcane-wilds/tests"

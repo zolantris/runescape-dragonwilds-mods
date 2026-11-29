@@ -4,7 +4,7 @@
 local thisPath = debug.getinfo(1, "S").source:match("^@?(.*)$")
 local testsDir = thisPath:match("^(.*)[\\/][^\\/]+$") or "."
 local agilityRoot = testsDir:match("^(.*)[\\/][^\\/]+$") or ".."
-local repoRoot = agilityRoot:match("^(.*)[\\/][^\\/]+$") or "../.."
+local repoRoot = agilityRoot:match("^(.*)[\\/][^\\/]+$") or (agilityRoot .. "/..")
 local modRoot = agilityRoot .. "/ue4ss/Mods/AgilityStamina"
 local scriptsDir = modRoot .. "/Scripts"
 local sharedTestsDir = repoRoot .. "/arcane-wilds/tests"
