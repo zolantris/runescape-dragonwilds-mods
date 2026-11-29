@@ -490,4 +490,32 @@ T.Suite("combo_rules + rule_parser + combat_engine", function()
         math.random = origRandom
         if not ok then error(testErr) end
     end)
+
+    T.Test("RuleParser speed multipliers, varied speed, and spell name map edge cases", function()
+        T.AssertNear(RuleParser.ParseSpeedMultiplier("150%"), 1.5, 1e-6)
+        T.AssertNear(RuleParser.ParseSpeedMultiplier("200"), 2.0, 1e-6)
+        T.AssertNear(RuleParser.ParseSpeedMultiplier("0.5"), 1.0, 1e-6)
+        T.AssertNear(RuleParser.ComputeVariedSpeed(1.0, 20), 1.0, 1e-6)
+        T.AssertNear(RuleParser.ComputeVariedSpeed(1.5, 0), 1.5, 1e-6)
+        local varied = RuleParser.ComputeVariedSpeed(1.5, 50)
+        T.AssertTrue(varied >= 1.0 and varied <= 2.0)
+
+        local byCatEmpty, globalEmpty = RuleParser.ParseSpellNameMap("")
+        T.AssertEq(next(byCatEmpty), nil)
+        T.AssertEq(next(globalEmpty), nil)
+
+        local byCat, globalMap = RuleParser.ParseSpellNameMap("*.wave = DA_Wave # comment\nbolt = DA_Bolt\nAir.surge = DA_Surge\n")
+        T.AssertEq(globalMap["wave"], "DA_Wave")
+        T.AssertEq(globalMap["bolt"], "DA_Bolt")
+        T.AssertEq(byCat["air"]["surge"], "DA_Surge")
+
+        local discovered = { ["da_discovered_01"] = "DA_Discovered_01" }
+        local macros = RuleParser.ParseWeightedMacros(
+            '{"rules":[{"name":"Mix","weight":1,"stages":[{"category":"Air","spells":["wave","da_discovered_01",""]}]}]}',
+            byCat, globalMap, discovered
+        )
+        T.AssertEq(#macros, 1)
+        T.AssertEq(macros[1].stages[1].steps[1].assetName, "DA_Wave")
+        T.AssertEq(macros[1].stages[1].steps[2].assetName, "DA_Discovered_01")
+    end)
 end)

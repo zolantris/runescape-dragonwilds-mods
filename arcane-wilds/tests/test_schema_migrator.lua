@@ -185,4 +185,48 @@ T.Suite("SchemaMigrator & Schema Versioning", function()
         T.AssertContains(encoded, '"nonEmpty":["a","b"]')
         T.AssertContains(encoded, '"emptyObj":{}')
     end)
+
+    T.Test("Migrates all user-layer, bundle, and catalog v0 docs and detects all shapes", function()
+        Mock.Reset()
+        -- DetectKind for user_quick_cast, user_spells, user_combos, nil
+        T.AssertEq(SchemaMigrator.DetectKind({ bindings = {} }), "user_quick_cast")
+        T.AssertEq(SchemaMigrator.DetectKind({ disabledDefaults = {}, spells = {} }), "user_spells")
+        T.AssertEq(SchemaMigrator.DetectKind({ disabledDefaultIds = {}, rules = {} }), "user_combos")
+        T.AssertNil(SchemaMigrator.DetectKind("not a table"))
+        T.AssertNil(SchemaMigrator.DetectKind({}))
+
+        -- Migrate v0 -> v1 for user_spells, user_combos, user_quick_cast, bundle, detected_catalog
+        local us, e1 = SchemaMigrator.Migrate("user_spells", {})
+        T.AssertNil(e1)
+        T.AssertEq(us.schemaVersion, 1)
+        T.AssertNotNil(us.disabledDefaults)
+        T.AssertNotNil(us.spells)
+
+        local uc, e2 = SchemaMigrator.Migrate("user_combos", {})
+        T.AssertNil(e2)
+        T.AssertEq(uc.schemaVersion, 1)
+        T.AssertEq(uc.disableAllDefaults, false)
+        T.AssertNotNil(uc.disabledDefaultIds)
+        T.AssertNotNil(uc.rules)
+
+        local uq, e3 = SchemaMigrator.Migrate("user_quick_cast", {})
+        T.AssertNil(e3)
+        T.AssertEq(uq.schemaVersion, 1)
+        T.AssertEq(uq.overrideDefaults, true)
+        T.AssertNotNil(uq.bindings)
+
+        local bd, e4 = SchemaMigrator.Migrate("bundle", { spells = {}, rules = {} })
+        T.AssertNil(e4)
+        T.AssertEq(bd.schemaVersion, 1)
+
+        local cat, e5 = SchemaMigrator.Migrate("detected_catalog", { vfx = {} })
+        T.AssertNil(e5)
+        T.AssertEq(cat.schemaVersion, 1)
+
+        -- Unknown kind and non-table doc
+        local _, unkErr = SchemaMigrator.Migrate("unknown_kind", {})
+        T.AssertNotNil(unkErr)
+        local _, badDocErr = SchemaMigrator.Migrate("custom_spells", "bad")
+        T.AssertNotNil(badDocErr)
+    end)
 end)

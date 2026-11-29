@@ -96,4 +96,47 @@ T.Suite("json.lua", function()
         T.AssertEq(decoded.enabled, true)
         T.AssertEq(decoded.nested.range, 700)
     end)
+
+    T.Test("handles all syntax error paths, escapes, and encode edge cases", function()
+        local raw = '{"str": "a\\"b\\\\c\\/d\\be\\ff\\ng\\rh\\ti", "expNeg": 2.5E-1, "emptyArr": [], "emptyObj": {}, "ascii": "\\u0041", "twoByte": "\\u00E9"}'
+        local val, err = Json.Decode(raw)
+        T.AssertNil(err)
+        T.AssertEq(val.ascii, "A")
+        T.AssertEq(val.twoByte, "\195\169")
+        T.AssertNear(val.expNeg, 0.25, 1e-6)
+
+        local badInputs = {
+            nil, "", "/* unterminated", '{"a": "\n"}', '{"a": "\\x"}',
+            '{"a": "\\u123"}', '{"a": "\\uZZZZ"}', '{123: 1}', '{"a" 1}',
+            '{"a": 1 "b": 2}', '[1 2]', 'tru', 'fals', 'nul', '-', '01', '1.', '1e', '@'
+        }
+        for _, bad in ipairs(badInputs) do
+            local v, e = Json.Decode(bad)
+            T.AssertNil(v)
+            T.AssertNotNil(e)
+        end
+
+        T.AssertFalse(Json.LooksLikeJson(nil))
+        T.AssertFalse(Json.LooksLikeJson(""))
+
+        local orig = {
+            str = 'a"b\\c\nd\re\tf\b\f\001',
+            flag = false,
+            emptyArr = Json.EmptyArray(),
+            emptyObj = {},
+        }
+        local compact, err1 = Json.Encode(orig)
+        T.AssertNil(err1)
+        T.AssertNotNil(compact)
+        T.AssertEq((Json.Encode(nil)), "null")
+        T.AssertEq((Json.Encode(true)), "true")
+        T.AssertEq((Json.Encode(0/0)), "null")
+        T.AssertEq((Json.Encode(math.huge)), "null")
+
+        local cyc = {}
+        cyc.self = cyc
+        local _, cycErr = Json.Encode(cyc)
+        T.AssertNotNil(cycErr)
+        T.AssertNotNil((Json.Encode(function() end)))
+    end)
 end)
