@@ -110,8 +110,13 @@ try {
             }
         }
 
+        $changelogPaths = @($ModFolder)
+        if (Test-Path (Join-Path $modRoot "pak.json")) {
+            $changelogPaths += "unreal-engine"
+        }
+
         $rangeSpec = if ($prevTag) { "$prevTag..$baseRef" } else { $baseRef }
-        $rawLog = @(git log $rangeSpec -n $MaxCommits --pretty=format:"%ad|%h|%H|%s" --date=short 2>$null)
+        $rawLog = @(git log $rangeSpec -n $MaxCommits --pretty=format:"%ad|%h|%H|%s" --date=short -- @changelogPaths 2>$null)
         if ($LASTEXITCODE -eq 0 -and $rawLog.Count -gt 0) {
             foreach ($entry in $rawLog) {
                 if ([string]::IsNullOrWhiteSpace($entry)) { continue }

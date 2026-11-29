@@ -19,6 +19,8 @@ if ($ExtraArgs) {
         switch ($arg.ToLower()) {
             "--force-update" { $ForceUpdate = $true }
             "-force-update"  { $ForceUpdate = $true }
+            "-u"             { $ForceUpdate = $true }
+            "--update"       { $ForceUpdate = $true }
             "--dry-run"      { $DryRun = $true }
             "-dry-run"       { $DryRun = $true }
             "--skip-build"   { $SkipBuild = $true }
@@ -208,6 +210,7 @@ try {
         if ($releaseExists) {
             Write-Host "Deleting existing GitHub release '$tagName'..." -ForegroundColor Yellow
             gh release delete $tagName --yes --cleanup-tag
+            if ($localTag) { git tag -d $tagName *> $null }
         } elseif ($remoteTag -or $localTag) {
             Write-Host "Removing existing tag '$tagName'..." -ForegroundColor Yellow
             if ($localTag) { git tag -d $tagName *> $null }
@@ -217,7 +220,8 @@ try {
 
     Set-Content -Path $notesFile -Value $notes -Encoding UTF8
 
-    $ghArgs = @("release", "create", $tagName, $zipPath, "--title", "$modName v$fullVersion", "--notes-file", $notesFile, "--generate-notes")
+    # Use only our path-scoped $notesFile (do NOT pass --generate-notes, which pulls in unrelated mods/PRs)
+    $ghArgs = @("release", "create", $tagName, $zipPath, "--title", "$modName v$fullVersion", "--notes-file", $notesFile)
     if ($isGitHubActions) {
         # Create the tag directly via the GitHub Releases API targeting the checked-out commit on main
         $targetSha = (git rev-parse HEAD).Trim()
@@ -225,9 +229,6 @@ try {
     } else {
         git tag -a $tagName -m "Release $tagName"
         git push origin $tagName
-    }
-    if ($prevTag) {
-        $ghArgs += @("--notes-start-tag", $prevTag)
     }
     if ($Channel.ToLower() -ne "stable") {
         $ghArgs += "--prerelease"
