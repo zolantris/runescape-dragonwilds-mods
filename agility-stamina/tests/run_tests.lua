@@ -73,6 +73,8 @@ end
 
 require("test_config_loader")
 require("test_stamina_scaler")
+require("test_json")
+require("test_main")
 
 local coverageOk = true
 if collector then
