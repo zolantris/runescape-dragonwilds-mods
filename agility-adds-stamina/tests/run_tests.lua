@@ -1,11 +1,11 @@
--- AgilityStamina - Offline Lua Unit & Regression Test Runner
--- Run via: lua agility-stamina/tests/run_tests.lua (or .\mod.ps1 test agility-stamina)
+-- AgilityAddsStamina - Offline Lua Unit & Regression Test Runner
+-- Run via: lua agility-adds-stamina/tests/run_tests.lua (or .\mod.ps1 test agility-adds-stamina)
 
 local thisPath = debug.getinfo(1, "S").source:match("^@?(.*)$")
 local testsDir = thisPath:match("^(.*)[\\/][^\\/]+$") or "."
 local agilityRoot = testsDir:match("^(.*)[\\/][^\\/]+$") or ".."
 local repoRoot = agilityRoot:match("^(.*)[\\/][^\\/]+$") or (agilityRoot .. "/..")
-local modRoot = agilityRoot .. "/ue4ss/Mods/AgilityStamina"
+local modRoot = agilityRoot .. "/ue4ss/Mods/AgilityAddsStamina"
 local scriptsDir = modRoot .. "/Scripts"
 local sharedTestsDir = repoRoot .. "/arcane-wilds/tests"
 
@@ -66,7 +66,7 @@ local collector = nil
 if opts.coverage then
     collector = Coverage.New({
         sourceDir = scriptsDir,
-        displayPrefix = "agility-stamina/ue4ss/Mods/AgilityStamina/Scripts",
+        displayPrefix = "agility-adds-stamina/ue4ss/Mods/AgilityAddsStamina/Scripts",
     })
     collector:Start()
 end
@@ -83,7 +83,7 @@ if collector then
     print(Coverage.FormatConsoleReport(report, { showMissed = opts.showMissed }))
 
     if opts.lcovPath then
-        local ok, err = Coverage.WriteFile(opts.lcovPath, Coverage.FormatLcov(report, "agility-stamina"))
+        local ok, err = Coverage.WriteFile(opts.lcovPath, Coverage.FormatLcov(report, "agility-adds-stamina"))
         if ok then
             print("LCOV report written to: " .. opts.lcovPath)
         else

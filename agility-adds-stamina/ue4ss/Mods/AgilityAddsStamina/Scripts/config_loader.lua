@@ -1,4 +1,4 @@
--- AgilityStamina - Configuration Loader & Validator
+-- AgilityAddsStamina - Configuration Loader & Validator
 local json = require("json")
 
 local ConfigLoader = {}

@@ -1,4 +1,4 @@
--- AgilityStamina - Runtime Max Stamina Scaler (Non-Persistent)
+-- AgilityAddsStamina - Runtime Max Stamina Scaler (Non-Persistent)
 -- Adjusts transient UMaxStaminaAttribute.BaseValue in memory based on Agility level.
 -- Does not modify character save JSON, skill XP, or perks.
 
@@ -328,7 +328,7 @@ function StaminaScaler.ApplyToCharacter(character, skillComp, cfg, state, logFn)
             end
         end)
         log(string.format(
-            "Applied Agility Stamina: level=%s, base=%.1f -> %.1f (+%.1f), GetMaxStamina=%s",
+            "Applied Agility Adds Stamina: level=%s, base=%.1f -> %.1f (+%.1f), GetMaxStamina=%s",
             tostring(agilityLevel), snap.originalBase, targetBase, bonus, tostring(reportedMax)
         ))
     end

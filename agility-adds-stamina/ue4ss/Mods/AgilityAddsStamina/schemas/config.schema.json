@@ -1,7 +1,7 @@
 {
   "$schema": "http://json-schema.org/draft-07/schema#",
-  "title": "AgilityStamina Configuration",
-  "description": "Configuration for the AgilityStamina UE4SS mod (runtime-only max stamina scaling from Agility level).",
+  "title": "AgilityAddsStamina Configuration",
+  "description": "Configuration for the AgilityAddsStamina UE4SS mod (runtime-only max stamina scaling from Agility level).",
   "type": "object",
   "additionalProperties": false,
   "properties": {

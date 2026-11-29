@@ -1,4 +1,4 @@
--- Tests for AgilityStamina Scripts/main.lua
+-- Tests for AgilityAddsStamina Scripts/main.lua
 
 local T = require("test_harness")
 local Mock = require("ue4ss_mock")
@@ -70,7 +70,7 @@ local function makeMainFixture(agilityLevel)
     }
 end
 
-T.Suite("AgilityStamina main.lua", function()
+T.Suite("AgilityAddsStamina main.lua", function()
     T.Test("loads main.lua, registers hooks, and executes all lifecycle callbacks", function()
         Mock.Reset()
         local hooks = {}

@@ -10,6 +10,8 @@ on:
         type: choice
         options:
           - arcane-wilds
+          - agility-adds-stamina
+          - agility-adds-stamina
           - ultra-wide-menu-alignment
       version:
         description: "Version override (optional; defaults to <mod>/version.json)"

@@ -1,4 +1,4 @@
-# Agility Stamina
+# Agility Adds Stamina
 
 A lightweight **UE4SS** Lua mod for *RuneScape: Dragonwilds* that grants bonus **Max Stamina** as your **Agility** level increases.
 
@@ -13,7 +13,7 @@ A lightweight **UE4SS** Lua mod for *RuneScape: Dragonwilds* that grants bonus *
 ## Requirements & Compatibility
 
 * **UE4SS** *(Required)* — Tested on UE4SS `3.0.1-gf6d5f942`.
-* **Mod Menu** *(Optional)* — Supported via `modmenu.json` for live in-game configuration (`Esc > MODS > Agility Stamina`).
+* **Mod Menu** *(Optional)* — Supported via `modmenu.json` for live in-game configuration (`Esc > MODS > Agility Adds Stamina`).
 * **Game Version** — Tested on *RuneScape: Dragonwilds* `V4.0.0 STEAM 935 1 2026-11-23T02-55Z`.
 
 ---
@@ -21,18 +21,18 @@ A lightweight **UE4SS** Lua mod for *RuneScape: Dragonwilds* that grants bonus *
 ## Installation
 
 ### Vortex (Recommended)
-1. Download `AgilityStamina-vX.Y.Z.zip` from Releases and drag it into Vortex.
-2. Enable and deploy (Vortex installs `RSDragonwilds/Binaries/Win64/ue4ss/Mods/AgilityStamina/`).
+1. Download `AgilityAddsStamina-vX.Y.Z.zip` from Releases and drag it into Vortex.
+2. Enable and deploy (Vortex installs `RSDragonwilds/Binaries/Win64/ue4ss/Mods/AgilityAddsStamina/`).
 
 ### Manual Installation
-1. Copy `ue4ss/Mods/AgilityStamina/` into `<GameDir>/RSDragonwilds/Binaries/Win64/`.
-2. Verify `enabled.txt` exists inside `ue4ss/Mods/AgilityStamina/`.
+1. Copy `ue4ss/Mods/AgilityAddsStamina/` into `<GameDir>/RSDragonwilds/Binaries/Win64/`.
+2. Verify `enabled.txt` exists inside `ue4ss/Mods/AgilityAddsStamina/`.
 
 ---
 
 ## Configuration
 
-Edit settings live in-game via **Mod Menu** (`Esc > MODS > Agility Stamina`) or manually in `ue4ss/Mods/AgilityStamina/config.json`:
+Edit settings live in-game via **Mod Menu** (`Esc > MODS > Agility Adds Stamina`) or manually in `ue4ss/Mods/AgilityAddsStamina/config.json`:
 
 ```json
 {
@@ -61,11 +61,11 @@ From the monorepo root:
 
 ```powershell
 # Run JSON validation + offline Lua 5.4 unit tests + line coverage
-.\mod.ps1 test agility-stamina
+.\mod.ps1 test agility-adds-stamina
 
 # Build Vortex-ready archive
-.\mod.ps1 build agility-stamina
+.\mod.ps1 build agility-adds-stamina
 
 # Build and deploy directly to your local game folder
-.\mod.ps1 build-deploy agility-stamina
+.\mod.ps1 build-deploy agility-adds-stamina
 ```

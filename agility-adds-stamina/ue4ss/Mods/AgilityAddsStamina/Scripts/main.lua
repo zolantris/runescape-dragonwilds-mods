@@ -1,4 +1,4 @@
--- AgilityStamina - UE4SS Entry Point
+-- AgilityAddsStamina - UE4SS Entry Point
 -- Grants configurable runtime-only Max Stamina bonus based on Agility skill level.
 
 local thisSource = debug.getinfo(1, "S").source:match("^@?(.*)$")
@@ -9,7 +9,7 @@ package.path = scriptsDir .. "/?.lua;" .. package.path
 local ConfigLoader = require("config_loader")
 local StaminaScaler = require("stamina_scaler")
 
-local LOG_PREFIX = "[AgilityStamina] "
+local LOG_PREFIX = "[AgilityAddsStamina] "
 local CONFIG_PATH = modRoot .. "/config.json"
 
 local cfg, loadErr, warnings = ConfigLoader.Load(CONFIG_PATH)
