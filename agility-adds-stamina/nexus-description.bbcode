@@ -1,4 +1,4 @@
-[size=5][b]Agility Stamina[/b][/size]
+[size=5][b]Agility Adds Stamina[/b][/size]
 
 A lightweight [b]UE4SS[/b] Lua mod for [i]RuneScape: Dragonwilds[/i] that grants bonus [b]Max Stamina[/b] as your [b]Agility[/b] level increases.
 
@@ -11,13 +11,13 @@ A lightweight [b]UE4SS[/b] Lua mod for [i]RuneScape: Dragonwilds[/i] that grants
 [/list]
 
 [line]
-Please see the GitHub repo's [url=https://github.com/zolantris/runescape-dragonwilds-mods/blob/main/agility-stamina/README.md]README[/url] for the latest information. The main GitHub repo can be found [url=https://github.com/zolantris/runescape-dragonwilds-mods/tree/main]here[/url].
+Please see the GitHub repo's [url=https://github.com/zolantris/runescape-dragonwilds-mods/blob/main/agility-adds-stamina/README.md]README[/url] for the latest information. The main GitHub repo can be found [url=https://github.com/zolantris/runescape-dragonwilds-mods/tree/main]here[/url].
 
 [size=4][b]Requirements & Compatibility[/b][/size]
 
 [list]
 [*][b]UE4SS[/b] [i](Required)[/i] — Tested on UE4SS 3.0.1-gf6d5f942.[/*]
-[*][b]Mod Menu[/b] [i](Optional)[/i] — Supported via modmenu.json for live in-game configuration (Esc > MODS > Agility Stamina).[/*]
+[*][b]Mod Menu[/b] [i](Optional)[/i] — Supported via modmenu.json for live in-game configuration (Esc > MODS > Agility Adds Stamina).[/*]
 [*][b]Game Version[/b] — Tested on [i]RuneScape: Dragonwilds[/i] V4.0.0 STEAM 935 1 2026-11-23T02-55Z.[/*]
 [/list]
 
@@ -27,21 +27,21 @@ Please see the GitHub repo's [url=https://github.com/zolantris/runescape-dragonw
 
 [b]Vortex (Recommended)[/b]
 [list=1]
-[*]Download AgilityStamina-vX.Y.Z.zip from Releases and drag it into Vortex.[/*]
-[*]Enable and deploy (Vortex installs RSDragonwilds/Binaries/Win64/ue4ss/Mods/AgilityStamina/).[/*]
+[*]Download AgilityAddsStamina-vX.Y.Z.zip from Releases and drag it into Vortex.[/*]
+[*]Enable and deploy (Vortex installs RSDragonwilds/Binaries/Win64/ue4ss/Mods/AgilityAddsStamina/).[/*]
 [/list]
 
 [b]Manual Installation[/b]
 [list=1]
-[*]Copy ue4ss/Mods/AgilityStamina/ into <GameDir>/RSDragonwilds/Binaries/Win64/.[/*]
-[*]Verify enabled.txt exists inside ue4ss/Mods/AgilityStamina/.[/*]
+[*]Copy ue4ss/Mods/AgilityAddsStamina/ into <GameDir>/RSDragonwilds/Binaries/Win64/.[/*]
+[*]Verify enabled.txt exists inside ue4ss/Mods/AgilityAddsStamina/.[/*]
 [/list]
 
 [line]
 
 [size=4][b]Configuration[/b][/size]
 
-Edit settings live in-game via [b]Mod Menu[/b] (Esc > MODS > Agility Stamina) or manually in ue4ss/Mods/AgilityStamina/config.json:
+Edit settings live in-game via [b]Mod Menu[/b] (Esc > MODS > Agility Adds Stamina) or manually in ue4ss/Mods/AgilityAddsStamina/config.json:
 
 [code]
 {
@@ -70,11 +70,11 @@ From the monorepo root:
 
 [code]
 # Run JSON validation + offline Lua 5.4 unit tests + line coverage
-.\mod.ps1 test agility-stamina
+.\mod.ps1 test agility-adds-stamina
 
 # Build Vortex-ready archive
-.\mod.ps1 build agility-stamina
+.\mod.ps1 build agility-adds-stamina
 
 # Build and deploy directly to your local game folder
-.\mod.ps1 build-deploy agility-stamina
+.\mod.ps1 build-deploy agility-adds-stamina
 [/code]

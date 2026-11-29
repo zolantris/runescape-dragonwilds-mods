@@ -1,8 +1,8 @@
 {
   "schema": 1,
   "mod": {
-    "id": "AgilityStamina",
-    "name": "Agility Stamina",
+    "id": "AgilityAddsStamina",
+    "name": "Agility Adds Stamina",
     "author": "Community",
     "version": "1.0.0",
     "description": "Grants configurable runtime-only Max Stamina bonus based on your Agility skill level without modifying character save files."

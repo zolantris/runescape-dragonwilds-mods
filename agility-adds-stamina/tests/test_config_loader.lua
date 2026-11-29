@@ -3,7 +3,7 @@ local ConfigLoader = require("config_loader")
 
 local function withTempFile(content, fn)
     local tmpDir = os.getenv("TEMP") or os.getenv("TMP") or "."
-    local path = tmpDir .. "/agility_stamina_test_" .. tostring(math.random(100000, 999999)) .. ".json"
+    local path = tmpDir .. "/agility_adds_stamina_test_" .. tostring(math.random(100000, 999999)) .. ".json"
     if content ~= nil then
         local f = assert(io.open(path, "w"))
         f:write(content)
@@ -92,7 +92,7 @@ T.Suite("ConfigLoader", function()
         T.AssertNotNil(err0)
         T.AssertTrue(cfg0.enabled)
 
-        local cfg1, err1 = ConfigLoader.Load("nonexistent_agility_stamina_config_12345.json")
+        local cfg1, err1 = ConfigLoader.Load("nonexistent_agility_adds_stamina_config_12345.json")
         T.AssertNotNil(err1)
         T.AssertContains(err1, "Could not open")
         T.AssertTrue(cfg1.enabled)

@@ -1,4 +1,4 @@
--- Tests for AgilityStamina Scripts/json.lua
+-- Tests for AgilityAddsStamina Scripts/json.lua
 
 local T = require("test_harness")
 local Json = require("json")
