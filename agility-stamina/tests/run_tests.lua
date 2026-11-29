@@ -4,7 +4,7 @@
 local thisPath = debug.getinfo(1, "S").source:match("^@?(.*)$")
 local testsDir = thisPath:match("^(.*)[\\/][^\\/]+$") or "."
 local agilityRoot = testsDir:match("^(.*)[\\/][^\\/]+$") or ".."
-local repoRoot = agilityRoot:match("^(.*)[\\/][^\\/]+$") or "../.."
+local repoRoot = agilityRoot:match("^(.*)[\\/][^\\/]+$") or (agilityRoot .. "/..")
 local modRoot = agilityRoot .. "/ue4ss/Mods/AgilityStamina"
 local scriptsDir = modRoot .. "/Scripts"
 local sharedTestsDir = repoRoot .. "/arcane-wilds/tests"
@@ -18,6 +18,7 @@ local opts = {
     lcovPath = nil,
     markdownPath = nil,
     minCoverage = nil,
+    minFileCoverage = nil,
 }
 
 if type(arg) == "table" then
@@ -42,6 +43,14 @@ if type(arg) == "table" then
             end
             opts.minCoverage = val
             i = i + 1
+        elseif tok == "--min-file-coverage" and arg[i + 1] then
+            local val = tonumber(arg[i + 1])
+            if not val then
+                io.stderr:write("Invalid --min-file-coverage value: " .. tostring(arg[i + 1]) .. "\n")
+                os.exit(2)
+            end
+            opts.minFileCoverage = val
+            i = i + 1
         end
         i = i + 1
     end
@@ -64,6 +73,8 @@ end
 
 require("test_config_loader")
 require("test_stamina_scaler")
+require("test_json")
+require("test_main")
 
 local coverageOk = true
 if collector then
@@ -91,11 +102,14 @@ if collector then
         end
     end
 
-    if opts.minCoverage and report.totals.percent < opts.minCoverage then
-        io.stderr:write(string.format(
-            "Coverage %.2f%% is below minimum threshold %.2f%%\n",
-            report.totals.percent, opts.minCoverage
-        ))
+    local thresholdsOk, thresholdFailures = Coverage.CheckThresholds(report, {
+        minTotal = opts.minCoverage,
+        minFile = opts.minFileCoverage,
+    })
+    if not thresholdsOk then
+        for _, msg in ipairs(thresholdFailures) do
+            print(msg)
+        end
         coverageOk = false
     end
 end

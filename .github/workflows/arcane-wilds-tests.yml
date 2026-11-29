@@ -1,4 +1,4 @@
-name: Arcane Wilds Tests
+name: Lua Tests & Coverage
 
 on:
   pull_request:
@@ -45,10 +45,32 @@ jobs:
           python3 scripts/validate_json.py
 
       - name: Run Lua unit & regression tests with coverage
+        shell: bash
         run: |
-          lua5.4 arcane-wilds/tests/run_tests.lua \
-            --lcov arcane-wilds/tests/coverage.lcov \
-            --coverage-markdown coverage_summary.md
-          if [ -n "${GITHUB_STEP_SUMMARY:-}" ] && [ -f coverage_summary.md ]; then
-            cat coverage_summary.md >> "$GITHUB_STEP_SUMMARY"
+          set -euo pipefail
+          shopt -s nullglob
+          runners=(*/tests/run_tests.lua)
+          if [ "${#runners[@]}" -eq 0 ]; then
+            echo "No Lua test runners found."
+            exit 0
           fi
+
+          failed=0
+          for runner in "${runners[@]}"; do
+            mod_dir="${runner%/tests/run_tests.lua}"
+            lcov_file="${mod_dir}/tests/coverage.lcov"
+            md_file="${mod_dir}_coverage_summary.md"
+            echo "=== Running Lua tests for ${mod_dir} ==="
+            if ! lua5.4 "$runner" --lcov "$lcov_file" --coverage-markdown "$md_file" --min-coverage 90 --min-file-coverage 90; then
+              failed=1
+            fi
+            if [ -n "${GITHUB_STEP_SUMMARY:-}" ] && [ -f "$md_file" ]; then
+              {
+                echo "## ${mod_dir}"
+                cat "$md_file"
+                echo ""
+              } >> "$GITHUB_STEP_SUMMARY"
+            fi
+          done
+
+          exit "$failed"

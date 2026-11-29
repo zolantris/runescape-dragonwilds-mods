@@ -54,6 +54,9 @@ local Config = {
 
 do
     local ok, loaded = pcall(dofile, SCRIPTS_DIR .. "config.lua")
+    if not ok then
+        ok, loaded = pcall(require, "config")
+    end
     if ok and type(loaded) == "table" then
         for k, v in pairs(loaded) do
             Config[k] = v
