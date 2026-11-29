@@ -4,6 +4,7 @@ param(
     [string]$ModFolder,
     [string]$InputPath,
     [string]$OutputPath,
+    [string]$Version,
     [string]$RepoUrl,
     [string]$Branch = "main",
     [switch]$IncludeChangelog,
@@ -233,6 +234,16 @@ function Convert-TableToBBCode {
 
 # Read source markdown as UTF-8
 $rawMd = Get-Content -LiteralPath $InputPath -Raw -Encoding UTF8
+
+# Optionally stamp the published version into the H1 heading so BBCode always matches the release
+if (-not [string]::IsNullOrWhiteSpace($Version)) {
+    $rawMd = [regex]::Replace(
+        $rawMd,
+        '(?m)^(#\s+.+?`[^`]+`\s+v)[^\)\r\n]+(\))',
+        "`${1}$($Version.Trim())`${2}",
+        1
+    )
+}
 
 # Optionally strip Changelog section
 if (-not $IncludeChangelog) {

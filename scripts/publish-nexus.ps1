@@ -8,6 +8,7 @@ param(
     [string]$Category = "",
     [string]$ApiKey,
     [string]$NotesFile,
+    [string]$ReadmePath,
     [string]$ArchivePath,
     [string]$UploadId,
     [switch]$SkipBuild,
@@ -184,14 +185,28 @@ if (-not [string]::IsNullOrWhiteSpace($NotesFile)) {
 
 $modPageUrl = "https://www.nexusmods.com/$gameDomain/mods/$modId"
 $nexusDescScript = Join-Path $PSScriptRoot "export-nexus-description.ps1"
-$nexusDescPath   = Join-Path $modRoot "nexus-description.bbcode"
+$nexusDescPath   = Join-Path $env:TEMP "nexus-description-$modName-$fullVersion.bbcode"
 
 if (Test-Path -LiteralPath $nexusDescScript -PathType Leaf) {
     if ($DryRun) {
-        Write-Host "[DRY-RUN] Would regenerate Nexus BBCode description at '$nexusDescPath'" -ForegroundColor DarkCyan
+        $readmeNote = if (-not [string]::IsNullOrWhiteSpace($ReadmePath)) { " from '$ReadmePath'" } else { "" }
+        Write-Host "[DRY-RUN] Would regenerate Nexus BBCode description (v$fullVersion)$readmeNote at '$nexusDescPath'" -ForegroundColor DarkCyan
     } else {
-        & $nexusDescScript -ModFolder $ModFolder -OutputPath $nexusDescPath
+        $exportArgs = @{
+            ModFolder  = $ModFolder
+            OutputPath = $nexusDescPath
+            Version    = $fullVersion
+        }
+        if (-not [string]::IsNullOrWhiteSpace($ReadmePath)) {
+            if (-not (Test-Path -LiteralPath $ReadmePath -PathType Leaf)) {
+                throw "README file not found: '$ReadmePath'"
+            }
+            $exportArgs["InputPath"] = $ReadmePath
+        }
+        & $nexusDescScript @exportArgs
     }
+} else {
+    Write-Warning "BBCode export script not found at '$nexusDescScript'; skipping description generation."
 }
 
 if ($DryRun) {
@@ -303,62 +318,77 @@ if (-not $DescriptionOnly) {
 }
 
 # Sync Full description (BBCode) from README.md via PATCH /v3/mods/{uniqueModId}
-if (-not $NoSyncDescription -and -not [string]::IsNullOrWhiteSpace($uniqueModId) -and (Test-Path -LiteralPath $nexusDescPath -PathType Leaf)) {
-    $bbcodeDesc = (Get-Content -LiteralPath $nexusDescPath -Raw).Trim()
-    if (-not [string]::IsNullOrWhiteSpace($bbcodeDesc)) {
-        Write-Host "Syncing full mod description (BBCode) to Nexus Mods (mod UID $uniqueModId)..." -ForegroundColor Yellow
-        $modPatchBody = @{
-            description = $bbcodeDesc
-        } | ConvertTo-Json -Depth 4
-        Invoke-RestMethod `
-            -Uri "$apiBaseUrl/mods/$uniqueModId" `
-            -Method Patch `
-            -Headers $apiHeaders `
-            -ContentType "application/json" `
-            -Body $modPatchBody | Out-Null
-        Write-Host "Synced full mod description from README.md." -ForegroundColor Green
+if (-not $NoSyncDescription) {
+    if ([string]::IsNullOrWhiteSpace($uniqueModId)) {
+        Write-Warning "Skipping Nexus Mods description sync: 'uniqueModId' is not set in '$nexusConfigPath'."
+    } elseif (-not (Test-Path -LiteralPath $nexusDescPath -PathType Leaf)) {
+        Write-Warning "Skipping Nexus Mods description sync: generated BBCode file not found at '$nexusDescPath'."
+    } else {
+        $bbcodeDesc = (Get-Content -LiteralPath $nexusDescPath -Raw).Trim()
+        if ([string]::IsNullOrWhiteSpace($bbcodeDesc)) {
+            Write-Warning "Skipping Nexus Mods description sync: generated BBCode file '$nexusDescPath' is empty."
+        } else {
+            Write-Host "Syncing full mod description (BBCode) to Nexus Mods (mod UID $uniqueModId)..." -ForegroundColor Yellow
+            $modPatchBody = @{
+                description = $bbcodeDesc
+            } | ConvertTo-Json -Depth 4
+            Invoke-RestMethod `
+                -Uri "$apiBaseUrl/mods/$uniqueModId" `
+                -Method Patch `
+                -Headers $apiHeaders `
+                -ContentType "application/json" `
+                -Body $modPatchBody | Out-Null
+            Write-Host "Synced full mod description from README.md." -ForegroundColor Green
+        }
     }
+}
+if (Test-Path -LiteralPath $nexusDescPath -PathType Leaf) {
+    Remove-Item -LiteralPath $nexusDescPath -Force -ErrorAction SilentlyContinue
 }
 
 # Sync version changelog to Nexus Mods Changelogs tab via POST /v3/mods/{uniqueModId}/changelogs
-if (-not $NoSyncChangelog -and -not [string]::IsNullOrWhiteSpace($uniqueModId) -and -not [string]::IsNullOrWhiteSpace($notes)) {
-    $cleanChangelog = [regex]::Replace($notes, '\[([^\]]+)\]\([^\)]+\)', '$1')
-    $cleanChangelog = [regex]::Replace($cleanChangelog, '(?m)^###\s+v[^\r\n]+\r?\n?', '')
-    $cleanChangelog = [regex]::Replace($cleanChangelog, '[*_`]+', '').Trim()
+if (-not $NoSyncChangelog) {
+    if ([string]::IsNullOrWhiteSpace($uniqueModId)) {
+        Write-Warning "Skipping Nexus Mods changelog sync: 'uniqueModId' is not set in '$nexusConfigPath'."
+    } elseif (-not [string]::IsNullOrWhiteSpace($notes)) {
+        $cleanChangelog = [regex]::Replace($notes, '\[([^\]]+)\]\([^\)]+\)', '$1')
+        $cleanChangelog = [regex]::Replace($cleanChangelog, '(?m)^###\s+v[^\r\n]+\r?\n?', '')
+        $cleanChangelog = [regex]::Replace($cleanChangelog, '[*_`]+', '').Trim()
 
-    if (-not [string]::IsNullOrWhiteSpace($cleanChangelog)) {
-        $alreadyHasVersion = $false
-        try {
-            $existingLogs = Invoke-RestMethod `
-                -Uri "$apiBaseUrl/mods/$uniqueModId/changelogs" `
-                -Method Get `
-                -Headers $apiHeaders
-            $logItems = if ($existingLogs.data) { @($existingLogs.data) } else { @($existingLogs) }
-            foreach ($entry in $logItems) {
-                if ($entry.version -eq $fullVersion) {
-                    $alreadyHasVersion = $true
-                    break
+        if (-not [string]::IsNullOrWhiteSpace($cleanChangelog)) {
+            $alreadyHasVersion = $false
+            try {
+                $existingLogs = Invoke-RestMethod `
+                    -Uri "$apiBaseUrl/mods/$uniqueModId/changelogs" `
+                    -Method Get `
+                    -Headers $apiHeaders
+                $logItems = if ($existingLogs.data) { @($existingLogs.data) } else { @($existingLogs) }
+                foreach ($entry in $logItems) {
+                    if ($entry.version -eq $fullVersion) {
+                        $alreadyHasVersion = $true
+                        break
+                    }
                 }
+            } catch {
+                Write-Warning "Could not check existing Nexus changelogs: $_"
             }
-        } catch {
-            Write-Warning "Could not check existing Nexus changelogs: $_"
-        }
 
-        if ($alreadyHasVersion) {
-            Write-Host "Nexus Mods changelog for v$fullVersion already exists; skipping to avoid duplicates." -ForegroundColor DarkGray
-        } else {
-            Write-Host "Posting changelog for v$fullVersion to Nexus Mods Changelogs tab..." -ForegroundColor Yellow
-            $changelogBody = @{
-                version   = $fullVersion
-                changelog = $cleanChangelog
-            } | ConvertTo-Json -Depth 4
-            Invoke-RestMethod `
-                -Uri "$apiBaseUrl/mods/$uniqueModId/changelogs" `
-                -Method Post `
-                -Headers $apiHeaders `
-                -ContentType "application/json" `
-                -Body $changelogBody | Out-Null
-            Write-Host "Posted changelog for v$fullVersion to Nexus Mods." -ForegroundColor Green
+            if ($alreadyHasVersion) {
+                Write-Host "Nexus Mods changelog for v$fullVersion already exists; skipping to avoid duplicates." -ForegroundColor DarkGray
+            } else {
+                Write-Host "Posting changelog for v$fullVersion to Nexus Mods Changelogs tab..." -ForegroundColor Yellow
+                $changelogBody = @{
+                    version   = $fullVersion
+                    changelog = $cleanChangelog
+                } | ConvertTo-Json -Depth 4
+                Invoke-RestMethod `
+                    -Uri "$apiBaseUrl/mods/$uniqueModId/changelogs" `
+                    -Method Post `
+                    -Headers $apiHeaders `
+                    -ContentType "application/json" `
+                    -Body $changelogBody | Out-Null
+                Write-Host "Posted changelog for v$fullVersion to Nexus Mods." -ForegroundColor Green
+            }
         }
     }
 }

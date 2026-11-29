@@ -84,6 +84,23 @@ jobs:
             $notesPath = $null
           }
 
+          # Extract <mod>/README.md from the release tag so BBCode matches the tagged release
+          $tagReadmePath = $null
+          $matchedModDir = Get-ChildItem -Directory | Where-Object {
+            Test-Path -LiteralPath (Join-Path $_.FullName "ue4ss\Mods\$modName") -PathType Container
+          } | Select-Object -First 1
+          if ($matchedModDir) {
+            git fetch origin "refs/tags/$($env:RELEASE_TAG):refs/tags/$($env:RELEASE_TAG)" --quiet 2>$null
+            $tagReadmeContent = git show "$($env:RELEASE_TAG):$($matchedModDir.Name)/README.md" 2>$null
+            if ($LASTEXITCODE -eq 0 -and $tagReadmeContent) {
+              $tagReadmePath = Join-Path $downloadDir "README.md"
+              Set-Content -LiteralPath $tagReadmePath -Value ($tagReadmeContent -join "`n") -Encoding UTF8
+              Write-Host "Extracted $($matchedModDir.Name)/README.md from tag '$($env:RELEASE_TAG)'." -ForegroundColor Cyan
+            } else {
+              Write-Warning "Could not extract $($matchedModDir.Name)/README.md from tag '$($env:RELEASE_TAG)'; falling back to HEAD."
+            }
+          }
+
           $cliArgs = @(
             "nexus", $modName,
             "-Version", $version,
@@ -99,6 +116,9 @@ jobs:
           }
           if ($notesPath) {
             $cliArgs += @("-NotesFile", $notesPath)
+          }
+          if ($tagReadmePath) {
+            $cliArgs += @("-ReadmePath", $tagReadmePath)
           }
           if ($env:DRY_RUN -eq "true") {
             $cliArgs += "-DryRun"

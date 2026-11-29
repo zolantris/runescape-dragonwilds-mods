@@ -63,7 +63,7 @@ if ($Bump) {
 
 $fullVersion = if ($Channel -and $Channel.ToLower() -ne "stable") { "$Version-$Channel" } else { $Version }
 
-# Keep source modmenu.json and Scripts/main.lua synced with version.json
+# Keep source modmenu.json, Scripts/main.lua, and README.md version heading synced with version.json
 $srcModDir = Join-Path $ue4ssSrc "Mods\$modName"
 $srcMenu   = Join-Path $srcModDir "modmenu.json"
 if (Test-Path $srcMenu) {
@@ -79,6 +79,19 @@ if (Test-Path $srcMain) {
     $updatedSrcLua = [regex]::Replace($srcLuaText, '(local\s+(?:MOD_)?VERSION\s*=\s*")[^"]*(")', "`${1}$fullVersion`${2}")
     if ($updatedSrcLua -ne $srcLuaText) {
         [System.IO.File]::WriteAllText($srcMain, $updatedSrcLua, (New-Object System.Text.UTF8Encoding($false)))
+    }
+}
+$srcReadme = Join-Path $modRoot "README.md"
+if (Test-Path $srcReadme) {
+    $srcReadmeText = Get-Content $srcReadme -Raw -Encoding UTF8
+    $updatedSrcReadme = [regex]::Replace(
+        $srcReadmeText,
+        '(?m)^(#\s+.+?`[^`]+`\s+v)[^\)\r\n]+(\))',
+        "`${1}$fullVersion`${2}",
+        1
+    )
+    if ($updatedSrcReadme -ne $srcReadmeText) {
+        [System.IO.File]::WriteAllText($srcReadme, $updatedSrcReadme, (New-Object System.Text.UTF8Encoding($false)))
     }
 }
 
