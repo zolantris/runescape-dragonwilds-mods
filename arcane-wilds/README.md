@@ -122,6 +122,14 @@ Most runtime settings can be edited live in-game via **Mod Menu** (`Esc > MODS >
 
 ---
 
+## Requirements & Compatibility
+
+* **UE4SS** *(Required)* — Tested on UE4SS `3.0.1-gf6d5f942`.
+* **Mod Menu** *(Optional)* — Supported via `modmenu.json` for live in-game configuration (`Esc > MODS > Arcane Wilds`).
+* **Game Version** — Tested on *RuneScape: Dragonwilds* `V4.0.0 STEAM 935 1 2026-11-23T02-55Z`.
+
+---
+
 ## Installation & Multiplayer
 
 ### Vortex (Recommended)
