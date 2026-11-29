@@ -189,12 +189,19 @@ try {
         return
     }
 
-    # Commit & push updated README.md / version.json before creating the release tag
+    $isGitHubActions = ($env:GITHUB_ACTIONS -eq "true")
+
+    # Commit & push updated README.md / version.json before creating the release tag (local runs only;
+    # GitHub Actions cannot push directly to PR-protected main)
     if ($dirtyReleaseFiles.Count -gt 0) {
-        Write-Host "Committing updated release metadata ($relReadme)..." -ForegroundColor Cyan
-        git add -- $relReadme $relVersion 2>$null
-        git commit -m "chore(release): update $ModFolder README for v$fullVersion"
-        git push
+        if ($isGitHubActions) {
+            Write-Host "Skipping direct commit/push of ($relReadme) on protected main in GitHub Actions." -ForegroundColor Yellow
+        } else {
+            Write-Host "Committing updated release metadata ($relReadme)..." -ForegroundColor Cyan
+            git add -- $relReadme $relVersion 2>$null
+            git commit --no-verify -m "chore(release): update $ModFolder README for v$fullVersion"
+            git push
+        }
     }
 
     if ($ForceUpdate) {
@@ -208,12 +215,17 @@ try {
         }
     }
 
-    git tag -a $tagName -m "Release $tagName"
-    git push origin $tagName
-
     Set-Content -Path $notesFile -Value $notes -Encoding UTF8
 
     $ghArgs = @("release", "create", $tagName, $zipPath, "--title", "$modName v$fullVersion", "--notes-file", $notesFile, "--generate-notes")
+    if ($isGitHubActions) {
+        # Create the tag directly via the GitHub Releases API targeting the checked-out commit on main
+        $targetSha = (git rev-parse HEAD).Trim()
+        $ghArgs += @("--target", $targetSha)
+    } else {
+        git tag -a $tagName -m "Release $tagName"
+        git push origin $tagName
+    }
     if ($prevTag) {
         $ghArgs += @("--notes-start-tag", $prevTag)
     }
