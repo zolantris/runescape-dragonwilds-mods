@@ -3,11 +3,6 @@ name: Lua Tests & Coverage
 on:
   pull_request:
     branches: [main, "release/**"]
-    paths:
-      - "**/*.lua"
-      - "**/*.json"
-      - "scripts/validate_json.py"
-      - ".github/workflows/arcane-wilds-tests.yml"
   push:
     branches: [main, "release/**"]
     paths:
