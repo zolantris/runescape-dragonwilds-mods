@@ -505,6 +505,16 @@ switch ($cmd) {
         return
     }
 
+    { $_ -in @("crash", "analyze-crash") } {
+        $parsed = Parse-CliArgs -RawArgs $RemainingArgs -SwitchNames @("ExtractOnly", "Verbose", "Debug")
+        $params = $parsed.Named
+        if (-not $params.ContainsKey("CrashDir") -and $parsed.Positional.Count -ge 1) {
+            $params["CrashDir"] = [string]$parsed.Positional[0]
+        }
+        & (Join-Path $scriptsDir "analyze-crash.ps1") @params
+        return
+    }
+
     default {
         Write-Host "Unknown command '$Command'." -ForegroundColor Red
         Write-Host ""
