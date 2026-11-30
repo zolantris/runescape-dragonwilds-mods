@@ -919,9 +919,36 @@ export class SpellsTab {
 
       const timelineHint = document.createElement("div");
       timelineHint.className = "combo-row-meta";
-      timelineHint.style.marginBottom = "10px";
-      timelineHint.textContent = "Orchestrate multi-step spells by adding timed cues (spell, vfx, sfx, hit, chainstrike, anim…).";
+      timelineHint.style.marginBottom = "8px";
+      timelineHint.textContent = "Orchestrate multi-step spells by adding timed cues (spell, custom_spell, vfx, sfx, hit, chainstrike, anim…).";
       cuesCard.appendChild(timelineHint);
+
+      const cueGuide = document.createElement("details");
+      cueGuide.className = "cue-guide";
+      cueGuide.innerHTML = `
+        <summary>What do the cue types &amp; timings mean?</summary>
+        <div class="cue-guide-grid">
+          <div><code>spell</code> — Casts a built-in game spell (e.g. <em>DA_Spell_Primary_Air_04</em>).</div>
+          <div><code>custom_spell</code> — Invokes another one of your custom spells (loops are blocked automatically).</div>
+          <div><code>vfx</code> — Plays a visual effect (particles, lightning, fire, explosions).</div>
+          <div><code>sfx</code> — Plays a sound effect.</div>
+          <div><code>hit</code> — Deals an area-of-effect damage pulse around a target.</div>
+          <div><code>chainstrike</code> — Fires a multi-hit barrage that chains between nearby enemies.</div>
+          <div><code>anim</code> — Plays a casting animation on your character.</div>
+          <div><code>weaponAnim</code> — Plays an animation on your equipped staff or wand.</div>
+          <div><code>targetAnim</code> — Plays a hit-reaction animation on enemies hit by the spell.</div>
+          <div><code>actor</code> — Spawns an in-world blueprint/object.</div>
+          <div><code>decal</code> — Projects a ground mark or scorch effect.</div>
+          <div><code>shake</code> — Triggers a camera shake for impact feel.</div>
+        </div>
+        <div class="cue-guide-timing">
+          <strong>Timing (AT):</strong>
+          <code>@0.00</code> exact seconds from cast start ·
+          <code>&gt;id</code> wait until cue <em>id</em> finishes/impacts ·
+          <code>&amp;id+0.1</code> run at the same time as cue <em>id</em> (with optional delay).
+        </div>
+      `;
+      cuesCard.appendChild(cueGuide);
 
       const cuesList = document.createElement("div");
       cuesList.className = "cues-list";
