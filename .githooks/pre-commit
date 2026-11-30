@@ -4,4 +4,4 @@
 set -e
 
 git_dir="$(git rev-parse --git-dir)"
-date +%s > "$git_dir/.ai-commit-enabled"
+printf '%s %s\n' "$(date +%s)" "$PPID" > "$git_dir/.ai-commit-enabled"
