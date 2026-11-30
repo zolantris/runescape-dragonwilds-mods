@@ -6,6 +6,7 @@ const CUE_TYPES = [
   "vfx",
   "sfx",
   "spell",
+  "custom_spell",
   "hit",
   "chainstrike",
   "anim",
@@ -294,12 +295,107 @@ export class SpellsTab {
     this.renderEditor();
   }
 
+  getAllMergedSpells() {
+    const defaults = this.getDefaultSpells() || {};
+    const userSpells = (this.getUserSpellsState() || {}).spells || {};
+    const merged = {};
+    Object.entries(defaults).forEach(([k, v]) => { merged[k.toLowerCase()] = { id: k, def: v }; });
+    Object.entries(userSpells).forEach(([k, v]) => { merged[k.toLowerCase()] = { id: k, def: v }; });
+    return merged;
+  }
+
+  getCustomSpellOptions() {
+    const merged = this.getAllMergedSpells();
+    return Object.values(merged)
+      .sort((a, b) => a.id.localeCompare(b.id))
+      .map(({ id, def }) => ({
+        value: id,
+        label: def?.displayName ? `${id} — ${def.displayName}` : id,
+      }));
+  }
+
+  validateAllSpells() {
+    const merged = this.getAllMergedSpells();
+    const bySpell = new Map();
+    const addErr = (keyLower, field, code, message) => {
+      if (!bySpell.has(keyLower)) bySpell.set(keyLower, []);
+      bySpell.get(keyLower).push({ field, code, message });
+    };
+
+    const adj = new Map();
+    Object.entries(merged).forEach(([keyLower, { def }]) => {
+      const refs = [];
+      const cues = Array.isArray(def?.cues) ? def.cues : [];
+      cues.forEach((cue, idx) => {
+        if (cue && String(cue.type || "").toLowerCase() === "custom_spell") {
+          const target = String(cue.asset || "").trim();
+          refs.push({ cueIndex: idx, target, targetKey: target.toLowerCase() });
+        }
+      });
+      adj.set(keyLower, refs);
+
+      if (def?.speed !== undefined && def?.speed !== null && (typeof def.speed !== "number" || Number.isNaN(def.speed) || def.speed <= 0)) {
+        addErr(keyLower, "speed", "INVALID_RANGE", "Speed must be a positive number.");
+      }
+      if (def?.runeCost && typeof def.runeCost === "object" && def.runeCost.count !== undefined && (Number(def.runeCost.count) < 1 || Number.isNaN(Number(def.runeCost.count)))) {
+        addErr(keyLower, "runeCost.count", "INVALID_RANGE", "Rune count must be at least 1.");
+      }
+      if (def?.requiredMagicLevel !== undefined && (Number(def.requiredMagicLevel) < 0 || Number.isNaN(Number(def.requiredMagicLevel)))) {
+        addErr(keyLower, "requiredMagicLevel", "INVALID_RANGE", "Required magic level cannot be negative.");
+      }
+    });
+
+    const findCyclePath = (startKey, firstTargetKey) => {
+      const startName = merged[startKey]?.id || startKey;
+      if (firstTargetKey === startKey) return [startName, startName];
+      const visited = new Set([startKey]);
+      const stack = [startName];
+      const dfs = (currKey) => {
+        if (currKey === startKey) return true;
+        if (visited.has(currKey)) return false;
+        visited.add(currKey);
+        stack.push(merged[currKey]?.id || currKey);
+        for (const ref of adj.get(currKey) || []) {
+          if (ref.targetKey && merged[ref.targetKey]) {
+            if (ref.targetKey === startKey) {
+              stack.push(startName);
+              return true;
+            }
+            if (dfs(ref.targetKey)) return true;
+          }
+        }
+        stack.pop();
+        return false;
+      };
+      return dfs(firstTargetKey) ? stack : null;
+    };
+
+    adj.forEach((refs, keyLower) => {
+      refs.forEach((ref) => {
+        const field = `cues[${ref.cueIndex}].asset`;
+        if (!ref.targetKey) {
+          addErr(keyLower, field, "EMPTY_REF", "Select a custom spell to invoke.");
+        } else if (!merged[ref.targetKey]) {
+          addErr(keyLower, field, "MISSING_REF", `Referenced custom spell '${ref.target}' does not exist.`);
+        } else {
+          const cycle = findCyclePath(keyLower, ref.targetKey);
+          if (cycle) {
+            addErr(keyLower, field, "CYCLE", `Circular custom_spell reference: ${cycle.join(" → ")}`);
+          }
+        }
+      });
+    });
+
+    return bySpell;
+  }
+
   renderList() {
     const uState = this.getUserSpellsState();
     const userSpells = uState.spells || {};
     const defaultSpells = this.getDefaultSpells() || {};
     const disabledSet = new Set((uState.disabledDefaults || []).map((x) => String(x).toLowerCase()));
     const enabledSet = new Set((uState.enabledDefaults || []).map((x) => String(x).toLowerCase()));
+    const validationBySpell = this.validateAllSpells();
 
     this.listEl.innerHTML = "";
 
@@ -327,7 +423,8 @@ export class SpellsTab {
 
       const item = document.createElement("div");
       const isSelected = this.selectedLayer === "user" && id === this.selectedId;
-      item.className = `spell-list-item${isSelected ? " active" : ""}${def?.enabled === false ? " disabled" : ""}`;
+      const spellErrs = validationBySpell.get(id.toLowerCase()) || [];
+      item.className = `spell-list-item${isSelected ? " active" : ""}${def?.enabled === false ? " disabled" : ""}${spellErrs.length ? " invalid" : ""}`;
       item.addEventListener("click", () => {
         this.selectedId = id;
         this.selectedLayer = "user";
@@ -338,6 +435,13 @@ export class SpellsTab {
       const nameEl = document.createElement("div");
       nameEl.className = "spell-item-name";
       nameEl.textContent = def?.displayName || id;
+      if (spellErrs.length) {
+        const badge = document.createElement("span");
+        badge.className = "spell-invalid-badge";
+        badge.textContent = "!";
+        badge.title = spellErrs.map((e) => e.message).join("\n");
+        nameEl.appendChild(badge);
+      }
       const subEl = document.createElement("div");
       subEl.className = "spell-item-sub";
       const mode = this.getSpellMode(id, def);
@@ -831,8 +935,10 @@ export class SpellsTab {
           : "No timeline cues yet. Pick a cue type (spell, vfx, sfx, hit, anim, chainstrike…) and click + Add Cue.";
         cuesList.appendChild(empty);
       } else {
+        const validationBySpell = this.validateAllSpells();
+        const spellErrs = validationBySpell.get(String(this.selectedId || "").toLowerCase()) || [];
         cues.forEach((cue, cIdx) => {
-          cuesList.appendChild(this.renderCueCard(def, cue, cIdx, { readOnly }));
+          cuesList.appendChild(this.renderCueCard(def, cue, cIdx, { readOnly, spellErrors: spellErrs }));
         });
       }
 
@@ -842,7 +948,7 @@ export class SpellsTab {
     this.editorEl.appendChild(formHost);
   }
 
-  renderCueCard(def, cue, cIdx, { readOnly = false } = {}) {
+  renderCueCard(def, cue, cIdx, { readOnly = false, spellErrors = [] } = {}) {
     const card = document.createElement("div");
     card.className = "cue-card";
 
@@ -917,6 +1023,21 @@ export class SpellsTab {
         cue.asset = v;
         this.onDirty();
       }));
+    } else if (t === "custom_spell") {
+      const fieldEl = this.makeAssetField("Custom Spell", cue.asset || "", () => this.getCustomSpellOptions(), (v) => {
+        cue.asset = v;
+        this.onDirty();
+        this.render();
+      });
+      const cueErrs = spellErrors.filter((e) => e.field === `cues[${cIdx}].asset`);
+      if (cueErrs.length) {
+        fieldEl.classList.add("field-invalid");
+        const errEl = document.createElement("div");
+        errEl.className = "field-error-msg";
+        errEl.textContent = cueErrs.map((e) => e.message).join(" ");
+        fieldEl.appendChild(errEl);
+      }
+      grid.appendChild(fieldEl);
     } else if (t === "anim" || t === "weaponAnim" || t === "targetAnim") {
       grid.appendChild(this.makeAssetField("Montage Asset (Detected)", cue.asset || "", () => this.catalogStore.getMontageOptions(), (v) => {
         if (!v || v.trim() === "") delete cue.asset;
@@ -1088,6 +1209,8 @@ function createDefaultCue(type) {
       return { type: "sfx", at: "@0.00", asset: "lightning", target: "player", volume: 1.0, pitch: 1.0 };
     case "spell":
       return { type: "spell", id: "proj", at: "@0.00", asset: "DA_Spell_Primary_Air_01", trackImpact: true, impactTimeout: 1.8 };
+    case "custom_spell":
+      return { type: "custom_spell", at: "@0.00", asset: "" };
     case "hit":
       return { type: "hit", at: "@0.10", target: "impact", radius: 350, damage: [65, 125], class: "Magical", force: 260 };
     case "chainstrike":

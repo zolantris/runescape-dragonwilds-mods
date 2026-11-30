@@ -504,4 +504,112 @@ VFX   = &     | lightning | target=impact | scale=0.35,0.35,0.45 | dur=1.10
         T.AssertNotNil(err)
         T.AssertContains(err, "line 1")
     end)
+
+    T.Test("custom_spell cue validation detects cycles, missing refs, empty refs, and valid DAGs", function()
+        -- Valid diamond DAG: Combo -> Left & Right; Left -> Leaf; Right -> Leaf
+        local dagJson = [[{
+            "spells": {
+                "Leaf": { "category": "Fire", "cues": [{ "type": "vfx", "at": "@0.00", "asset": "fire" }] },
+                "Left": { "category": "Fire", "cues": [{ "type": "custom_spell", "at": "@0.00", "asset": "Leaf" }] },
+                "Right": { "category": "Fire", "cues": [{ "type": "custom_spell", "at": "@0.00", "asset": "Leaf" }] },
+                "Combo": {
+                    "category": "Fire",
+                    "cues": [
+                        { "type": "custom_spell", "at": "@0.00", "asset": "Left" },
+                        { "type": "custom_spell", "at": "@0.20", "asset": "Right" }
+                    ]
+                }
+            }
+        }]]
+        local dagDefs, dagErr = CustomSpells.ParseDefinitions(dagJson)
+        T.AssertNil(dagErr)
+        local dagVal = CustomSpells.ValidateDefinitions(dagDefs)
+        T.AssertTrue(dagVal.valid)
+        T.AssertNil(dagVal.bySpell["combo"])
+
+        -- Invalid cases: self-loop, 3-node cycle, missing ref, empty ref
+        local badJson = [[{
+            "spells": {
+                "SelfLoop": { "category": "Air", "cues": [{ "type": "custom_spell", "at": "@0.00", "asset": "SelfLoop" }] },
+                "CycleA": { "category": "Air", "cues": [{ "type": "custom_spell", "at": "@0.00", "asset": "CycleB" }] },
+                "CycleB": { "category": "Air", "cues": [{ "type": "custom_spell", "at": "@0.00", "asset": "CycleC" }] },
+                "CycleC": { "category": "Air", "cues": [{ "type": "custom_spell", "at": "@0.00", "asset": "CycleA" }] },
+                "MissingRef": { "category": "Air", "cues": [{ "type": "custom_spell", "at": "@0.00", "asset": "GhostSpell" }] },
+                "EmptyRef": { "category": "Air", "cues": [{ "type": "custom_spell", "at": "@0.00", "asset": "" }] },
+                "GoodSpell": { "category": "Air", "cues": [{ "type": "vfx", "at": "@0.00", "asset": "lightning" }] }
+            }
+        }]]
+        local badDefs, badErr = CustomSpells.ParseDefinitions(badJson)
+        T.AssertNil(badErr)
+        local val = CustomSpells.ValidateDefinitions(badDefs)
+        T.AssertFalse(val.valid)
+        T.AssertTrue(val.invalidSpells["selfloop"])
+        T.AssertEq(val.bySpell["selfloop"][1].code, "CYCLE")
+        T.AssertTrue(val.invalidSpells["cyclea"])
+        T.AssertEq(val.bySpell["cyclea"][1].code, "CYCLE")
+        T.AssertContains(val.bySpell["cyclea"][1].message, "CycleA -> CycleB -> CycleC -> CycleA")
+        T.AssertTrue(val.invalidSpells["missingref"])
+        T.AssertEq(val.bySpell["missingref"][1].code, "MISSING_REF")
+        T.AssertTrue(val.invalidSpells["emptyref"])
+        T.AssertEq(val.bySpell["emptyref"][1].code, "EMPTY_REF")
+        T.AssertNil(val.invalidSpells["goodspell"])
+
+        -- BuildCustomRegistryEntries skips invalid spells and keeps valid ones
+        Mock.Reset()
+        local SpellScanner = require("spell_scanner")
+        local entries = CustomSpells.BuildCustomRegistryEntries(badDefs, {}, {}, {}, SpellScanner.SafeGetName, SpellScanner.ExtractShortObjectName)
+        T.AssertNil(entries["selfloop"])
+        T.AssertNil(entries["cyclea"])
+        T.AssertNil(entries["missingref"])
+        T.AssertNil(entries["emptyref"])
+        T.AssertNotNil(entries["goodspell"])
+    end)
+
+    T.Test("TimelineRunner executes custom_spell cue and blocks runtime cycles", function()
+        Mock.Reset()
+        local TimelineRunner = require("timeline_runner")
+        local SpellScanner = require("spell_scanner")
+
+        local childBaseSpell = Mock.MakeUObject("DominionSpellData /Game/DA_Child.DA_Child")
+        local triggered = {}
+        local bpLib = Mock.MakeUObject("BPLib", {
+            TriggerModularAbilityForPlayer = function(_, _, sp) table.insert(triggered, sp) end
+        })
+        Mock.RegisterPath("/Script/Dominion.Default__DominionRuntimeBlueprintLibrary", bpLib)
+
+        local pawn = Mock.MakeUObject("DominionPlayerCharacter /Game/Pawn.Pawn", {
+            K2_GetActorLocation = function() return { X = 0, Y = 0, Z = 0 } end,
+            K2_GetActorRotation = function() return { Pitch = 0, Yaw = 0, Roll = 0 } end
+        })
+
+        local defs, err = CustomSpells.ParseDefinitions([[{
+            "spells": {
+                "ChildSpell": {
+                    "category": "Fire",
+                    "baseSpell": "DA_Child",
+                    "cues": [{ "type": "sfx", "at": "@0.00", "asset": "fire" }]
+                },
+                "ParentSpell": {
+                    "category": "Fire",
+                    "baseSpell": null,
+                    "cues": [{ "type": "custom_spell", "at": "@0.00", "asset": "ChildSpell" }]
+                }
+            }
+        }]])
+        T.AssertNil(err)
+
+        local reg = {
+            ["da_child"] = { shortName = "DA_Child", fullName = "DominionSpellData /Game/DA_Child.DA_Child", spellObj = childBaseSpell }
+        }
+        local built = CustomSpells.BuildCustomRegistryEntries(defs, reg, {}, {}, SpellScanner.SafeGetName, SpellScanner.ExtractShortObjectName)
+        for k, v in pairs(built) do reg[k] = v end
+
+        local state = { SpellRegistry = reg, ActiveTimelines = {} }
+        local logs = {}
+        local tl = TimelineRunner.StartSpellTimeline({}, state, pawn, nil, reg["parentspell"], 1.0, CustomSpells, SpellScanner.SafeGetName, function(m) table.insert(logs, m) end)
+        T.AssertNotNil(tl)
+        T.AssertEq(#triggered, 1)
+        T.AssertEq(triggered[1], childBaseSpell)
+        T.AssertTrue(#state.ActiveTimelines >= 2)
+    end)
 end)

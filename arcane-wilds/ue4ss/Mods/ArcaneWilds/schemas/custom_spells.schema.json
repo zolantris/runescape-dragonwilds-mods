@@ -169,6 +169,7 @@
             "sfx",
             "actor",
             "spell",
+            "custom_spell",
             "hit",
             "decal",
             "shake",

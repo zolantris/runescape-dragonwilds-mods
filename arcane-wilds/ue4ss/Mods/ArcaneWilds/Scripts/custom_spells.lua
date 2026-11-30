@@ -664,11 +664,133 @@ local function ExtractMontageFromSpellModules(spellObj, safeGetNameFn, extractSh
     return montObj, montShort
 end
 
+local function ExtractCustomSpellCueRefs(def)
+    local refs = {}
+    if not def then return refs end
+    local jsonCues = def.jsonCues
+    if type(jsonCues) == "table" then
+        for idx, rc in ipairs(jsonCues) do
+            local ctype = rc and rc.type and tostring(rc.type):lower() or ""
+            if ctype == "custom_spell" or ctype == "customspell" then
+                local target = Trim(tostring(rc.asset or rc.spell or ""))
+                table.insert(refs, { cueIndex = idx, target = target, targetKey = target:lower() })
+            end
+        end
+    end
+    local rawCues = def.rawCues
+    if type(rawCues) == "table" then
+        for idx, rc in ipairs(rawCues) do
+            local ctype = rc and (rc.type or rc.key) and tostring(rc.type or rc.key):lower() or ""
+            if ctype == "custom_spell" or ctype == "customspell" then
+                local target = Trim(tostring(rc.asset or rc.spell or ""))
+                table.insert(refs, { cueIndex = idx, target = target, targetKey = target:lower() })
+            end
+        end
+    end
+    return refs
+end
+
+-- Validates all custom spell definitions, including DFS cycle detection on custom_spell cues.
+-- Returns { valid = bool, bySpell = { [keyLower] = { { field, code, message }, ... } }, invalidSpells = { [keyLower] = true } }
+function CustomSpells.ValidateDefinitions(defs)
+    local result = { valid = true, bySpell = {}, invalidSpells = {} }
+    if type(defs) ~= "table" then return result end
+
+    local function addErr(spellKey, field, code, message)
+        result.valid = false
+        result.invalidSpells[spellKey] = true
+        if not result.bySpell[spellKey] then result.bySpell[spellKey] = {} end
+        table.insert(result.bySpell[spellKey], {
+            field = field,
+            code = code,
+            message = message
+        })
+    end
+
+    -- Build adjacency list for custom_spell cue references
+    local adj = {}
+    for keyLower, def in pairs(defs) do
+        adj[keyLower] = ExtractCustomSpellCueRefs(def)
+
+        if def.speed ~= nil and (type(def.speed) ~= "number" or def.speed <= 0) then
+            addErr(keyLower, "speed", "INVALID_RANGE", "Speed must be a positive number.")
+        end
+        if def.runeCount ~= nil and (type(def.runeCount) ~= "number" or def.runeCount < 1) then
+            addErr(keyLower, "runeCost.count", "INVALID_RANGE", "Rune count must be at least 1.")
+        end
+        if def.requiredMagicLevel ~= nil and (type(def.requiredMagicLevel) ~= "number" or def.requiredMagicLevel < 0) then
+            addErr(keyLower, "requiredMagicLevel", "INVALID_RANGE", "Required magic level cannot be negative.")
+        end
+    end
+
+    -- Helper: DFS from startKey through targetKey to detect if targetKey can reach startKey (or any cycle)
+    local function findCyclePath(startKey, firstTargetKey)
+        if firstTargetKey == startKey then
+            local name = defs[startKey] and defs[startKey].name or startKey
+            return { name, name }
+        end
+        local visited = { [startKey] = true }
+        local stack = { defs[startKey] and defs[startKey].name or startKey }
+        local function dfs(currKey)
+            if currKey == startKey then
+                return true
+            end
+            if visited[currKey] then return false end
+            visited[currKey] = true
+            local currDef = defs[currKey]
+            table.insert(stack, currDef and currDef.name or currKey)
+            for _, ref in ipairs(adj[currKey] or {}) do
+                if ref.targetKey ~= "" and defs[ref.targetKey] then
+                    if ref.targetKey == startKey then
+                        table.insert(stack, defs[startKey] and defs[startKey].name or startKey)
+                        return true
+                    end
+                    if dfs(ref.targetKey) then
+                        return true
+                    end
+                end
+            end
+            table.remove(stack)
+            return false
+        end
+        if dfs(firstTargetKey) then
+            return stack
+        end
+        return nil
+    end
+
+    for keyLower, refs in pairs(adj) do
+        for _, ref in ipairs(refs) do
+            local field = "cues[" .. tostring(ref.cueIndex) .. "].asset"
+            if ref.targetKey == "" then
+                addErr(keyLower, field, "EMPTY_REF", "Custom spell cue is missing a target spell.")
+            elseif not defs[ref.targetKey] then
+                addErr(keyLower, field, "MISSING_REF", "Referenced custom spell '" .. ref.target .. "' does not exist.")
+            else
+                local cycle = findCyclePath(keyLower, ref.targetKey)
+                if cycle then
+                    addErr(keyLower, field, "CYCLE", "Circular custom_spell reference: " .. table.concat(cycle, " -> "))
+                end
+            end
+        end
+    end
+
+    return result
+end
+
 function CustomSpells.BuildCustomRegistryEntries(defs, spellRegistry, spellChains, runeCache, safeGetNameFn, extractShortFn)
     local customEntries = {}
     if not defs or next(defs) == nil then return customEntries end
 
+    local validation = CustomSpells.ValidateDefinitions(defs)
+
     for keyLower, def in pairs(defs) do
+        if validation.invalidSpells[keyLower] then
+            local errs = validation.bySpell[keyLower] or {}
+            local msgs = {}
+            for _, e in ipairs(errs) do table.insert(msgs, e.field .. ": " .. e.message) end
+            print("[ArcaneWilds][ERROR] Skipping invalid custom spell [" .. tostring(def.name or keyLower) .. "]: " .. table.concat(msgs, "; ") .. "\n")
+        else
         local baseKey = def.baseSpell and def.baseSpell:lower() or nil
         local baseEntry = baseKey and spellRegistry[baseKey] or nil
 
@@ -878,6 +1000,7 @@ function CustomSpells.BuildCustomRegistryEntries(defs, spellRegistry, spellChain
             end
 
             customEntries[keyLower] = entry
+        end
         end
     end
 

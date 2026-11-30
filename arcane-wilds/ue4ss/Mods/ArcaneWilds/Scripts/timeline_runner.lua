@@ -2041,6 +2041,70 @@ local function ExecuteCueOnGameThread(tlInst, cue, cueState, config, state, pawn
             cueState.expectedDur = (p.dur ~= nil) and (scaleSpeed and (p.dur / stageSpeed) or p.dur) or 0.0
         end
 
+    elseif cType == "custom_spell" then
+        local targetName = cue.asset and tostring(cue.asset) or ""
+        if targetName == "" then return end
+        local targetKey = targetName:lower()
+
+        local MAX_CUSTOM_SPELL_DEPTH = 6
+        local currDepth = tonumber(tlInst.depth) or 0
+        local ancestors = tlInst.ancestorSet or { [tlInst.spellKey] = true }
+
+        if ancestors[targetKey] then
+            LogMismatchOnce(tlInst.spellName .. ":" .. tostring(cue.index) .. ":cycle:" .. targetKey,
+                string.format("CustomSpell [%s] Cue #%d (custom_spell): circular reference to '%s' blocked at runtime.", tlInst.spellName, cue.index, targetName))
+            cueState.expectedDur = 0.0
+            return
+        end
+        if currDepth >= MAX_CUSTOM_SPELL_DEPTH then
+            LogMismatchOnce(tlInst.spellName .. ":" .. tostring(cue.index) .. ":depth:" .. targetKey,
+                string.format("CustomSpell [%s] Cue #%d (custom_spell): max nesting depth (%d) reached for '%s'; skipping safely.", tlInst.spellName, cue.index, MAX_CUSTOM_SPELL_DEPTH, targetName))
+            cueState.expectedDur = 0.0
+            return
+        end
+
+        local targetEntry = state and state.SpellRegistry and state.SpellRegistry[targetKey] or nil
+        if not targetEntry or not targetEntry.isCustomSpell then
+            LogMismatchOnce(tlInst.spellName .. ":" .. tostring(cue.index) .. ":missing_custom:" .. targetKey,
+                string.format("CustomSpell [%s] Cue #%d (custom_spell): custom spell '%s' not found in SpellRegistry; skipping safely.", tlInst.spellName, cue.index, targetName))
+            cueState.expectedDur = 0.0
+            return
+        end
+
+        local baseRate = tonumber(p.rate) or tonumber(targetEntry.customOverrideSpeed) or 1.0
+        local effectiveRate = math.max(0.25, scaleSpeed and (baseRate * stageSpeed) or baseRate)
+
+        -- Trigger base spell if the referenced custom spell has one (sub-spell bypasses rune cost / level gate)
+        if not targetEntry.suppressBaseSpell and IsValidUObject(targetEntry.spellObj) then
+            pcall(function()
+                local bpLib = StaticFindObject("/Script/Dominion.Default__DominionRuntimeBlueprintLibrary")
+                if IsValidUObject(bpLib) and HasUFunc(bpLib, "TriggerModularAbilityForPlayer") then
+                    bpLib:TriggerModularAbilityForPlayer(pawn, targetEntry.spellObj)
+                end
+            end)
+        end
+
+        -- Start referenced custom spell's timeline as a parallel child with inherited ancestor set & incremented depth
+        local childDur = 0.0
+        if targetEntry.hasTimeline and targetEntry.timeline and targetEntry.timeline.cues and #targetEntry.timeline.cues > 0 then
+            local childAncestors = {}
+            for k, v in pairs(ancestors) do childAncestors[k] = v end
+            childAncestors[targetKey] = true
+            TimelineRunner.StartSpellTimeline(
+                config, state, pawn, combatMagic, targetEntry, effectiveRate,
+                customSpells, safeGetNameFn, debugLogFn,
+                { depth = currDepth + 1, ancestorSet = childAncestors, forceParallel = true })
+            childDur = tonumber(targetEntry.timeline.totalDuration) or 0.0
+        elseif targetEntry.montageObj and customSpells and customSpells.PlayEntryMontageOnPawn then
+            customSpells.PlayEntryMontageOnPawn(pawn, targetEntry, effectiveRate, state)
+        end
+
+        if debugLogFn then
+            debugLogFn(string.format("Timeline [%s] CustomSpell #%d triggered: %s (depth=%d, rate=%.2fx)",
+                tlInst.spellName, cue.index, tostring(targetEntry.shortName or targetName), currDepth + 1, effectiveRate))
+        end
+        cueState.expectedDur = (p.dur ~= nil) and (scaleSpeed and (p.dur / stageSpeed) or p.dur) or childDur
+
     elseif cType == "hit" then
         local transforms = ComputeTargetTransforms(tlInst, pawn, p, debugLogFn)
         local centerTf = transforms[1] or { loc = select(1, GetActorLocAndRot(pawn)), rot = select(2, GetActorLocAndRot(pawn)) }
@@ -2343,13 +2407,13 @@ local function EvaluateCueFireTime(tlInst, cue, now)
 end
 
 -- Start a new spell timeline instance for `entry`.
-function TimelineRunner.StartSpellTimeline(config, state, pawn, combatMagic, entry, stageSpeed, customSpells, safeGetNameFn, debugLogFn)
+function TimelineRunner.StartSpellTimeline(config, state, pawn, combatMagic, entry, stageSpeed, customSpells, safeGetNameFn, debugLogFn, opts)
     if not state or not entry or not entry.timeline or not entry.timeline.cues or #entry.timeline.cues == 0 then
         return nil
     end
     state.ActiveTimelines = state.ActiveTimelines or {}
 
-    local policy = entry.timeline.overlapPolicy or "replace"
+    local policy = (opts and opts.forceParallel) and "parallel" or (entry.timeline.overlapPolicy or "replace")
     if policy == "ignore" then
         for _, active in ipairs(state.ActiveTimelines) do
             if not active.finished and active.spellKey == entry.shortName:lower() then
@@ -2386,7 +2450,9 @@ function TimelineRunner.StartSpellTimeline(config, state, pawn, combatMagic, ent
         cueStates = cueStates,
         actorsById = {},
         finished = false,
-        cancelOnRelease = entry.timeline.cancelOnRelease == true
+        cancelOnRelease = entry.timeline.cancelOnRelease == true,
+        depth = (opts and tonumber(opts.depth)) or 0,
+        ancestorSet = (opts and opts.ancestorSet) or { [tostring(entry.shortName or "custom"):lower()] = true }
     }
 
     table.insert(state.ActiveTimelines, tlInst)
