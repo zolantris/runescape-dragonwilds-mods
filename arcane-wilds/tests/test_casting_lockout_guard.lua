@@ -331,4 +331,32 @@ T.Suite("Casting Lockout Guards (Weapon Unequip & Timeout)", function()
         T.AssertEq(fx.getCancelCalls(), 2, "post-unequip sweep must NOT call Server_CancelSpell on shovel")
         T.AssertEq(#fx.getRemovedTags(), 3, "post-unequip sweep must remove late-replicated CastingTag")
     end)
+
+    T.Test("IsSpellCastInFlight immediately releases lock when equipped item differs from CastStartedWeaponName", function()
+        Mock.Reset()
+        local fx = MakeCastFixtures()
+        local state = MakeFreshState()
+
+        state.StepInFlight = true
+        state.InFlightSpellObj = fx.spellData
+        state.InFlightStartedTime = 50.0
+        state.ModCastInFlightSpellObj = fx.spellData
+        state.ModCastInFlightStartedTime = 50.0
+        state.CastStartedWeaponName = "ITEM_Wand_Air"
+        state.LastKnownWeaponName = "ITEM_Wand_Air"
+
+        -- Still holding the same Wand -> locked as expected
+        local blocked, reason = CombatEngine.IsSpellCastInFlight(state, fx.pawn, fx.combatMagic, 50.2, 4.5)
+        T.AssertTrue(blocked)
+        T.AssertEq(reason, "step-in-flight")
+
+        -- Switched to Seeds / different item -> must immediately release lock
+        state.LastKnownWeaponName = "ITEM_Seeds_Wheat"
+        blocked, reason = CombatEngine.IsSpellCastInFlight(state, fx.pawn, fx.combatMagic, 50.3, 4.5)
+        T.AssertFalse(blocked)
+        T.AssertNil(reason)
+        T.AssertFalse(state.StepInFlight)
+        T.AssertNil(state.ModCastInFlightSpellObj)
+        T.AssertNil(state.CastStartedWeaponName)
+    end)
 end)

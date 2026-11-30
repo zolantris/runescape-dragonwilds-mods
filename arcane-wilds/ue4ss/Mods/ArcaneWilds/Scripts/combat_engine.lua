@@ -293,6 +293,29 @@ function CombatEngine.IsSpellCastInFlight(state, pawn, combatMagic, now, timeout
     local curTime = tonumber(now) or os.clock()
     local maxSec = math.max(0.5, tonumber(timeoutSec) or CombatEngine.DEFAULT_CAST_LOCKOUT_TIMEOUT_SEC)
 
+    -- Never keep an in-flight cast lock if the player has switched away from the original item
+    -- that started the cast (e.g. Wand -> Staff, or Staff -> Shovel / Seeds).
+    if state and state.CastStartedWeaponName ~= nil then
+        local curWeaponName = state.LastKnownWeaponName
+        if pawn and pawn:IsValid() then
+            local equipInfo = EquipmentRunes.GetEquippedMagicWeaponInfo(pawn)
+            if equipInfo and equipInfo.checked then
+                curWeaponName = equipInfo.hasMagicWeapon and equipInfo.weaponName or nil
+            end
+        end
+        if curWeaponName ~= state.CastStartedWeaponName then
+            state.StepInFlight = false
+            state.InFlightSpellObj = nil
+            state.InFlightStartedTime = 0
+            state.ModCastInFlightSpellObj = nil
+            state.ModCastInFlightStartedTime = 0
+            state.LastForcedMontageObj = nil
+            state.LastForcedMontageStartedTime = 0
+            state.CastStartedWeaponName = nil
+            return false, nil
+        end
+    end
+
     if state and state.StepInFlight == true then
         local started = tonumber(state.InFlightStartedTime) or 0
         if started > 0 and (curTime - started) >= maxSec then
@@ -635,6 +658,7 @@ function CombatEngine.ResetAllState(config, state, combatMagic, pawn, debugLogFn
     state.ModCastInFlightSpellObj = nil
     state.ModCastInFlightStartedTime = 0
     state.LastForcedMontageStartedTime = 0
+    state.CastStartedWeaponName = nil
     state.InFlightStartedTime = 0
     state.ActiveStageTargetSpeed = 1.0
     state.ActiveStageIsAirSmash = false
@@ -670,6 +694,7 @@ function CombatEngine.RestoreAnchorElementAndReset(config, state, combatMagic, d
     state.ModCastInFlightSpellObj = nil
     state.ModCastInFlightStartedTime = 0
     state.LastForcedMontageStartedTime = 0
+    state.CastStartedWeaponName = nil
     state.ActiveStageTargetSpeed = 1.0
     state.ActiveStageIsAirSmash = false
     state.LastObservedChainedSpell = nil
@@ -882,6 +907,7 @@ function CombatEngine.TriggerSpellEntryForPlayer(config, state, pawn, entry, deb
         if okSpec then
             state.ModCastInFlightSpellObj = entry.spellObj
             state.ModCastInFlightStartedTime = now
+            state.CastStartedWeaponName = state.LastKnownWeaponName
             EquipmentRunes.ConsumeRunesForSpellEntry(config, state, pawn, entry, debugLogFn)
             if entry.isCustomSpell and entry.hasTimeline then
                 local rate = tonumber(entry.customOverrideSpeed) or tonumber(state.ActiveStageTargetSpeed) or 1.0
@@ -915,6 +941,7 @@ function CombatEngine.TriggerSpellEntryForPlayer(config, state, pawn, entry, deb
         fireAbility()
         state.ModCastInFlightSpellObj = entry.spellObj
         state.ModCastInFlightStartedTime = now
+        state.CastStartedWeaponName = state.LastKnownWeaponName
         -- Apply stage play rate immediately on frame 0 via Montage_SetPlayRate (without squaring RateScale)
         local baseTargetSpd = tonumber(entry.customOverrideSpeed) or tonumber(state.ActiveStageTargetSpeed) or 1.0
         local targetSpd = CombatEngine.ComputeEffectiveStepSpeed(state, { speed = baseTargetSpd }, entry)
