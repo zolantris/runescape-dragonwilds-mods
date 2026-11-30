@@ -169,10 +169,10 @@
         "count": 1
       }
     },
-    "ArcaneDodgeForward": {
+    "ArcaneDodgeDirection": {
       "enabled": true,
-      "displayName": "Arcane Dodge Forward",
-      "description": "Forward dodge surge using animation, burst VFX, and haptic SFX (no damage).",
+      "displayName": "Arcane Dodge Direction",
+      "description": "Directional dodge surge using controller movement direction (Forward, Back, Right, Left; defaults to Back), burst VFX, and haptic SFX (no damage).",
       "category": "Air",
       "baseSpell": null,
       "speed": 1.5,
@@ -190,7 +190,13 @@
         {
           "type": "anim",
           "at": "@0.00",
-          "asset": "AM_PlayerM_Dodge_Surge_Fwd",
+          "directional": {
+            "forward": "AM_PlayerM_Dodge_Surge_Fwd",
+            "back": "AM_PlayerM_Dodge_Surge_Bck",
+            "right": "AM_PlayerM_Dodge_Surge_Rt",
+            "left": "AM_PlayerM_Dodge_Surge_Lf",
+            "default": "back"
+          },
           "rate": 5,
           "slot": "FullBody"
         },
