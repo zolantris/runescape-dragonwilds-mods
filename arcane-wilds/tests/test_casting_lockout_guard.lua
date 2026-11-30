@@ -240,4 +240,27 @@ T.Suite("Casting Lockout Guards (Weapon Unequip & Timeout)", function()
         T.AssertTrue(#logs >= 1)
         T.AssertContains(logs[1], "cast-timeout")
     end)
+
+    T.Test("regression: EnforceCastingLockoutGuard does NOT spam-cancel non-magic tool/utility actions (e.g. spade) when CurrentSpellActor is active", function()
+        Mock.Reset()
+        local fx = MakeCastFixtures()
+        local cfg = ConfigManager.CreateDefaultConfig()
+        local state = MakeFreshState()
+
+        -- Simulate holding a spade (non-magic tool) while CurrentSpellActor is non-nil
+        local spadeItem = Mock.MakeUObject("ItemData /Game/Items/ITEM_Tool_Spade")
+        local equipComp = Mock.MakeUObject("PlayerEquipmentComponent /Game/Test.EquipComp", {
+            HeldRightItemData = spadeItem
+        })
+        fx.pawn.GetPlayerEquipmentComponent = function() return equipComp end
+
+        state.HasMagicWeaponEquipped = false
+        state._PrevHasMagicWeaponEquipped = false
+
+        local triggered, reason = CombatEngine.EnforceCastingLockoutGuard(
+            cfg, state, fx.pawn, fx.combatMagic, 20.0, nil, nil)
+        T.AssertFalse(triggered, "must not cancel non-magic tool actions on weapon-unequipped")
+        T.AssertNil(reason)
+        T.AssertEq(fx.getCancelCalls(), 0)
+    end)
 end)

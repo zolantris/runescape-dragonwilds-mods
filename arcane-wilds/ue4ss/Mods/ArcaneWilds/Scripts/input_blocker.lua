@@ -11,6 +11,9 @@ InputBlocker.DEFAULT_SPECIAL_KEYS = {
     "Gamepad_RightShoulder",
     "Gamepad_RightTrigger"
 }
+InputBlocker.DEFAULT_IGNORED_WEAPON_PATTERNS = {
+    "ITEM_ConjurerGrimoireWeapon_*"
+}
 
 local BLOCKER_PRIORITY = 100000
 
@@ -356,11 +359,51 @@ local function AddModifierExclusionKeys(config, modName, normalizeKeyFn, exclude
     end
 end
 
+local function MatchesWeaponPattern(weaponNameLower, rawPattern)
+    if type(rawPattern) ~= "string" then return false end
+    local pat = rawPattern:gsub("^%s*(.-)%s*$", "%1"):lower()
+    if pat == "" then return false end
+    local luaPat = "^" .. pat:gsub("([%(%)%.%%%+%-%?%[%]%^%$])", "%%%1"):gsub("%*", ".*") .. "$"
+    return weaponNameLower:match(luaPat) ~= nil
+end
+
+function InputBlocker.IsWeaponIgnored(config, state)
+    local w = state and state.LastKnownWeaponName
+    if type(w) ~= "string" or w == "" then return false end
+    local lower = w:lower()
+
+    for _, pat in ipairs(InputBlocker.DEFAULT_IGNORED_WEAPON_PATTERNS) do
+        if MatchesWeaponPattern(lower, pat) then
+            return true
+        end
+    end
+
+    local custom = config and config.QuickCastIgnoredWeaponPatterns
+    if type(custom) == "table" then
+        for _, pat in ipairs(custom) do
+            if MatchesWeaponPattern(lower, pat) then
+                return true
+            end
+        end
+    elseif type(custom) == "string" and custom ~= "" then
+        for tok in custom:gmatch("[^,|;]+") do
+            if MatchesWeaponPattern(lower, tok) then
+                return true
+            end
+        end
+    end
+
+    return false
+end
+
 function InputBlocker.CollectActiveSuppressedKeys(config, pc, bindings, parseKeyListFn, isModifierSatisfiedFn, normalizeKeyFn, state)
     if not config or config.Enabled == false or config.EnableQuickCastHotkeys == false or config.QuickCastSuppressGameActions == false then
         return {}
     end
     if not pc or not IsValidUObject(pc) or not bindings or #bindings == 0 then
+        return {}
+    end
+    if InputBlocker.IsWeaponIgnored(config, state) then
         return {}
     end
 

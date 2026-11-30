@@ -410,7 +410,7 @@ function CombatEngine.EnforceCastingLockoutGuard(config, state, pawn, combatMagi
     local justUnequipped = (state._PrevHasMagicWeaponEquipped == true) and (not hasMagicWeapon)
     state._PrevHasMagicWeaponEquipped = hasMagicWeapon
 
-    if not hasMagicWeapon and (justUnequipped or (equipChecked and (hasModCastState or curActor ~= nil))) then
+    if not hasMagicWeapon and (justUnequipped or (equipChecked and hasModCastState)) then
         CombatEngine.ResetAllState(config, state, combatMagic, pawn, debugLogFn, "weapon-unequipped")
         CombatEngine.ClearStuckCastingLockout(combatMagic, pawn, debugLogFn, "weapon-unequipped")
         state._ObservedSpellActor = nil

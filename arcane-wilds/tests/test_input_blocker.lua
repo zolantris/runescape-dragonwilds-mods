@@ -448,6 +448,50 @@ T.Suite("input_blocker", function()
         T.AssertNil(state._QuickCastSub, "failed AddMappingContext should clear cached subsystem")
     end)
 
+    T.Test("skips and clears input blocker for ITEM_ConjurerGrimoireWeapon_* variants and custom ignored weapon patterns", function()
+        local env = SetupEnhancedInputEnvironment()
+        local config = ConfigManager.CreateDefaultConfig()
+        local bindings = { { modifier = "BLOCK", keysRaw = "1, GP_X", target = "SaradominGodsword" } }
+        local alwaysBlock = function(_, m) return m == "BLOCK" end
+        local state = { LastKnownWeaponName = "ITEM_Staff_Oak" }
+
+        -- Active with staff
+        T.AssertTrue(InputBlocker.Sync(config, state, env.pc, bindings, ParseKeyList, alwaysBlock, NormalizeKey))
+        T.AssertTrue(state._QuickCastInputBlocked)
+        T.AssertEq(#env.subState.addedCalls, 1)
+
+        -- Swap to any ITEM_ConjurerGrimoireWeapon_* variant -> immediately clears blocker
+        for _, variant in ipairs({ "ITEM_ConjurerGrimoireWeapon_Acolyte", "ITEM_ConjurerGrimoireWeapon_Master", "item_conjurergrimoireweapon_shadow" }) do
+            state.LastKnownWeaponName = variant
+            T.AssertTrue(InputBlocker.IsWeaponIgnored(config, state), variant .. " should be ignored")
+            T.AssertFalse(InputBlocker.Sync(config, state, env.pc, bindings, ParseKeyList, alwaysBlock, NormalizeKey))
+            T.AssertFalse(state._QuickCastInputBlocked)
+        end
+        T.AssertEq(#env.subState.removedCalls, 1)
+        T.AssertEq(#env.subState.addedCalls, 1)
+
+        -- Custom ignored weapon patterns via table and delimited string
+        config.QuickCastIgnoredWeaponPatterns = { "ITEM_ShadowTome_*" }
+        state.LastKnownWeaponName = "ITEM_ShadowTome_Tier3"
+        T.AssertTrue(InputBlocker.IsWeaponIgnored(config, state))
+        state.LastKnownWeaponName = "ITEM_Staff_Oak"
+        T.AssertFalse(InputBlocker.IsWeaponIgnored(config, state))
+
+        config.QuickCastIgnoredWeaponPatterns = "ITEM_CustomBook_*, ITEM_ExactRelic"
+        state.LastKnownWeaponName = "ITEM_CustomBook_Void"
+        T.AssertTrue(InputBlocker.IsWeaponIgnored(config, state))
+        state.LastKnownWeaponName = "ITEM_ExactRelic"
+        T.AssertTrue(InputBlocker.IsWeaponIgnored(config, state))
+        state.LastKnownWeaponName = "ITEM_ExactRelic_Extra"
+        T.AssertFalse(InputBlocker.IsWeaponIgnored(config, state))
+
+        -- Swap back to staff -> blocker resumes normally
+        state.LastKnownWeaponName = "ITEM_Staff_Oak"
+        T.AssertTrue(InputBlocker.Sync(config, state, env.pc, bindings, ParseKeyList, alwaysBlock, NormalizeKey))
+        T.AssertTrue(state._QuickCastInputBlocked)
+        T.AssertEq(#env.subState.addedCalls, 2)
+    end)
+
     T.Test("regression: never suppresses secondary attack keys (MiddleMouseButton / Gamepad_RightShoulder) unless holding Block", function()
         local env = SetupEnhancedInputEnvironment()
         local config = ConfigManager.CreateDefaultConfig()

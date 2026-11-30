@@ -54,10 +54,10 @@ function Parse-PrCliArgs {
     param([string[]]$Arguments = @())
 
     $opts = [ordered]@{
-        Base   = $script:DefaultBase
-        Target = $null
-        Update = $false
-        Model  = $script:DefaultModel
+        Base        = $script:DefaultBase
+        Target      = $null
+        Update      = $false
+        Model       = $script:DefaultModel
         Title       = $null
         Draft       = $false
         SkipSummary = $false
@@ -147,10 +147,10 @@ function Format-RiskLevelBadge {
         return "🟢 Low"
     }
     switch ($Level.Trim().ToLowerInvariant()) {
-        "high"   { return "🔴 High" }
+        "high" { return "🔴 High" }
         "medium" { return "🟡 Medium" }
-        "low"    { return "🟢 Low" }
-        default  { return "🟢 Low" }
+        "low" { return "🟢 Low" }
+        default { return "🟢 Low" }
     }
 }
 
@@ -175,7 +175,8 @@ function Format-RisksMarkdown {
         if ([string]::IsNullOrWhiteSpace($desc)) { continue }
         $type = if ($r.PSObject.Properties['type'] -and -not [string]::IsNullOrWhiteSpace([string]$r.type)) {
             [string]$r.type
-        } else {
+        }
+        else {
             "General"
         }
         $level = if ($r.PSObject.Properties['level']) { [string]$r.level } else { "Low" }
@@ -213,9 +214,9 @@ function Replace-MarkerOrHeadingSection {
     )
 
     $startMarker = "<!-- AI:$($MarkerName):START -->"
-    $endMarker   = "<!-- AI:$($MarkerName):END -->"
+    $endMarker = "<!-- AI:$($MarkerName):END -->"
     $normalizedNew = $NewContent.Trim()
-    $wrappedBlock  = "$startMarker`n$normalizedNew`n$endMarker"
+    $wrappedBlock = "$startMarker`n$normalizedNew`n$endMarker"
 
     # Normalize line endings to LF for reliable matching
     $normalized = $Body -replace "`r`n", "`n"
@@ -226,7 +227,7 @@ function Replace-MarkerOrHeadingSection {
         return [regex]::Replace(
             $normalized,
             $markerPattern,
-            [System.Text.RegularExpressions.MatchEvaluator]{ param($m) $wrappedBlock },
+            [System.Text.RegularExpressions.MatchEvaluator] { param($m) $wrappedBlock },
             1
         )
     }
@@ -237,7 +238,7 @@ function Replace-MarkerOrHeadingSection {
         return [regex]::Replace(
             $normalized,
             $headingPattern,
-            [System.Text.RegularExpressions.MatchEvaluator]{
+            [System.Text.RegularExpressions.MatchEvaluator] {
                 param($m)
                 return "$($m.Groups[1].Value)$wrappedBlock`n`n"
             },
@@ -283,7 +284,8 @@ function Test-OllamaModelAvailable {
 
     try {
         $resp = Invoke-RestMethod -Uri "$($script:OllamaUrl)/api/tags" -Method Get -TimeoutSec 5
-    } catch {
+    }
+    catch {
         throw "Could not reach local Ollama at $($script:OllamaUrl). Start Ollama (e.g. 'ollama serve') and try again. Details: $($_.Exception.Message)"
     }
 
@@ -397,7 +399,7 @@ $DiffPatch
         }
         messages = @(
             @{ role = "system"; content = $systemPrompt }
-            @{ role = "user";   content = $userPrompt }
+            @{ role = "user"; content = $userPrompt }
         )
     } | ConvertTo-Json -Depth 10
 
@@ -422,7 +424,8 @@ $DiffPatch
 
     try {
         $parsed = $cleanJson | ConvertFrom-Json
-    } catch {
+    }
+    catch {
         throw "Failed to parse JSON from Ollama response: $($_.Exception.Message)`nRaw response:`n$rawContent"
     }
 
@@ -530,7 +533,7 @@ function Invoke-CreatePrMain {
     }
 
     $targetBranch = if ([string]::IsNullOrWhiteSpace($opts.Target)) { $currentBranch } else { $opts.Target.Trim() }
-    $baseBranch   = $opts.Base.Trim()
+    $baseBranch = $opts.Base.Trim()
     $isCurrentBranch = ($targetBranch -ceq $currentBranch)
 
     if ($targetBranch -ceq $baseBranch) {
@@ -584,7 +587,8 @@ function Invoke-CreatePrMain {
         Write-Host "Mode:   $(if ($opts.Update) { 'Update' } else { 'Create' })"
         if ($opts.SkipSummary) {
             Write-Host "Summary: Skipped (--skip-summary; PR will use .github/pull_request_template.md as-is)"
-        } else {
+        }
+        else {
             Write-Host "`n## Description`n$($summary.Description)"
             Write-Host "`n## Risks`n$risksMarkdown"
         }
@@ -596,7 +600,7 @@ function Invoke-CreatePrMain {
     try {
         if ($opts.Update) {
             Write-Host "Fetching existing PR for branch '$targetBranch'..." -ForegroundColor Cyan
-            $prJsonRaw = & gh pr view $targetBranch --json number,body,url 2>&1
+            $prJsonRaw = & gh pr view $targetBranch --json number, body, url 2>&1
             if ($LASTEXITCODE -ne 0) {
                 throw "No existing PR found for branch '$targetBranch' (run without -u/--update to create one). Details: $($prJsonRaw | Out-String)"
             }
@@ -615,18 +619,21 @@ function Invoke-CreatePrMain {
                 throw "gh pr edit failed with exit code $LASTEXITCODE."
             }
             Write-Host "Updated PR #$($prInfo.number): $($prInfo.url)" -ForegroundColor Green
-        } else {
+        }
+        else {
             # Load PR template
             $templatePath = Join-Path $script:RepoRoot ".github\pull_request_template.md"
             $templateBody = if (Test-Path -LiteralPath $templatePath -PathType Leaf) {
                 Get-Content -LiteralPath $templatePath -Raw
-            } else {
+            }
+            else {
                 "## Description`n<!-- AI:DESCRIPTION:START -->`n<!-- AI:DESCRIPTION:END -->`n`n## Risks`n<!-- AI:RISKS:START -->`n<!-- AI:RISKS:END -->`n"
             }
 
             $prBody = if ($opts.SkipSummary) {
                 $templateBody
-            } else {
+            }
+            else {
                 Update-PrBodySections `
                     -ExistingBody $templateBody `
                     -DescriptionMarkdown $summary.Description `
@@ -637,7 +644,8 @@ function Invoke-CreatePrMain {
 
             $title = if (-not [string]::IsNullOrWhiteSpace($opts.Title)) {
                 $opts.Title.Trim()
-            } else {
+            }
+            else {
                 Get-DefaultPrTitle -TargetBranch $targetBranch -CommitLines $commitLines
             }
 
@@ -652,7 +660,8 @@ function Invoke-CreatePrMain {
                 throw "gh pr create failed with exit code $LASTEXITCODE."
             }
         }
-    } finally {
+    }
+    finally {
         if (Test-Path -LiteralPath $tempBodyFile) {
             Remove-Item -LiteralPath $tempBodyFile -Force -ErrorAction SilentlyContinue
         }
