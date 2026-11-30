@@ -1830,7 +1830,13 @@ local function ExecuteCueOnGameThread(tlInst, cue, cueState, config, state, pawn
         if not IsValidUObject(gpStatics) then return end
 
         local vol   = tonumber(p.vol) or 1.0
-        local pitch = tonumber(p.pitch) or 1.0
+        local basePitch = tonumber(p.pitch) or 1.0
+        local pitchVar = tonumber(config and config.SfxAutoPitchVariance)
+        if pitchVar == nil then pitchVar = 0.08 end
+        pitchVar = math.max(0.0, math.min(0.5, pitchVar))
+        local pitch = (pitchVar > 0.0)
+            and math.max(0.1, basePitch * (1.0 + (math.random() * 2.0 - 1.0) * pitchVar))
+            or basePitch
         local start = tonumber(p.start) or 0.0
         local targetLow = (p.target or "player"):lower()
         cueState.audioComps = {}

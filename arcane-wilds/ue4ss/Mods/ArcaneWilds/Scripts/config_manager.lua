@@ -269,6 +269,7 @@ function ConfigManager.CreateDefaultConfig()
         MaxSpecialCastRate = 1.8,
         PostSpecialPauseSec = 0.65,
         AnimRepeatPadSec = 0.45,
+        SfxAutoPitchVariance = 0.08,
         AutoTargetMaxDistance = 2500.0,
         AutoTargetConeDeg = 45.0,
         RequireLockOnForChainSpells = true,
