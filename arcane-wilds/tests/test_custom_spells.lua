@@ -284,6 +284,24 @@ T.Suite("custom_spells + timeline_parser", function()
         T.AssertEq(tl.cues[2].params.dmgMax, 165)
     end)
 
+    T.Test("regression: secondary magic montage keyword does not hijack to 2H Greatsword spin montage", function()
+        Mock.Reset()
+        CustomSpells.ClearCache()
+
+        local gsSpin = Mock.MakeUObject("AnimMontage /Game/Art/Animation/PlayerM/Greatsword/AM_PlayerM_Attack_2H_Greatsword_Secondary.AM_PlayerM_Attack_2H_Greatsword_Secondary")
+        local fireSec = Mock.MakeUObject("AnimMontage /Game/Art/Animation/PlayerM/Staff/AM_PlayerM_Spell_Secondary_Fire.AM_PlayerM_Spell_Secondary_Fire")
+        Mock.RegisterPath("/Game/Art/Animation/PlayerM/Greatsword/AM_PlayerM_Attack_2H_Greatsword_Secondary.AM_PlayerM_Attack_2H_Greatsword_Secondary", gsSpin)
+        Mock.RegisterClassInstance("AnimMontage", gsSpin)
+        Mock.RegisterClassInstance("AnimMontage", fireSec)
+
+        local safeName = function(o) return o:GetFullName() end
+        local resolvedFire = CustomSpells.FindAssetByKeyword("AnimMontage", "AM_PlayerM_Spell_Secondary_Fire", safeName)
+        T.AssertEq(resolvedFire, fireSec, "Secondary magic montage must resolve to Staff Secondary Fire, not 2H Greatsword spin")
+
+        local resolvedGs = CustomSpells.FindAssetByKeyword("AnimMontage", "greatsword", safeName)
+        T.AssertEq(resolvedGs, gsSpin, "Greatsword keyword should still resolve to 2H Greatsword secondary spin")
+    end)
+
     T.Test("regression: DominionSpellData asset in montage/anim cue is rejected safely without AnimSequence scan", function()
         Mock.Reset()
         CustomSpells.ClearCache()

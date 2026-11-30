@@ -138,7 +138,7 @@ local function FindAssetByKeywordOnDemand(className, keywordStr, safeGetNameFn)
             "/Game/Art/Animation/PlayerM/Greatsword/A_PlayerM_Attack_Greatsword_Secondary.A_PlayerM_Attack_Greatsword_Secondary"
         }
         for _, p in ipairs(directMontPaths) do
-            if p:lower():find(kw, 1, true) or kw:find("greatsword", 1, true) or kw:find("secondary", 1, true) or kw:find("saradomin", 1, true) then
+            if p:lower():find(kw, 1, true) or kw:find("greatsword", 1, true) or kw:find("saradomin", 1, true) then
                 pcall(function()
                     local dObj = StaticFindObject(p)
                     if dObj and dObj:IsValid() then bestObj = dObj end
@@ -167,6 +167,8 @@ local function FindAssetByKeywordOnDemand(className, keywordStr, safeGetNameFn)
     LazyKeywordCache[cacheKey] = bestObj or false
     return bestObj
 end
+
+CustomSpells.FindAssetByKeyword = FindAssetByKeywordOnDemand
 
 function CustomSpells.ClearCache()
     LazyKeywordCache = {}
