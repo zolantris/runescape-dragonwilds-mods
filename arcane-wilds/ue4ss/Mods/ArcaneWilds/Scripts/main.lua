@@ -236,6 +236,7 @@ local FRIENDLY_KEY_ALIASES = {
     ["MOUSE5"] = "ThumbMouseButton2",
     ["MB5"] = "ThumbMouseButton2",
     ["MMB"] = "MiddleMouseButton",
+    ["MB3"] = "MiddleMouseButton",
     ["LMB"] = "LeftMouseButton",
     ["RMB"] = "RightMouseButton",
     ["MWHEELUP"] = "MouseScrollUp",
@@ -308,11 +309,24 @@ end
 
 local function ParseKeyList(rawStr)
     local keys = {}
+    local seen = {}
     local s = tostring(rawStr or "")
     for token in s:gmatch("[^,|;]+") do
-        local k = NormalizeKeyName(token)
-        if k ~= "" then
-            table.insert(keys, k)
+        local trimmed = token:gsub("^%s*(.-)%s*$", "%1")
+        local up = trimmed:upper()
+        if up == "SPECIAL" or up == "SPECIALACTION" or up == "SPECIAL_ACTION" then
+            for _, sk in ipairs(InputBlocker.GetSpecialActionKeys(State)) do
+                if sk ~= "" and not seen[sk] then
+                    seen[sk] = true
+                    table.insert(keys, sk)
+                end
+            end
+        else
+            local k = NormalizeKeyName(trimmed)
+            if k ~= "" and not seen[k] then
+                seen[k] = true
+                table.insert(keys, k)
+            end
         end
     end
     return keys
@@ -353,6 +367,13 @@ local function IsQuickCastModifierSatisfied(pc, modName)
             down = pc:IsInputKeyDown({ KeyName = FName("LeftAlt") }) or pc:IsInputKeyDown({ KeyName = FName("RightAlt") })
         elseif m == "CTRL" or m == "CONTROL" then
             down = pc:IsInputKeyDown({ KeyName = FName("LeftControl") }) or pc:IsInputKeyDown({ KeyName = FName("RightControl") })
+        elseif m == "SPECIAL" or m == "SPECIALACTION" or m == "SPECIAL_ACTION" then
+            for _, sk in ipairs(InputBlocker.GetSpecialActionKeys(State)) do
+                if pc:IsInputKeyDown({ KeyName = FName(sk) }) then
+                    down = true
+                    break
+                end
+            end
         else
             local norm = NormalizeKeyName(m)
             if norm ~= "" then

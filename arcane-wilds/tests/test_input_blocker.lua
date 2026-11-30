@@ -304,4 +304,68 @@ T.Suite("input_blocker", function()
         T.AssertEq(#keysLb, 1)
         T.AssertEq(keysLb[1], "Gamepad_DPad_Up")
     end)
+
+    T.Test("GetSpecialActionKeys queries IA_SpecialAction from EnhancedInputSubsystem and falls back cleanly", function()
+        local env = SetupEnhancedInputEnvironment()
+        local state = {}
+
+        -- Without IA_SpecialAction registered, falls back to default MB3 / RB / RT keys
+        local fallbackKeys = InputBlocker.GetSpecialActionKeys(state)
+        T.AssertEq(#fallbackKeys, 3)
+        T.AssertEq(fallbackKeys[1], "MiddleMouseButton")
+        T.AssertEq(fallbackKeys[2], "Gamepad_RightShoulder")
+        T.AssertEq(fallbackKeys[3], "Gamepad_RightTrigger")
+
+        -- Register IA_SpecialAction and mock QueryKeysMappedToAction returning TArray with ForEach
+        local sub = nil
+        for _, inst in ipairs(FindAllOf("EnhancedInputLocalPlayerSubsystem")) do
+            if not tostring(inst:GetFullName()):find("Default__", 1, true) then
+                sub = inst
+                break
+            end
+        end
+        local iaSpecial = Mock.MakeUObject("InputAction " .. InputBlocker.SPECIAL_ACTION_PATH, {})
+        Mock.RegisterPath(InputBlocker.SPECIAL_ACTION_PATH, iaSpecial)
+        sub.QueryKeysMappedToAction = function(_, action)
+            T.AssertEq(action, iaSpecial)
+            local items = {
+                { KeyName = FName("MiddleMouseButton") },
+                { KeyName = FName("Gamepad_RightTrigger") },
+                { KeyName = FName("None") },
+                { KeyName = FName("MiddleMouseButton") }, -- duplicate
+            }
+            return {
+                ForEach = function(_, cb)
+                    for i, v in ipairs(items) do
+                        cb(i, { get = function() return v end })
+                    end
+                end
+            }
+        end
+
+        local liveKeys = InputBlocker.GetSpecialActionKeys(state)
+        T.AssertEq(#liveKeys, 2)
+        T.AssertEq(liveKeys[1], "MiddleMouseButton")
+        T.AssertEq(liveKeys[2], "Gamepad_RightTrigger")
+
+        -- Also works when QueryKeysMappedToAction returns a plain Lua table of strings/structs
+        sub.QueryKeysMappedToAction = function()
+            return { "Gamepad_RightShoulder", { KeyName = "MiddleMouseButton" } }
+        end
+        local tableKeys = InputBlocker.GetSpecialActionKeys(state)
+        T.AssertEq(#tableKeys, 2)
+        T.AssertEq(tableKeys[1], "Gamepad_RightShoulder")
+        T.AssertEq(tableKeys[2], "MiddleMouseButton")
+
+        -- SPECIAL modifier excludes its own resolved keys from suppression
+        local config = ConfigManager.CreateDefaultConfig()
+        local bindings = {
+            { modifier = "SPECIAL", keysRaw = "1, Gamepad_RightShoulder", target = "DA_Spell_Secondary_Fire_HOLD" }
+        }
+        local suppressed = InputBlocker.CollectActiveSuppressedKeys(
+            config, env.pc, bindings, ParseKeyList,
+            function(_, m) return m == "SPECIAL" end, NormalizeKey, state)
+        T.AssertEq(#suppressed, 1)
+        T.AssertEq(suppressed[1], "One")
+    end)
 end)

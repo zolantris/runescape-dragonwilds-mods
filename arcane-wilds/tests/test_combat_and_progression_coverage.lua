@@ -119,9 +119,19 @@ T.Suite("spell_scanner coverage", function()
         local c1 = SpellScanner.ClassifySpellAsset("/Game/Spells/Fishing/DA_Fish_01.DA_Fish_01", "DA_Fish_01")
         T.AssertNil(c1)
         T.AssertNil(SpellScanner.ClassifySpellAsset("/Game/Spells/Farming/DA_Farm_01.DA_Farm_01", "DA_Farm_01"))
-        T.AssertNil(SpellScanner.ClassifySpellAsset("/Game/Spells/Weapons/DA_Wep_01.DA_Wep_01", "DA_Wep_01"))
         T.AssertNil(SpellScanner.ClassifySpellAsset("", ""))
         T.AssertNil(SpellScanner.ClassifySpellAsset("/Game/Random/OtherAsset", "OtherAsset"))
+
+        -- Weapon and weapon-special paths are now classified instead of excluded
+        local wCat, wIdx, wMod = SpellScanner.ClassifySpellAsset("/Game/Spells/Weapons/DA_Wep_01.DA_Wep_01", "DA_Wep_01")
+        T.AssertEq(wCat, "Weapon_Wep")
+        T.AssertEq(wIdx, 0)
+        T.AssertFalse(wMod)
+
+        local wsCat, wsIdx, wsMod = SpellScanner.ClassifySpellAsset("/Game/Spells/Weapons/DA_Bow_Special.DA_Bow_Special", "DA_Bow_Special")
+        T.AssertEq(wsCat, "Special_Bow")
+        T.AssertEq(wsIdx, 0)
+        T.AssertTrue(wsMod)
 
         -- Base elements, Hold, Wand
         local cat, idx, modded = SpellScanner.ClassifySpellAsset("/Game/Spells/Combat/Fire/DA_Spell_Primary_Fire_02.DA_Spell_Primary_Fire_02", "DA_Spell_Primary_Fire_02")
@@ -179,6 +189,53 @@ T.Suite("spell_scanner coverage", function()
         T.AssertEq(SpellScanner.ClassifyEquippedName("ITEM_Wind_Rune"), "Air")
         T.AssertEq(SpellScanner.ClassifyEquippedName("ITEM_Earth_Rune"), "Earth")
         T.AssertNil(SpellScanner.ClassifyEquippedName("ITEM_Iron_Sword"))
+    end)
+
+    T.Test("ScanAndPatchSpells marks Secondary HOLD and CostSpecialCharge spells as isSpecialSpell", function()
+        Mock.Reset()
+        SpellScanner.ClearSnapshots()
+
+        local function makeForEachArray(items)
+            return {
+                ForEach = function(_, cb)
+                    for i, v in ipairs(items) do
+                        cb(i, { get = function() return v end })
+                    end
+                end
+            }
+        end
+
+        local specialCostMod = Mock.MakeUObject("SpellModule_CostSpecialCharge /Game/Spells/Combat/Fire/DA_Spell_Secondary_Fire_HOLD.DA_Spell_Secondary_Fire_HOLD:SpellModule_CostSpecialCharge_0", {})
+        local fireHold = Mock.MakeUObject("DominionSpellData /Game/Gameplay/Character/Player/Spells/Combat/Fire/DA_Spell_Secondary_Fire_HOLD.DA_Spell_Secondary_Fire_HOLD", {
+            Modules = { Modules = makeForEachArray({ { Module = specialCostMod } }) }
+        })
+        local genericSpecialCost = Mock.MakeUObject("SpellModule_CostSpecialCharge /Game/Spells/AI/DA_AI_BossSpecial.DA_AI_BossSpecial:SpellModule_CostSpecialCharge_0", {})
+        local aiSpecial = Mock.MakeUObject("DominionSpellData /Game/Spells/AI/DA_AI_BossSpecial.DA_AI_BossSpecial", {
+            Modules = { Modules = makeForEachArray({ { Module = genericSpecialCost } }) }
+        })
+        local firePrimary = Mock.MakeUObject("DominionSpellData /Game/Gameplay/Character/Player/Spells/Combat/Fire/DA_Spell_Primary_Fire_01.DA_Spell_Primary_Fire_01", {
+            Modules = { Modules = makeForEachArray({}) }
+        })
+
+        Mock.RegisterClassInstance("DominionSpellData", fireHold)
+        Mock.RegisterClassInstance("DominionSpellData", aiSpecial)
+        Mock.RegisterClassInstance("DominionSpellData", firePrimary)
+
+        local cfg = { Enabled = true, UnlockFire = true, UnlockModdedCombat = true, MaxMoveSpeed = 600.0 }
+        local _, _, registry = SpellScanner.ScanAndPatchSpells(cfg, "1.2.0", nil, {}, {}, function() end)
+
+        local holdEntry = registry["da_spell_secondary_fire_hold"]
+        T.AssertNotNil(holdEntry)
+        T.AssertEq(holdEntry.categoryTag, "Fire_Hold")
+        T.AssertTrue(holdEntry.isSpecialSpell)
+
+        local aiEntry = registry["da_ai_bossspecial"]
+        T.AssertNotNil(aiEntry)
+        T.AssertTrue(aiEntry.isSpecialSpell)
+
+        local primaryEntry = registry["da_spell_primary_fire_01"]
+        T.AssertNotNil(primaryEntry)
+        T.AssertFalse(primaryEntry.isSpecialSpell)
     end)
 
     T.Test("DumpSpellModules logs nil, invalid, empty, and full module details", function()

@@ -5,6 +5,13 @@
 
 local InputBlocker = {}
 
+InputBlocker.SPECIAL_ACTION_PATH = "/Game/Gameplay/Inputs/Actions/Basic/IA_SpecialAction.IA_SpecialAction"
+InputBlocker.DEFAULT_SPECIAL_KEYS = {
+    "MiddleMouseButton",
+    "Gamepad_RightShoulder",
+    "Gamepad_RightTrigger"
+}
+
 local BLOCKER_PRIORITY = 100000
 
 local ADD_CONTEXT_OPTS = {
@@ -173,19 +180,120 @@ local function EnsureBlockerObjects(state, logFn, debugLogFn)
 end
 
 local function FindLiveEnhancedInputSubsystem(state)
-    if IsValidUObject(state._QuickCastSub) and not IsDefaultCDO(state._QuickCastSub) then
+    if state and IsValidUObject(state._QuickCastSub) and not IsDefaultCDO(state._QuickCastSub) then
         return state._QuickCastSub
     end
     local sub = FindLiveInstance("EnhancedInputLocalPlayerSubsystem")
     if IsValidUObject(sub) then
-        state._QuickCastSub = sub
+        if state then state._QuickCastSub = sub end
         return sub
     end
-    state._QuickCastSub = nil
+    if state then state._QuickCastSub = nil end
     return nil
 end
 
-local function AddModifierExclusionKeys(config, modName, normalizeKeyFn, excluded)
+local function ExtractKeyNameString(keyObj)
+    if keyObj == nil then return "" end
+    if type(keyObj) == "string" then
+        return (keyObj:gsub("^%s*(.-)%s*$", "%1"))
+    end
+    local nameStr = ""
+    pcall(function()
+        local kn = keyObj.KeyName
+        if kn ~= nil then
+            if type(kn) == "string" then
+                nameStr = kn
+            elseif type(kn.ToString) == "function" then
+                nameStr = kn:ToString()
+            else
+                nameStr = tostring(kn)
+            end
+        elseif type(keyObj.ToString) == "function" then
+            nameStr = keyObj:ToString()
+        end
+    end)
+    nameStr = tostring(nameStr or ""):gsub("^%s*(.-)%s*$", "%1")
+    if nameStr == "None" then return "" end
+    return nameStr
+end
+
+local function CopyKeyList(keys)
+    local out = {}
+    if type(keys) == "table" then
+        for _, k in ipairs(keys) do
+            if type(k) == "string" and k ~= "" then
+                out[#out + 1] = k
+            end
+        end
+    end
+    return out
+end
+
+function InputBlocker.ResolveActionKeys(state, actionPath, fallbackKeys)
+    local resolved = {}
+    local seen = {}
+    local function addKey(rawKey)
+        local k = ExtractKeyNameString(rawKey)
+        if k ~= "" and not seen[k] then
+            seen[k] = true
+            resolved[#resolved + 1] = k
+        end
+    end
+
+    if type(actionPath) == "string" and actionPath ~= "" and type(StaticFindObject) == "function" then
+        local ia = nil
+        if state and type(state._ResolvedInputActions) == "table" then
+            local cached = state._ResolvedInputActions[actionPath]
+            if IsValidUObject(cached) then
+                ia = cached
+            end
+        end
+        if not ia then
+            pcall(function() ia = StaticFindObject(actionPath) end)
+            if IsValidUObject(ia) and state then
+                state._ResolvedInputActions = state._ResolvedInputActions or {}
+                state._ResolvedInputActions[actionPath] = ia
+            end
+        end
+
+        local sub = FindLiveEnhancedInputSubsystem(state)
+        if IsValidUObject(ia) and IsValidUObject(sub) then
+            local okQuery, keysArr = pcall(function()
+                return sub:QueryKeysMappedToAction(ia)
+            end)
+            if okQuery and keysArr ~= nil then
+                if type(keysArr.ForEach) == "function" then
+                    pcall(function()
+                        keysArr:ForEach(function(_, elemWrapper)
+                            local elem = elemWrapper
+                            pcall(function()
+                                if type(elemWrapper.get) == "function" then
+                                    elem = elemWrapper:get()
+                                end
+                            end)
+                            addKey(elem)
+                        end)
+                    end)
+                elseif type(keysArr) == "table" then
+                    for _, elem in ipairs(keysArr) do
+                        addKey(elem)
+                    end
+                end
+            end
+        end
+    end
+
+    if #resolved > 0 then
+        return resolved
+    end
+    return CopyKeyList(fallbackKeys)
+end
+
+function InputBlocker.GetSpecialActionKeys(state)
+    return InputBlocker.ResolveActionKeys(state, InputBlocker.SPECIAL_ACTION_PATH, InputBlocker.DEFAULT_SPECIAL_KEYS)
+end
+
+local function AddModifierExclusionKeys(config, modName, normalizeKeyFn, excluded, state)
     local m = tostring(modName or "NONE"):upper()
     if m == "BLOCK" or m == "RMB" or m == "MODIFIER" then
         local mk = tostring(config and config.ModifierKey or "RMB"):upper()
@@ -206,11 +314,19 @@ local function AddModifierExclusionKeys(config, modName, normalizeKeyFn, exclude
             excluded["ThumbMouseButton"] = true
         elseif mk == "MOUSE5" then
             excluded["ThumbMouseButton2"] = true
-        elseif mk == "MMB" then
+        elseif mk == "MMB" or mk == "MB3" then
             excluded["MiddleMouseButton"] = true
+        elseif mk == "SPECIAL" or mk == "SPECIALACTION" or mk == "SPECIAL_ACTION" then
+            for _, sk in ipairs(InputBlocker.GetSpecialActionKeys(state)) do
+                excluded[sk] = true
+            end
         else
             local normMk = normalizeKeyFn and normalizeKeyFn(mk) or mk
             if normMk ~= "" then excluded[normMk] = true end
+        end
+    elseif m == "SPECIAL" or m == "SPECIALACTION" or m == "SPECIAL_ACTION" then
+        for _, sk in ipairs(InputBlocker.GetSpecialActionKeys(state)) do
+            excluded[sk] = true
         end
     elseif m == "SHIFT" then
         excluded["LeftShift"] = true
@@ -227,7 +343,7 @@ local function AddModifierExclusionKeys(config, modName, normalizeKeyFn, exclude
     end
 end
 
-function InputBlocker.CollectActiveSuppressedKeys(config, pc, bindings, parseKeyListFn, isModifierSatisfiedFn, normalizeKeyFn)
+function InputBlocker.CollectActiveSuppressedKeys(config, pc, bindings, parseKeyListFn, isModifierSatisfiedFn, normalizeKeyFn, state)
     if not config or config.Enabled == false or config.EnableQuickCastHotkeys == false or config.QuickCastSuppressGameActions == false then
         return {}
     end
@@ -251,7 +367,7 @@ function InputBlocker.CollectActiveSuppressedKeys(config, pc, bindings, parseKey
                 effMod = "NONE"
             end
             if effMod ~= "NONE" and effMod ~= "" and isModifierSatisfiedFn(pc, effMod) then
-                AddModifierExclusionKeys(config, effMod, normalizeKeyFn, excludedModKeys)
+                AddModifierExclusionKeys(config, effMod, normalizeKeyFn, excludedModKeys, state)
             end
         end
     end
@@ -421,7 +537,7 @@ end
 
 function InputBlocker.Sync(config, state, pc, bindings, parseKeyListFn, isModifierSatisfiedFn, normalizeKeyFn, logFn, debugLogFn)
     local keys = InputBlocker.CollectActiveSuppressedKeys(
-        config, pc, bindings, parseKeyListFn, isModifierSatisfiedFn, normalizeKeyFn)
+        config, pc, bindings, parseKeyListFn, isModifierSatisfiedFn, normalizeKeyFn, state)
 
     if #keys == 0 then
         InputBlocker.Clear(state, logFn, debugLogFn)
