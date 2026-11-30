@@ -60,7 +60,10 @@ param(
     [string]$Model = '',
 
     [Parameter(Mandatory = $false)]
-    [int]$TimeoutSec = 0
+    [int]$TimeoutSec = 0,
+
+    [Parameter(Mandatory = $false)]
+    [string[]]$ContextFiles = @()
 )
 
 Set-StrictMode -Version Latest

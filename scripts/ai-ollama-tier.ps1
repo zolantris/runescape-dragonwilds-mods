@@ -9,6 +9,20 @@
 #>
 
 function Get-AiDefaultRoutingTiers {
+    param(
+        [ValidateSet('Commit', 'Analysis')]
+        [string]$Profile = 'Commit'
+    )
+
+    if ($Profile -eq 'Analysis') {
+        return @(
+            @{ Name = 'High'; MinFreeVramGb = 12.0; UseGpu = $true; Model = 'qwen3-coder:30b'; NumCtx = 65536 }
+            @{ Name = 'Medium'; MinFreeVramGb = 8.0; UseGpu = $true; Model = 'qwen2.5-coder:14b'; NumCtx = 32768 }
+            @{ Name = 'Compact'; MinFreeVramGb = 5.0; UseGpu = $true; Model = 'qwen2.5-coder:7b'; NumCtx = 32768 }
+            @{ Name = 'Fallback'; MinFreeVramGb = 0.0; UseGpu = $false; Model = 'qwen2.5-coder:14b'; NumCtx = 32768 }
+        )
+    }
+
     return @(
         @{ Name = 'High'; MinFreeVramGb = 12.0; UseGpu = $true; Model = 'qwen3-coder:30b'; NumCtx = 32768 }
         @{ Name = 'Medium'; MinFreeVramGb = 5.5; UseGpu = $true; Model = 'qwen2.5-coder:7b'; NumCtx = 32768 }
@@ -20,10 +34,12 @@ function Get-AiDefaultRoutingTiers {
 function Get-AiRoutingTiers {
     param(
         [string]$TiersFile = '',
+        [ValidateSet('Commit', 'Analysis')]
+        [string]$Profile = 'Commit',
         [string]$LogPrefix = 'ai'
     )
 
-    $tiers = Get-AiDefaultRoutingTiers
+    $tiers = Get-AiDefaultRoutingTiers -Profile $Profile
     $resolvedFile = if (-not [string]::IsNullOrWhiteSpace($TiersFile)) {
         $TiersFile
     }
@@ -203,6 +219,10 @@ function Invoke-AiTieredChat {
         [string]$TiersFile = '',
 
         [Parameter(Mandatory = $false)]
+        [ValidateSet('Commit', 'Analysis')]
+        [string]$Profile = 'Commit',
+
+        [Parameter(Mandatory = $false)]
         [string]$LogPrefix = 'ai',
 
         [Parameter(Mandatory = $false)]
@@ -210,7 +230,7 @@ function Invoke-AiTieredChat {
     )
 
     $ollamaHost = Get-AiOllamaHost
-    $routingTiers = Get-AiRoutingTiers -TiersFile $TiersFile -LogPrefix $LogPrefix
+    $routingTiers = Get-AiRoutingTiers -TiersFile $TiersFile -Profile $Profile -LogPrefix $LogPrefix
 
     $nvidiaGpus = @(Get-NvidiaGpuVramInfo -LogPrefix $LogPrefix)
     $igpus = @(Get-IntegratedGpuVramInfo)
@@ -248,7 +268,13 @@ function Invoke-AiTieredChat {
             $availableModels = @($tagsResp.models | ForEach-Object { $_.name })
             if ($availableModels.Count -gt 0 -and ($availableModels -notcontains $model)) {
                 $fallback = $null
-                if ($useCpuOffload -or $selectedTier.Name -ne 'High') {
+                if ($Profile -eq 'Analysis') {
+                    foreach ($pattern in @('qwen.*coder.*:(30b|32b)', 'deepseek-r1.*:(32b|14b)', 'qwen3.*:(30b|32b|14b)', 'qwen.*coder.*:(14b|7b)')) {
+                        $fallback = $availableModels | Where-Object { $_ -match $pattern } | Select-Object -First 1
+                        if ($fallback) { break }
+                    }
+                }
+                elseif ($useCpuOffload -or $selectedTier.Name -ne 'High') {
                     $fallback = $availableModels | Where-Object { $_ -match 'qwen.*coder.*:(7b|3b|1\.5b)' } | Select-Object -First 1
                 }
                 if (-not $fallback) {
