@@ -86,9 +86,21 @@ else {
     }
 }
 
-# Helper to parse a Windows Minidump (.dmp) natively in PowerShell (zero dependencies)
+# Helper to unpack and parse a Windows Minidump (.dmp) natively in PowerShell (zero dependencies)
 function Get-MinidumpSummary {
-    param([string]$DumpPath)
+    param(
+        [string]$DumpPath,
+        [string]$UnpackDir = ''
+    )
+
+    $utf8NoBomLocal = New-Object System.Text.UTF8Encoding($false)
+    if (-not [string]::IsNullOrWhiteSpace($UnpackDir)) {
+        if (Test-Path -LiteralPath $UnpackDir -PathType Container) {
+            Remove-Item -LiteralPath $UnpackDir -Recurse -Force -ErrorAction SilentlyContinue
+        }
+        New-Item -ItemType Directory -Path $UnpackDir -Force | Out-Null
+        Copy-Item -LiteralPath $DumpPath -Destination (Join-Path $UnpackDir 'crash.dmp') -Force -ErrorAction SilentlyContinue
+    }
 
     $fs = [System.IO.File]::OpenRead($DumpPath)
     $br = New-Object System.IO.BinaryReader($fs)
@@ -110,6 +122,7 @@ function Get-MinidumpSummary {
             $streams[$stype] = @{ Rva = $rva; Size = $dsize }
         }
 
+        # Stream 4: ModuleListStream
         $modules = @()
         if ($streams.ContainsKey(4)) {
             $fs.Position = $streams[4].Rva
@@ -125,7 +138,7 @@ function Get-MinidumpSummary {
                 $fs.Position = $nameRva
                 $nlen = $br.ReadUInt32()
                 $name = [System.Text.Encoding]::Unicode.GetString($br.ReadBytes($nlen))
-                $modules += [PSCustomObject]@{ Base = $base; End = ($base + $size); Name = $name }
+                $modules += [PSCustomObject]@{ Base = $base; End = ($base + $size); Size = $size; Name = $name; Leaf = (Split-Path -Leaf $name) }
             }
         }
 
@@ -133,18 +146,21 @@ function Get-MinidumpSummary {
             param([uint64]$addr)
             foreach ($m in $modules) {
                 if ($addr -ge $m.Base -and $addr -lt $m.End) {
-                    $leaf = Split-Path -Leaf $m.Name
-                    return ("{0}+0x{1:X}" -f $leaf, ($addr - $m.Base))
+                    return ("{0}+0x{1:X}" -f $m.Leaf, ($addr - $m.Base))
                 }
             }
             return ("0x{0:X16}" -f $addr)
         }
 
+        # Stream 6: ExceptionStream
+        $crashTid = [uint32]0
+        $crashRsp = [uint64]0
+        $crashRip = [uint64]0
         $out = New-Object System.Text.StringBuilder
         [void]$out.AppendLine("Dump File : $DumpPath")
         if ($streams.ContainsKey(6)) {
             $fs.Position = $streams[6].Rva
-            $tid = $br.ReadUInt32()
+            $crashTid = $br.ReadUInt32()
             $null = $br.ReadUInt32()
             $exCode = $br.ReadUInt32()
             $null = $br.ReadUInt32() # flags
@@ -154,23 +170,32 @@ function Get-MinidumpSummary {
             $null = $br.ReadUInt32()
             $params = @()
             for ($i = 0; $i -lt 15; $i++) { $params += $br.ReadUInt64() }
+            $ctxSize = $br.ReadUInt32()
+            $ctxRva = $br.ReadUInt32()
+            if ($ctxSize -ge 256 -and $ctxRva -gt 0 -and ($ctxRva + 256) -le $fs.Length) {
+                $fs.Position = $ctxRva + 152
+                $crashRsp = $br.ReadUInt64()
+                $fs.Position = $ctxRva + 248
+                $crashRip = $br.ReadUInt64()
+            }
 
-            $exName = switch ($exCode) {
-                0xC0000005 { 'STATUS_ACCESS_VIOLATION' }
-                0xC00000FD { 'STATUS_STACK_OVERFLOW' }
-                0xC000001D { 'STATUS_ILLEGAL_INSTRUCTION' }
-                0xC0000409 { 'STATUS_STACK_BUFFER_OVERRUN' }
-                0xE06D7363 { 'MSVC_CPP_EXCEPTION' }
+            $exHex = "{0:X8}" -f $exCode
+            $exName = switch ($exHex) {
+                'C0000005' { 'STATUS_ACCESS_VIOLATION' }
+                'C00000FD' { 'STATUS_STACK_OVERFLOW' }
+                'C000001D' { 'STATUS_ILLEGAL_INSTRUCTION' }
+                'C0000409' { 'STATUS_STACK_BUFFER_OVERRUN' }
+                'E06D7363' { 'MSVC_CPP_EXCEPTION' }
                 default { 'UNKNOWN_EXCEPTION' }
             }
 
-            [void]$out.AppendLine("ThreadId         : $tid")
-            [void]$out.AppendLine(("ExceptionCode    : 0x{0:X8} ({1})" -f $exCode, $exName))
+            [void]$out.AppendLine("ThreadId         : $crashTid")
+            [void]$out.AppendLine("ExceptionCode    : 0x$exHex ($exName)")
             [void]$out.AppendLine(("ExceptionAddress : 0x{0:X16} ({1})" -f $exAddr, (& $resolveAddr $exAddr)))
             if ($numParams -gt 0) {
                 $pStr = ($params[0..($numParams - 1)] | ForEach-Object { "0x{0:X}" -f $_ }) -join ', '
                 [void]$out.AppendLine("ExceptionParams  : $pStr")
-                if ($exCode -eq 0xC0000005 -and $numParams -ge 2) {
+                if ($exHex -eq 'C0000005' -and $numParams -ge 2) {
                     $op = switch ($params[0]) { 0 { 'READ' } 1 { 'WRITE' } 8 { 'DEP_EXECUTE' } default { "OP_$($params[0])" } }
                     [void]$out.AppendLine(("AccessViolation  : {0} at address 0x{1:X}" -f $op, $params[1]))
                 }
@@ -179,6 +204,7 @@ function Get-MinidumpSummary {
         else {
             [void]$out.AppendLine('ExceptionStream not found in minidump.')
         }
+
         $modDlls = @($modules | Where-Object { $_.Name -match '(?i)\\ue4ss\\Mods\\[^\\]+\\dlls\\[^\\]+\.dll$' } |
             ForEach-Object {
                 if ($_.Name -match '(?i)\\ue4ss\\Mods\\([^\\]+)\\') { $Matches[1] } else { [System.IO.Path]::GetFileNameWithoutExtension($_.Name) }
@@ -186,6 +212,124 @@ function Get-MinidumpSummary {
         if ($modDlls.Count -gt 0) {
             [void]$out.AppendLine(("Loaded Mod DLLs  : ({0}) {1}" -f $modDlls.Count, ($modDlls -join ', ')))
         }
+
+        # Locate crashing thread stack from MemoryListStream (Stream 5) using RSP from ExceptionStream.ThreadContext,
+        # and scan all of Stream 5 for in-memory Lua errors & active mod scripts.
+        $callFrames = New-Object System.Collections.Generic.List[string]
+        $seenFrames = New-Object System.Collections.Generic.HashSet[string]
+        $luaErrors = New-Object System.Collections.Generic.List[string]
+        $seenLuaErrors = New-Object System.Collections.Generic.HashSet[string]
+        $luaScripts = New-Object System.Collections.Generic.List[string]
+        $seenLuaScripts = New-Object System.Collections.Generic.HashSet[string]
+
+        if ($crashRip -gt 0x10000) {
+            $ripFrame = & $resolveAddr $crashRip
+            if ($seenFrames.Add($ripFrame)) { $callFrames.Add($ripFrame) }
+        }
+
+        $scanBuffer = {
+            param([byte[]]$buf)
+            if ($null -eq $buf -or $buf.Length -eq 0) { return }
+            $ascii = [System.Text.Encoding]::ASCII.GetString($buf)
+            foreach ($m in [regex]::Matches($ascii, '[A-Za-z0-9_\\/\.\-]+\.lua:\d+:[^\x00-\x1F\x7F]{3,160}')) {
+                $val = $m.Value.Trim()
+                if ($seenLuaErrors.Add($val)) { $luaErrors.Add($val) }
+            }
+            foreach ($m in [regex]::Matches($ascii, 'attempt to (?:call|index|perform|concatenate|compare)[^\x00-\x1F\x7F]{2,140}')) {
+                $val = $m.Value.Trim()
+                if ($seenLuaErrors.Add($val)) { $luaErrors.Add($val) }
+            }
+            foreach ($m in [regex]::Matches($ascii, '(?i)Mods[\\/]([A-Za-z0-9_-]+)[\\/]Scripts[\\/]([A-Za-z0-9_\\/\.\-]+\.lua)')) {
+                $val = "$($m.Groups[1].Value)\Scripts\$($m.Groups[2].Value)"
+                if ($seenLuaScripts.Add($val)) { $luaScripts.Add($val) }
+            }
+        }
+
+        if ($streams.ContainsKey(5)) {
+            $fs.Position = $streams[5].Rva
+            $numMem = $br.ReadUInt32()
+            $memBaseOff = $streams[5].Rva + 4
+            for ($i = 0; $i -lt $numMem; $i++) {
+                $fs.Position = $memBaseOff + ($i * 16)
+                $memStart = $br.ReadUInt64()
+                $memSize = $br.ReadUInt32()
+                $memRva = $br.ReadUInt32()
+                if ($memSize -eq 0 -or $memRva -eq 0 -or ($memRva + $memSize) -gt $fs.Length) { continue }
+
+                # If this range contains the crashing thread's RSP, walk the stack for return addresses
+                if ($crashRsp -ge $memStart -and $crashRsp -lt ($memStart + $memSize)) {
+                    $delta = [int64]($crashRsp - $memStart)
+                    $avail = [int64]$memSize - $delta
+                    $walkLen = [int][math]::Min($avail, 65536)
+                    if ($walkLen -ge 8) {
+                        $fs.Position = $memRva + $delta
+                        $stackBytes = $br.ReadBytes($walkLen)
+                        for ($off = 0; $off -le ($stackBytes.Length - 8); $off += 8) {
+                            $ptr = [System.BitConverter]::ToUInt64($stackBytes, $off)
+                            if ($ptr -lt 0x10000) { continue }
+                            foreach ($m in $modules) {
+                                if ($ptr -ge $m.Base -and $ptr -lt $m.End) {
+                                    if ($m.Leaf -match '(?i)^(RSDragonwilds|UE4SS|vcruntime|msvcp|ntdll|kernel)' -or $m.Name -match '(?i)\\ue4ss\\Mods\\') {
+                                        $frame = ("{0}+0x{1:X}" -f $m.Leaf, ($ptr - $m.Base))
+                                        if ($seenFrames.Add($frame)) {
+                                            $callFrames.Add($frame)
+                                        }
+                                    }
+                                    break
+                                }
+                            }
+                        }
+                    }
+                }
+
+                # Scan memory range for Lua errors & active mod scripts
+                $fs.Position = $memRva
+                $buf = $br.ReadBytes([int]$memSize)
+                & $scanBuffer $buf
+            }
+        }
+
+        if ($callFrames.Count -gt 0) {
+            $topFrames = @($callFrames | Select-Object -First 16)
+            [void]$out.AppendLine("Call Path (stack): " + ($topFrames -join ' < '))
+        }
+
+        if ($luaErrors.Count -gt 0) {
+            [void]$out.AppendLine("Lua Errors (mem) : " + (($luaErrors | Select-Object -First 8) -join ' | '))
+        }
+        if ($luaScripts.Count -gt 0) {
+            [void]$out.AppendLine("Lua Scripts (mem): " + (($luaScripts | Select-Object -First 12) -join ', '))
+        }
+
+        # Write full unpacked dump artifacts to UnpackDir
+        if (-not [string]::IsNullOrWhiteSpace($UnpackDir)) {
+            [System.IO.File]::WriteAllText((Join-Path $UnpackDir 'exception.txt'), $out.ToString().TrimEnd(), $utf8NoBomLocal)
+
+            $modSb = New-Object System.Text.StringBuilder
+            [void]$modSb.AppendLine("Total Modules: $($modules.Count)")
+            if ($modDlls.Count -gt 0) {
+                [void]$modSb.AppendLine("Loaded Mod DLLs ($($modDlls.Count)): $($modDlls -join ', ')")
+            }
+            [void]$modSb.AppendLine('')
+            foreach ($m in ($modules | Sort-Object Base)) {
+                [void]$modSb.AppendLine(("0x{0:X16} - 0x{1:X16} (0x{2:X8})  {3}" -f $m.Base, $m.End, $m.Size, $m.Name))
+            }
+            [System.IO.File]::WriteAllText((Join-Path $UnpackDir 'modules.txt'), $modSb.ToString().TrimEnd(), $utf8NoBomLocal)
+
+            $csSb = New-Object System.Text.StringBuilder
+            [void]$csSb.AppendLine("Crashing ThreadId: $crashTid | Stack Frames Found: $($callFrames.Count)")
+            foreach ($f in $callFrames) { [void]$csSb.AppendLine($f) }
+            [System.IO.File]::WriteAllText((Join-Path $UnpackDir 'callstack.txt'), $csSb.ToString().TrimEnd(), $utf8NoBomLocal)
+
+            $luaSb = New-Object System.Text.StringBuilder
+            [void]$luaSb.AppendLine("=== In-Memory Lua Errors ($($luaErrors.Count)) ===")
+            foreach ($e in $luaErrors) { [void]$luaSb.AppendLine($e) }
+            [void]$luaSb.AppendLine('')
+            [void]$luaSb.AppendLine("=== In-Memory Lua Mod Scripts ($($luaScripts.Count)) ===")
+            foreach ($s in $luaScripts) { [void]$luaSb.AppendLine($s) }
+            [System.IO.File]::WriteAllText((Join-Path $UnpackDir 'lua-strings.txt'), $luaSb.ToString().TrimEnd(), $utf8NoBomLocal)
+        }
+
         return $out.ToString().TrimEnd()
     }
     finally {
@@ -215,8 +359,8 @@ else {
     try {
         if (Test-Path -LiteralPath $CrashesRoot -PathType Container) {
             $latestUe5Dir = Get-ChildItem -LiteralPath $CrashesRoot -Directory -ErrorAction SilentlyContinue |
-                Sort-Object LastWriteTime -Descending |
-                Select-Object -First 1
+            Sort-Object LastWriteTime -Descending |
+            Select-Object -First 1
         }
     }
     catch {
@@ -226,8 +370,8 @@ else {
     $latestUe4ssDump = $null
     if ($ue4ssDir -and (Test-Path -LiteralPath $ue4ssDir -PathType Container)) {
         $latestUe4ssDump = Get-ChildItem -LiteralPath $ue4ssDir -Filter 'crash_*.dmp' -File -ErrorAction SilentlyContinue |
-            Sort-Object LastWriteTime -Descending |
-            Select-Object -First 1
+        Sort-Object LastWriteTime -Descending |
+        Select-Object -First 1
     }
 
     if ($null -eq $latestUe5Dir -and $null -eq $latestUe4ssDump) {
@@ -266,15 +410,18 @@ $sb = New-Object System.Text.StringBuilder
 [void]$sb.AppendLine("Extracted At : $((Get-Date).ToString('yyyy-MM-dd HH:mm:ss'))")
 [void]$sb.AppendLine('')
 
+$latestDumpDir = Join-Path (Split-Path -Parent $OutputPath) 'latest-dump'
 if ($null -ne $resolvedDumpFile) {
-    # 2a. Parse UE4SS crash_*.dmp minidump
+    # 2a. Unpack and parse UE4SS crash_*.dmp minidump into .crash-logs\latest-dump\
     [void]$sb.AppendLine('--- UE4SS Minidump Exception Summary ---')
-    [void]$sb.AppendLine((Get-MinidumpSummary -DumpPath $resolvedDumpFile.FullName))
+    [void]$sb.AppendLine((Get-MinidumpSummary -DumpPath $resolvedDumpFile.FullName -UnpackDir $latestDumpDir))
+    [void]$sb.AppendLine("Unpacked Dump Dir: $latestDumpDir")
     [void]$sb.AppendLine('')
 
     # Include sibling Relic Mod Manager crash report if present (contains in-memory Lua errors & call path)
     $relicReportPath = Join-Path $resolvedDumpFile.DirectoryName ($resolvedDumpFile.BaseName + '-RelicCrashReport.txt')
     if (Test-Path -LiteralPath $relicReportPath -PathType Leaf) {
+        Copy-Item -LiteralPath $relicReportPath -Destination (Join-Path $latestDumpDir 'RelicCrashReport.txt') -Force -ErrorAction SilentlyContinue
         [void]$sb.AppendLine('--- Relic Mod Manager Crash Report ---')
         $relicText = Get-Content -LiteralPath $relicReportPath -Raw -Encoding UTF8 -ErrorAction SilentlyContinue
         if ($relicText) {
@@ -332,8 +479,8 @@ else {
 
     # 3. Extract tail of UE5 log inside crash folder
     $gameLogFile = Get-ChildItem -LiteralPath $crashFolderPath -Filter '*.log' -File |
-        Sort-Object LastWriteTime -Descending |
-        Select-Object -First 1
+    Sort-Object LastWriteTime -Descending |
+    Select-Object -First 1
 
     if ($null -ne $gameLogFile) {
         [void]$sb.AppendLine("--- UE5 Crash Log Tail ($($gameLogFile.Name), last $GameLogTailLines lines) ---")
