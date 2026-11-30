@@ -801,7 +801,8 @@ function ProgressionScaling.ComputeDamageMultiplier(config, pc, pawn, entry, hit
     elseif entry and entry.scaleWithStaff ~= nil then
         mode = entry.scaleWithStaff and "full" or "none"
     else
-        mode = "none"
+        -- Default to full weapon/magic scaling unless a spell explicitly opts out (scaleWithStaff=false / damageScaling="none")
+        mode = "full"
     end
 
     if mode == "false" or mode == "off" or mode == "0" or mode == "flat" then

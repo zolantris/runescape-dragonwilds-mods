@@ -194,6 +194,31 @@ T.Suite("combo_rules + rule_parser + combat_engine", function()
         T.AssertNil(pickedForWaterStaff)
     end)
 
+    T.Test("regression: wand spells cast with a staff receive automatic speed boost", function()
+        Mock.Reset()
+        local wandEntry = { shortName = "DA_Spell_Primary_Fire_Wand_01", categoryTag = "Fire_Wand" }
+        local staffEntry = { shortName = "DA_Spell_Primary_Fire_01", categoryTag = "Fire" }
+        local staffState = {
+            HasMagicWeaponEquipped = true,
+            LastKnownWeaponName = "DA_Item_Staff_Fire",
+            LastKnownWeaponSuffix = "Staff",
+            LastKnownEquippedElement = "fire",
+        }
+        local wandState = {
+            HasMagicWeaponEquipped = true,
+            LastKnownWeaponName = "DA_Item_Wand_Fire",
+            LastKnownWeaponSuffix = "Wand",
+            LastKnownEquippedElement = "fire_wand",
+        }
+
+        -- Wand spell on a staff at 1.0x is boosted to at least 1.5x; at 2.0x is boosted to 2.7x
+        T.AssertNear(CombatEngine.ComputeEffectiveStepSpeed(staffState, { speed = 1.0 }, wandEntry), 1.50, 0.001)
+        T.AssertNear(CombatEngine.ComputeEffectiveStepSpeed(staffState, { speed = 2.0 }, wandEntry), 2.70, 0.001)
+        -- Staff spell on a staff and wand spell on a wand keep their configured speed
+        T.AssertNear(CombatEngine.ComputeEffectiveStepSpeed(staffState, { speed = 1.0 }, staffEntry), 1.0, 0.001)
+        T.AssertNear(CombatEngine.ComputeEffectiveStepSpeed(wandState, { speed = 1.0 }, wandEntry), 1.0, 0.001)
+    end)
+
     T.Test("ConfigManager.ResolveStepEntry resolves custom spell stages without category duplication", function()
         local sgsEntry = {
             shortName = "SaradominGodsword",

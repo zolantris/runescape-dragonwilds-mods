@@ -507,11 +507,44 @@ function CombatEngine.ApplyMontageRateToInstance(config, pawn, montageObj, targe
     return appliedToInstance
 end
 
+CombatEngine.WAND_ON_STAFF_SPEED_MULT = 1.35
+CombatEngine.WAND_ON_STAFF_MIN_SPEED = 1.50
+
+function CombatEngine.IsWandSpellEntry(entry)
+    if not entry then return false end
+    local cat = (entry.categoryTag or ""):lower()
+    local short = (entry.shortName or ""):lower()
+    return cat:find("_wand$", 1) ~= nil or short:find("_wand", 1, true) ~= nil
+end
+
+function CombatEngine.IsHoldingStaff(state)
+    if not state or state.HasMagicWeaponEquipped ~= true then return false end
+    local suffix = (state.LastKnownWeaponSuffix or ""):lower()
+    local name = (state.LastKnownWeaponName or ""):lower()
+    local equipped = (state.LastKnownEquippedElement or ""):lower()
+    if suffix:find("wand", 1, true) or name:find("wand", 1, true) or equipped:find("_wand$", 1) then
+        return false
+    end
+    return true
+end
+
+function CombatEngine.ComputeEffectiveStepSpeed(state, stage, entry)
+    local baseSpeed = tonumber(entry and entry.customOverrideSpeed) or tonumber(stage and stage.speed) or 1.0
+    if CombatEngine.IsWandSpellEntry(entry) and CombatEngine.IsHoldingStaff(state) then
+        local boosted = baseSpeed * CombatEngine.WAND_ON_STAFF_SPEED_MULT
+        if baseSpeed >= 1.0 then
+            boosted = math.max(boosted, CombatEngine.WAND_ON_STAFF_MIN_SPEED)
+        end
+        return boosted
+    end
+    return baseSpeed
+end
+
 function CombatEngine.ApplyStageSpeedAndPriming(config, state, combatMagic, stage, stepInStage, pawn, debugLogFn)
     if not stage then return end
     local stepDesc = stage.steps[stepInStage] or stage.steps[1]
     local entry = ConfigManager.ResolveStepEntry(state, stage, stepDesc)
-    local effectiveBaseSpeed = (entry and entry.customOverrideSpeed) or stage.speed
+    local effectiveBaseSpeed = CombatEngine.ComputeEffectiveStepSpeed(state, stage, entry)
     local variedSpeed = RuleParser.ComputeVariedSpeed(effectiveBaseSpeed, config.BonusSpeedVariancePct)
     local isAirSmash = CombatEngine.IsNotifyClampedEntry(entry)
 
@@ -847,7 +880,8 @@ function CombatEngine.TriggerSpellEntryForPlayer(config, state, pawn, entry, deb
         state.ModCastInFlightSpellObj = entry.spellObj
         state.ModCastInFlightStartedTime = now
         -- Apply stage play rate immediately on frame 0 via Montage_SetPlayRate (without squaring RateScale)
-        local targetSpd = tonumber(entry.customOverrideSpeed) or tonumber(state.ActiveStageTargetSpeed) or 1.0
+        local baseTargetSpd = tonumber(entry.customOverrideSpeed) or tonumber(state.ActiveStageTargetSpeed) or 1.0
+        local targetSpd = CombatEngine.ComputeEffectiveStepSpeed(state, { speed = baseTargetSpd }, entry)
         if targetSpd ~= 1.0 then
             CombatEngine.ApplyMontageRateToInstance(config, pawn, entry.montageObj, targetSpd, CombatEngine.IsNotifyClampedEntry(entry))
         end

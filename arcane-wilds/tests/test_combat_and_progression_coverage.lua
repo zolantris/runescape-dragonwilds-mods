@@ -1589,6 +1589,20 @@ T.Suite("combat_engine coverage", function()
             }
             T.AssertNear(ProgressionScaling.ComputeDamageMultiplier({}, nil, staffPawn, entryOverride), 1.60 * 1.25, 0.001)
             T.AssertNear(ProgressionScaling.ComputeDamageMultiplier({}, nil, wandPawn, entryOverride), 1.60 * 0.50, 0.001)
+
+            -- Regression: omitted scaleWithStaff / damageScaling defaults to "full" weapon scaling
+            local multDefault, brkDefault = ProgressionScaling.ComputeDamageMultiplier(
+                { EnableStaffDamageScaling = true, StaffBaselineTier = 1, StaffTierStep = 0.30 },
+                nil, staffPawn, { customDef = {} }, nil)
+            T.AssertEq(brkDefault.mode, "full")
+            T.AssertTrue(multDefault > 1.0)
+
+            -- Explicit opt-out still stays flat 1.0x
+            local multOptOut, brkOptOut = ProgressionScaling.ComputeDamageMultiplier(
+                { EnableStaffDamageScaling = true },
+                nil, staffPawn, { customDef = { scaleWithStaff = false } }, nil)
+            T.AssertEq(brkOptOut.mode, "none")
+            T.AssertNear(multOptOut, 1.0, 0.001)
         end)
     end)
 end)
