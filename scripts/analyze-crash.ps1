@@ -475,7 +475,12 @@ if ($analysisInput.Length -gt $maxPromptChars) {
 
 $codebaseContext = Get-CrashCodebaseContext -RepoRoot $repoRoot -Ue4ssLines $ue4ssTail -ExplicitFiles $ContextFiles
 
-$systemPrompt = @"
+$agentPromptPath = Join-Path $repoRoot '.agents\crash-debugger-agent.md'
+if (Test-Path -LiteralPath $agentPromptPath -PathType Leaf) {
+    $systemPrompt = (Get-Content -LiteralPath $agentPromptPath -Raw -Encoding UTF8).Trim()
+}
+else {
+    $systemPrompt = @"
 You are an expert Unreal Engine 5 (UE5) and UE4SS Lua modding crash analyst for RuneScape: Dragonwilds.
 Analyze the provided UE5 crash context, native callstack, game log tail, UE4SS Lua log tail, and relevant mod source code.
 Be concise, concrete, and technical. Structure your response with:
@@ -483,6 +488,7 @@ Be concise, concrete, and technical. Structure your response with:
 2. **Root Cause**: Correlate the UE4SS Lua mod action and source code with the native UE5 crash stack.
 3. **Likely Fix / Next Steps**: Specific actionable code changes (referencing file paths and line numbers when available) to fix the crash.
 "@
+}
 
 $userPrompt = @"
 Analyze this RuneScape: Dragonwilds crash report and determine the most likely cause:
