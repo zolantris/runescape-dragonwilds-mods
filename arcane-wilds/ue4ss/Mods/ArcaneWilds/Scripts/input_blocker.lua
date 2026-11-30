@@ -93,7 +93,20 @@ local function ValidateMapKeySignature()
     return (names[1] == "Action" and names[2] == "ToKey")
 end
 
+local function ProtectFromGC(obj)
+    if not IsValidUObject(obj) then return end
+    local rooted = false
+    if type(obj.AddToRoot) == "function" then
+        rooted = pcall(function() obj:AddToRoot() end)
+    end
+    if not rooted and type(obj.SetFlags) == "function" and type(EObjectFlags) == "table" and EObjectFlags.RF_Standalone then
+        pcall(function() obj:SetFlags(EObjectFlags.RF_Standalone) end)
+    end
+end
+
 local function ConfigureBlockerObjects(imc, ia)
+    ProtectFromGC(imc)
+    ProtectFromGC(ia)
     pcall(function() ia.bConsumeInput = true end)
     pcall(function() ia.bConsumesActionAndAxisMappings = true end)
     pcall(function() ia.bReserveAllMappings = false end)
@@ -529,8 +542,11 @@ function InputBlocker.Clear(state, logFn, debugLogFn)
             if debugLogFn then
                 debugLogFn("Quick-Cast input blocker OFF (game hotbar & menu shortcuts restored)")
             end
-        elseif logFn then
-            logFn("[WARN] Quick-Cast blocker RemoveMappingContext failed: " .. tostring(err))
+        else
+            state._QuickCastSub = nil
+            if logFn then
+                logFn("[WARN] Quick-Cast blocker RemoveMappingContext failed: " .. tostring(err))
+            end
         end
     end
 end
@@ -592,6 +608,7 @@ function InputBlocker.Sync(config, state, pc, bindings, parseKeyListFn, isModifi
         return true
     else
         state._QuickCastInputBlocked = false
+        state._QuickCastSub = nil
         if not state._LoggedQuickCastApplyError and logFn then
             state._LoggedQuickCastApplyError = true
             logFn("[WARN] Quick-Cast blocker AddMappingContext failed: " .. tostring(errAdd))

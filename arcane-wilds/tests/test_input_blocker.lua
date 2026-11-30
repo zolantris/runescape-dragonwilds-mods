@@ -368,4 +368,83 @@ T.Suite("input_blocker", function()
         T.AssertEq(#suppressed, 1)
         T.AssertEq(suppressed[1], "One")
     end)
+
+    T.Test("protects dynamically constructed IMC/IA from GC via AddToRoot or RF_Standalone fallback", function()
+        local env = SetupEnhancedInputEnvironment()
+        local config = ConfigManager.CreateDefaultConfig()
+        local bindings = { { modifier = "BLOCK", keysRaw = "1", target = "SaradominGodsword" } }
+        local alwaysBlock = function(_, m) return m == "BLOCK" end
+
+        -- Case 1: AddToRoot available
+        local origConstruct = Mock.OnStaticConstructObject
+        local rootedCount = 0
+        Mock.OnStaticConstructObject = function(cls, outer)
+            local obj = origConstruct(cls, outer)
+            if obj then
+                obj.AddToRoot = function(self)
+                    self._rooted = true
+                    rootedCount = rootedCount + 1
+                end
+            end
+            return obj
+        end
+
+        local state1 = {}
+        T.AssertTrue(InputBlocker.Sync(config, state1, env.pc, bindings, ParseKeyList, alwaysBlock, NormalizeKey))
+        T.AssertEq(rootedCount, 2, "both IMC and IA should be rooted via AddToRoot")
+        T.AssertTrue(state1._QuickCastIMC._rooted)
+        T.AssertTrue(state1._QuickCastIA._rooted)
+
+        -- Case 2: AddToRoot unavailable, falls back to SetFlags(EObjectFlags.RF_Standalone)
+        local origFlags = _G.EObjectFlags
+        _G.EObjectFlags = { RF_Standalone = 0x00000002 }
+        local flaggedCount = 0
+        Mock.OnStaticConstructObject = function(cls, outer)
+            local obj = origConstruct(cls, outer)
+            if obj then
+                obj.SetFlags = function(self, flags)
+                    self._flags = flags
+                    flaggedCount = flaggedCount + 1
+                end
+            end
+            return obj
+        end
+
+        local okFallback, errFallback = pcall(function()
+            local state2 = {}
+            T.AssertTrue(InputBlocker.Sync(config, state2, env.pc, bindings, ParseKeyList, alwaysBlock, NormalizeKey))
+            T.AssertEq(flaggedCount, 2, "both IMC and IA should receive RF_Standalone flag")
+            T.AssertEq(state2._QuickCastIMC._flags, 0x00000002)
+            T.AssertEq(state2._QuickCastIA._flags, 0x00000002)
+        end)
+        _G.EObjectFlags = origFlags
+        T.AssertTrue(okFallback, tostring(errFallback))
+    end)
+
+    T.Test("clears cached subsystem when AddMappingContext or RemoveMappingContext fails", function()
+        local env = SetupEnhancedInputEnvironment()
+        local config = ConfigManager.CreateDefaultConfig()
+        local bindings = { { modifier = "BLOCK", keysRaw = "1", target = "SaradominGodsword" } }
+        local state = {}
+        local held = true
+
+        -- First succeed so subsystem is cached
+        T.AssertTrue(InputBlocker.Sync(config, state, env.pc, bindings, ParseKeyList, function() return held end, NormalizeKey))
+        T.AssertNotNil(state._QuickCastSub)
+
+        -- Simulate RemoveMappingContext failure -> cached subsystem must be cleared
+        env.liveSub.RemoveMappingContext = function() error("stale subsystem") end
+        held = false
+        local logs = {}
+        InputBlocker.Sync(config, state, env.pc, bindings, ParseKeyList, function() return held end, NormalizeKey, function(m) logs[#logs + 1] = m end)
+        T.AssertNil(state._QuickCastSub, "failed RemoveMappingContext should clear cached subsystem")
+        T.AssertEq(#logs, 1)
+
+        -- Simulate AddMappingContext failure -> cached subsystem must be cleared
+        env.liveSub.AddMappingContext = function() error("stale subsystem") end
+        held = true
+        local okAdd = InputBlocker.Sync(config, state, env.pc, bindings, ParseKeyList, function() return held end, NormalizeKey, function(m) logs[#logs + 1] = m end)
+        T.AssertFalse(okAdd)
+        T.AssertNil(state._QuickCastSub, "failed AddMappingContext should clear cached subsystem")
+    end)
 end)
