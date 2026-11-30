@@ -536,6 +536,8 @@ T.Suite("Main Tick Lifecycle & Hotkeys", function()
             env.loopCb()
             T.AssertFalse(env.Config.LaunchWebEditorNow)
             T.AssertEq(#env.executedCmds, 1)
+            T.AssertContains(env.executedCmds[1], "-WatchPid")
+            T.AssertContains(env.executedCmds[1], "RSDragonwilds*")
 
             -- Debounce within 3s: invoking editor keybind does not re-execute
             env.Config.WebEditorHotkey = "a"

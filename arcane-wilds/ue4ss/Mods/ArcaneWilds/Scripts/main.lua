@@ -592,10 +592,12 @@ local function LaunchWebEditor()
     local cleanModDir = MOD_DIR:gsub("[\\/]+$", "")
     -- Detach a completely hidden PowerShell process via Start-Process so os.execute() returns
     -- immediately without inheriting stdout/stderr handles or leaving a console window open.
+    -- Pass the running game PID via -WatchPid so server.ps1 automatically exits when the game
+    -- closes or crashes (preventing Steam from thinking the game is still running).
     local psSafeScript = serverPs1:gsub("'", "''")
     local psSafeModDir = cleanModDir:gsub("'", "''")
     local cmd = string.format(
-        'powershell.exe -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -Command "Start-Process -WindowStyle Hidden -FilePath \'powershell.exe\' -ArgumentList \'-NoProfile\', \'-ExecutionPolicy\', \'Bypass\', \'-WindowStyle\', \'Hidden\', \'-File\', \'%s\', \'-ModDir\', \'%s\'"',
+        'powershell.exe -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -Command "$g = Get-Process -Name \'RSDragonwilds*\' -ErrorAction SilentlyContinue | Select-Object -First 1; $a = @(\'-NoProfile\', \'-ExecutionPolicy\', \'Bypass\', \'-WindowStyle\', \'Hidden\', \'-File\', \'%s\', \'-ModDir\', \'%s\'); if ($g) { $a += @(\'-WatchPid\', [string]$g.Id) }; Start-Process -WindowStyle Hidden -FilePath \'powershell.exe\' -ArgumentList $a"',
         psSafeScript, psSafeModDir
     )
     Log("Launching Arcane Wilds Spell & Combo Studio (Web GUI)...")

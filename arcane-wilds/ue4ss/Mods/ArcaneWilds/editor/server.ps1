@@ -3,6 +3,7 @@ param(
     [string]$UserDir = "",
     [string]$CatalogPath = "",
     [int]$Port = 47821,
+    [int]$WatchPid = 0,
     [switch]$NoBrowser
 )
 
@@ -406,11 +407,31 @@ if (-not $NoBrowser) {
     Start-Process $url | Out-Null
 }
 
+$watchedProc = $null
+if ($WatchPid -gt 0) {
+    try {
+        $watchedProc = [System.Diagnostics.Process]::GetProcessById($WatchPid)
+        if ($watchedProc.HasExited) {
+            exit 0
+        }
+    } catch {
+        # Watched game process already exited before server finished starting
+        exit 0
+    }
+}
+
 try {
     while ($listener.IsListening) {
+        if ($watchedProc -and $watchedProc.HasExited) {
+            break
+        }
         $ctxTask = $listener.GetContextAsync()
         while (-not $ctxTask.Wait(200)) {
             if (-not $listener.IsListening) { break }
+            if ($watchedProc -and $watchedProc.HasExited) {
+                $listener.Stop()
+                break
+            }
         }
         if (-not $listener.IsListening -or -not $ctxTask.IsCompleted) { break }
         $ctx = $ctxTask.GetAwaiter().GetResult()
