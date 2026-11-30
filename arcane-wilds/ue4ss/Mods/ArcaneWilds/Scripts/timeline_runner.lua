@@ -1513,6 +1513,35 @@ local function ComputeTargetTransforms(tlInst, pawn, cueParams, debugLogFn)
     return transforms, nil
 end
 
+-- Apply the timeline's scaled playback rate to the player's currently active spell montage
+-- via Montage_SetPlayRate (keeping RateScale = 1.0 so rates never square).
+-- Ensures QuickCast and repeat-combo spell cues play at the same speed as the scaled cue offsets.
+local function ApplySpellCueMontageRate(pawn, effectiveRate)
+    if not IsValidUObject(pawn) or not effectiveRate or math.abs(effectiveRate - 1.0) < 0.001 then
+        return false
+    end
+    local applied = false
+    pcall(function()
+        local mesh = pawn.Mesh
+        if IsValidUObject(mesh) then
+            local animInst = mesh:GetAnimInstance()
+            if IsValidUObject(animInst) and HasUFunc(animInst, "GetCurrentActiveMontage") and HasUFunc(animInst, "Montage_SetPlayRate") then
+                local activeMontage = animInst:GetCurrentActiveMontage()
+                if IsValidUObject(activeMontage) then
+                    pcall(function()
+                        if tonumber(activeMontage.RateScale) ~= 1.0 then
+                            activeMontage.RateScale = 1.0
+                        end
+                    end)
+                    animInst:Montage_SetPlayRate(activeMontage, effectiveRate)
+                    applied = true
+                end
+            end
+        end
+    end)
+    return applied
+end
+
 -- Execute a single cue on the Game Thread and populate cueState handles for duration/cleanup.
 local function ExecuteCueOnGameThread(tlInst, cue, cueState, config, state, pawn, combatMagic, customSpells, safeGetNameFn, debugLogFn)
     local p = cue.params or {}
@@ -1940,14 +1969,24 @@ local function ExecuteCueOnGameThread(tlInst, cue, cueState, config, state, pawn
         end)
 
         if IsValidUObject(spObj) and ValidateCueAssetType(spObj, "spell", tlInst.spellName, cue.index, cue.asset) then
+            local baseRate = tonumber(p.rate) or 1.0
+            local effectiveRate = scaleSpeed and (baseRate * stageSpeed) or baseRate
+            if tlInst.entry and (tlInst.entry.isClamped or tlInst.entry.isSmash) and (config and config.EnableFinisherSpeedClamp ~= false) then
+                local clampMax = math.max(1.0, tonumber(config.MaxFinisherSpeedClamp) or 5.0)
+                effectiveRate = math.min(effectiveRate, clampMax)
+            end
+            effectiveRate = math.max(0.25, effectiveRate)
+
             pcall(function()
                 local bpLib = StaticFindObject("/Script/Dominion.Default__DominionRuntimeBlueprintLibrary")
                 if IsValidUObject(bpLib) and HasUFunc(bpLib, "TriggerModularAbilityForPlayer") then
                     bpLib:TriggerModularAbilityForPlayer(pawn, spObj)
                 end
             end)
+            tlInst.activeSpellCueRate = effectiveRate
+            ApplySpellCueMontageRate(pawn, effectiveRate)
             if debugLogFn then
-                debugLogFn(string.format("Timeline [%s] Spell #%d triggered: %s", tlInst.spellName, cue.index, tostring(cue.asset)))
+                debugLogFn(string.format("Timeline [%s] Spell #%d triggered: %s (rate=%.2fx)", tlInst.spellName, cue.index, tostring(cue.asset), effectiveRate))
             end
         elseif not IsValidUObject(spObj) then
             LogMismatchOnce(tlInst.spellName .. ":" .. tostring(cue.index) .. ":missing:" .. tostring(cue.asset),
@@ -2556,6 +2595,14 @@ function TimelineRunner.Tick(now, config, state, pawn, combatMagic, customSpells
                     end
                 end
 
+                if allDone and tlInst.timeline.stepAdvanceAt ~= nil and not hardDur then
+                    local adv = tlInst.timeline.stepAdvanceAt
+                    local scaledAdv = (tlInst.timeline.scaleWithSpeed ~= false) and (adv / (tlInst.stageSpeed or 1.0)) or adv
+                    if elapsed < scaledAdv then
+                        allDone = false
+                    end
+                end
+
                 if allDone or elapsed >= 15.0 then
                     tlInst.finished = true
                     if debugLogFn then
@@ -2566,10 +2613,15 @@ function TimelineRunner.Tick(now, config, state, pawn, combatMagic, customSpells
         end
     end
 
-    -- Prune finished timelines
+    -- Prune finished timelines and maintain active spell-cue montage playback rates
     local alive = {}
     for _, tlInst in ipairs(state.ActiveTimelines) do
-        if not tlInst.finished then table.insert(alive, tlInst) end
+        if not tlInst.finished then
+            table.insert(alive, tlInst)
+            if tlInst.activeSpellCueRate and math.abs(tlInst.activeSpellCueRate - 1.0) >= 0.001 then
+                ApplySpellCueMontageRate(pawn, tlInst.activeSpellCueRate)
+            end
+        end
     end
     state.ActiveTimelines = alive
 

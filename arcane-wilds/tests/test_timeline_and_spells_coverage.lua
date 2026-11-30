@@ -1904,4 +1904,110 @@ T.Test("Final polish for >= 90% on custom_spells and timeline_runner", function(
     T.AssertNotNil(instTI.impactLoc)
 end)
 
+T.Test("regression: spell cues apply scaled montage play rate on frame 0 and tick, and honor stepAdvanceAt before finishing", function()
+    Mock.Reset()
+    CustomSpells.ClearCache()
+
+    local safeName = function(o) return o and o:GetFullName() or "nil" end
+    local isAName = function(expected)
+        return function(_, cls)
+            local n = cls and cls:GetFullName() or ""
+            return n:find(expected, 1, true) ~= nil
+        end
+    end
+
+    local spClass = Mock.MakeUObject("Class /Script/Dominion.DominionSpellData")
+    Mock.RegisterPath("/Script/Dominion.DominionSpellData", spClass)
+
+    local triggeredSpells = {}
+    local activeMontage = Mock.MakeUObject("AnimMontage /Game/AM_Air04.AM_Air04", { RateScale = 2.0 })
+    local setPlayRateCalls = {}
+
+    local animInst = Mock.MakeUObject("AnimInstance_Cataclysm", {
+        GetCurrentActiveMontage = function() return activeMontage end,
+        Montage_SetPlayRate = function(_, mont, rate)
+            table.insert(setPlayRateCalls, { mont = mont, rate = rate })
+        end
+    })
+    local mesh = Mock.MakeUObject("SkeletalMesh_Cataclysm", {
+        GetAnimInstance = function() return animInst end
+    })
+    local pawn = Mock.MakeUObject("BP_Player_Cataclysm", {
+        Mesh = mesh,
+        K2_GetActorLocation = function() return { X = 0, Y = 0, Z = 0 } end,
+        K2_GetActorRotation = function() return { Pitch = 0, Yaw = 0, Roll = 0 } end,
+    })
+
+    local spAir = Mock.MakeUObject("DominionSpellData /Game/DA_Spell_Primary_Air_04.DA_Spell_Primary_Air_04", { IsA = isAName("DominionSpellData") })
+    local spWater = Mock.MakeUObject("DominionSpellData /Game/DA_Spell_Primary_Water_04.DA_Spell_Primary_Water_04", { IsA = isAName("DominionSpellData") })
+    local spEarth = Mock.MakeUObject("DominionSpellData /Game/DA_Spell_Primary_Earth_04_NEW.DA_Spell_Primary_Earth_04_NEW", { IsA = isAName("DominionSpellData") })
+    local spFire = Mock.MakeUObject("DominionSpellData /Game/DA_Spell_Primary_Fire_04.DA_Spell_Primary_Fire_04", { IsA = isAName("DominionSpellData") })
+
+    Mock.RegisterPath("/Script/Dominion.Default__DominionRuntimeBlueprintLibrary", Mock.MakeUObject("Default__DominionRuntimeBlueprintLibrary", {
+        TriggerModularAbilityForPlayer = function(_, _, spObj)
+            table.insert(triggeredSpells, spObj:GetFullName())
+        end
+    }))
+
+    local def = {
+        name = "ElementalCataclysm",
+        stepAdvanceAt = 2.55,
+        cancelOnRelease = false,
+        overlapPolicy = "replace",
+        rawCues = {
+            { cueType = "spell", rawVal = "@0.00 | DA_Spell_Primary_Air_04", defaultTarget = "player" },
+            { cueType = "spell", rawVal = "@0.65 | DA_Spell_Primary_Water_04", defaultTarget = "player" },
+            { cueType = "spell", rawVal = "@1.30 | DA_Spell_Primary_Earth_04_NEW", defaultTarget = "player" },
+            { cueType = "spell", rawVal = "@1.95 | DA_Spell_Primary_Fire_04", defaultTarget = "player" },
+        }
+    }
+    local tl = TimelineParser.BuildTimeline(def)
+    local state = {
+        SpellRegistry = {
+            da_spell_primary_air_04 = { spellObj = spAir },
+            da_spell_primary_water_04 = { spellObj = spWater },
+            da_spell_primary_earth_04_new = { spellObj = spEarth },
+            da_spell_primary_fire_04 = { spellObj = spFire },
+        }
+    }
+    local entry = {
+        shortName = "ElementalCataclysm",
+        customOverrideSpeed = 1.5,
+        isClamped = true,
+        timeline = tl,
+        customDef = def,
+    }
+    local cfg = { EnableFinisherSpeedClamp = true, MaxFinisherSpeedClamp = 2.0 }
+
+    -- Start timeline at 1.5x (QuickCast path: no ActiveMacro)
+    local inst = TimelineRunner.StartSpellTimeline(cfg, state, pawn, nil, entry, 1.5, CustomSpells, safeName, function() end)
+    T.AssertNotNil(inst)
+    T.AssertEq(#triggeredSpells, 1, "air_slam should fire on frame 0")
+    T.AssertTrue(#setPlayRateCalls >= 1, "Montage_SetPlayRate must be called on frame 0 for spell cue")
+    T.AssertNear(setPlayRateCalls[1].rate, 1.5, 0.001, "spell cue montage rate must match stageSpeed 1.5x")
+    T.AssertNear(activeMontage.RateScale, 1.0, 0.001, "RateScale must be normalized to 1.0")
+
+    -- Tick through Water (0.433s), Earth (0.867s), Fire (1.300s)
+    local prevCalls = #setPlayRateCalls
+    TimelineRunner.Tick(inst.startedAt + 0.45, cfg, state, pawn, nil, CustomSpells, safeName, function() end)
+    T.AssertEq(#triggeredSpells, 2, "water_tsunami should fire at 0.65 / 1.5 = 0.433s")
+    T.AssertTrue(#setPlayRateCalls > prevCalls, "Montage_SetPlayRate should be maintained on ticks")
+
+    TimelineRunner.Tick(inst.startedAt + 0.90, cfg, state, pawn, nil, CustomSpells, safeName, function() end)
+    T.AssertEq(#triggeredSpells, 3, "earth_boulder should fire at 1.30 / 1.5 = 0.867s")
+
+    TimelineRunner.Tick(inst.startedAt + 1.35, cfg, state, pawn, nil, CustomSpells, safeName, function() end)
+    T.AssertEq(#triggeredSpells, 4, "fire_explosion should fire at 1.95 / 1.5 = 1.300s")
+
+    -- At 1.40s (< stepAdvanceAt 2.55 / 1.5 = 1.70s), timeline must still be alive so fire_explosion finishes at 1.5x
+    TimelineRunner.Tick(inst.startedAt + 1.40, cfg, state, pawn, nil, CustomSpells, safeName, function() end)
+    T.AssertFalse(inst.finished, "timeline must stay alive until scaled stepAdvanceAt (1.70s)")
+    T.AssertTrue(TimelineRunner.IsSpellTimelineBusy(state, entry, inst.startedAt + 1.40))
+
+    -- At 1.75s (>= 1.70s), timeline completes cleanly
+    TimelineRunner.Tick(inst.startedAt + 1.75, cfg, state, pawn, nil, CustomSpells, safeName, function() end)
+    T.AssertTrue(inst.finished, "timeline should finish once scaled stepAdvanceAt elapses")
+    T.AssertFalse(TimelineRunner.IsSpellTimelineBusy(state, entry, inst.startedAt + 1.75))
+end)
+
 end)
