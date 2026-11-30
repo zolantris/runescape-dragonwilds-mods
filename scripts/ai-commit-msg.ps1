@@ -1,15 +1,11 @@
 <#
 .SYNOPSIS
     Generates or updates a semantic git commit message using a local Ollama model
-    with automatic VRAM-aware GPU/CPU routing.
+    with configurable VRAM-aware GPU/CPU routing tiers.
 .DESCRIPTION
     Called by .githooks/prepare-commit-msg (with -CommitMsgFile) or run standalone
-    from the terminal. Checks free VRAM on the NVIDIA GPU via nvidia-smi:
-      - High VRAM (> 12000 MB free): uses RTX 5080 (CUDA_VISIBLE_DEVICES="0") and
-        the large model (default: qwen3-coder:30b).
-      - Low VRAM (<= 12000 MB free): hides the RTX 5080 (CUDA_VISIBLE_DEVICES="-1",
-        Ollama num_gpu=0) to offload inference to CPU and switches to a small coding
-        model (default: qwen2.5-coder:7b or qwen2.5-coder:3b).
+    from the terminal. Inspects available VRAM per GPU and selects the first
+    matching tier from $RoutingTiers (evaluated top-to-bottom).
     Always passes keep_alive=0 so Ollama unloads the model immediately after
     generating the commit message, and restores CUDA_VISIBLE_DEVICES on exit.
 .PARAMETER CommitMsgFile
@@ -36,6 +32,37 @@ param(
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 
+# ==============================================================================
+# Routing Tiers (evaluated top-to-bottom; first matching tier wins)
+# Override directly here, or point $env:AI_COMMIT_TIERS_FILE to a JSON file.
+# ==============================================================================
+$RoutingTiers = @(
+    @{ Name = 'High'; MinFreeVramGb = 12.0; UseGpu = $true; Model = 'qwen3-coder:30b'; NumCtx = 32768 }
+    @{ Name = 'Medium'; MinFreeVramGb = 5.5; UseGpu = $true; Model = 'qwen2.5-coder:7b'; NumCtx = 32768 }
+    @{ Name = 'Compact'; MinFreeVramGb = 2.5; UseGpu = $true; Model = 'qwen2.5-coder:3b'; NumCtx = 16384 }
+    @{ Name = 'Fallback'; MinFreeVramGb = 0.0; UseGpu = $false; Model = 'qwen2.5-coder:7b'; NumCtx = 16384 }
+)
+
+if ($env:AI_COMMIT_TIERS_FILE -and (Test-Path -LiteralPath $env:AI_COMMIT_TIERS_FILE)) {
+    try {
+        $loadedTiers = Get-Content -LiteralPath $env:AI_COMMIT_TIERS_FILE -Raw -Encoding UTF8 | ConvertFrom-Json
+        if ($loadedTiers) {
+            $RoutingTiers = @($loadedTiers | ForEach-Object {
+                    @{
+                        Name          = [string]$_.Name
+                        MinFreeVramGb = [double]$_.MinFreeVramGb
+                        UseGpu        = [bool]$_.UseGpu
+                        Model         = [string]$_.Model
+                        NumCtx        = if ($_.PSObject.Properties['NumCtx']) { [int]$_.NumCtx } else { 16384 }
+                    }
+                })
+        }
+    }
+    catch {
+        [Console]::Error.WriteLine("[ai-commit] Warning: Failed to load tiers from '$($env:AI_COMMIT_TIERS_FILE)' ($($_.Exception.Message)). Using built-in tiers.")
+    }
+}
+
 $isHookMode = -not [string]::IsNullOrWhiteSpace($CommitMsgFile)
 if ($isHookMode -and -not (Test-Path -LiteralPath $CommitMsgFile)) {
     exit 0
@@ -46,13 +73,6 @@ if ($ollamaHost -notmatch '^https?://') {
     $ollamaHost = "http://$ollamaHost"
 }
 
-$largeModel = if ($env:AI_COMMIT_MODEL) { $env:AI_COMMIT_MODEL } else { 'qwen3-coder:30b' }
-$smallModelCandidates = if ($env:AI_COMMIT_SMALL_MODEL) {
-    @($env:AI_COMMIT_SMALL_MODEL)
-} else {
-    @('qwen2.5-coder:7b', 'qwen2.5-coder:3b')
-}
-$vramThresholdMb = if ($env:AI_COMMIT_VRAM_THRESHOLD_MB) { [int]$env:AI_COMMIT_VRAM_THRESHOLD_MB } else { 12000 }
 $maxDiffChars = if ($env:AI_COMMIT_MAX_DIFF_CHARS) { [int]$env:AI_COMMIT_MAX_DIFF_CHARS } else { 24000 }
 $timeoutSec = if ($env:AI_COMMIT_TIMEOUT_SEC) { [int]$env:AI_COMMIT_TIMEOUT_SEC } else { 120 }
 
@@ -62,7 +82,7 @@ function Get-NvidiaGpuVramInfo {
         if (-not $smi) {
             return @()
         }
-        $rawLines = & $smi.Source --query-gpu=index,name,memory.free,memory.total --format=csv,noheader,nounits 2>$null
+        $rawLines = & $smi.Source --query-gpu=index, name, memory.free, memory.total --format=csv, noheader, nounits 2>$null
         if ($LASTEXITCODE -ne 0 -or -not $rawLines) {
             return @()
         }
@@ -81,17 +101,67 @@ function Get-NvidiaGpuVramInfo {
                 $gpus += [PSCustomObject]@{
                     Index   = $idx
                     Name    = $parts[1].Trim()
-                    FreeMb  = $freeMb
-                    TotalMb = $totalMb
+                    Vendor  = 'NVIDIA'
                     FreeGb  = [math]::Round($freeMb / 1024.0, 2)
                     TotalGb = [math]::Round($totalMb / 1024.0, 2)
                 }
             }
         }
         return $gpus
-    } catch {
+    }
+    catch {
         return @()
     }
+}
+
+function Get-IntegratedGpuVramInfo {
+    try {
+        $adapters = @(Get-CimInstance -ClassName Win32_VideoController -ErrorAction SilentlyContinue |
+            Where-Object { $_.Name -and $_.Name -notmatch 'NVIDIA' -and $_.AdapterRAM -gt 0 })
+        $gpus = @()
+        foreach ($adapter in $adapters) {
+            $totalGb = [math]::Round([double]$adapter.AdapterRAM / 1GB, 2)
+            $gpus += [PSCustomObject]@{
+                Index   = $gpus.Count
+                Name    = $adapter.Name.Trim()
+                Vendor  = 'Integrated'
+                FreeGb  = $totalGb
+                TotalGb = $totalGb
+            }
+        }
+        return $gpus
+    }
+    catch {
+        return @()
+    }
+}
+
+function Select-RoutingTier {
+    param(
+        [array]$Tiers,
+        [object]$PrimaryGpu,
+        [object]$IntegratedGpu
+    )
+
+    $gpuFreeGb = if ($null -ne $PrimaryGpu) { [double]$PrimaryGpu.FreeGb } else { -1.0 }
+    $igpuFreeGb = if ($null -ne $IntegratedGpu) { [double]$IntegratedGpu.FreeGb } else { 0.0 }
+
+    foreach ($tier in $Tiers) {
+        if ($tier.UseGpu) {
+            # Prefer main GPU whenever it meets the tier's VRAM requirement and has at least as much space as the iGPU
+            if ($null -eq $PrimaryGpu) {
+                continue
+            }
+            if ($gpuFreeGb -ge [double]$tier.MinFreeVramGb -and $gpuFreeGb -ge $igpuFreeGb) {
+                return $tier
+            }
+        }
+        else {
+            return $tier
+        }
+    }
+
+    return $Tiers[-1]
 }
 
 # Collect staged diff
@@ -122,7 +192,8 @@ if ($isHookMode) {
         }
         if ($inComments) {
             $commentLines += $line
-        } else {
+        }
+        else {
             $messageLines += $line
         }
     }
@@ -130,20 +201,23 @@ if ($isHookMode) {
     $existingMessage = (($messageLines -join "`n").Trim())
 }
 
-# Check free VRAM per GPU and decide hardware + model routing
-$gpuInfos = @(Get-NvidiaGpuVramInfo)
-$primaryGpu = if ($gpuInfos.Count -gt 0) { $gpuInfos[0] } else { $null }
-$freeVramMb = if ($null -ne $primaryGpu) { $primaryGpu.FreeMb } else { $null }
-$vramThresholdGb = [math]::Round($vramThresholdMb / 1024.0, 2)
+# Check available VRAM per GPU and select routing tier
+$nvidiaGpus = @(Get-NvidiaGpuVramInfo)
+$igpus = @(Get-IntegratedGpuVramInfo)
+$primaryGpu = if ($nvidiaGpus.Count -gt 0) { $nvidiaGpus[0] } else { $null }
+$integratedGpu = if ($igpus.Count -gt 0) { $igpus[0] } else { $null }
 
-foreach ($gpu in $gpuInfos) {
+foreach ($gpu in $nvidiaGpus) {
     [Console]::Error.WriteLine("[ai-commit] GPU $($gpu.Index) ($($gpu.Name)): $($gpu.FreeGb.ToString('F2')) GB free / $($gpu.TotalGb.ToString('F2')) GB total")
 }
-
-$useCpuOffload = $false
-if ($null -ne $freeVramMb -and $freeVramMb -le $vramThresholdMb) {
-    $useCpuOffload = $true
+foreach ($igpu in $igpus) {
+    [Console]::Error.WriteLine("[ai-commit] iGPU $($igpu.Index) ($($igpu.Name)): $($igpu.FreeGb.ToString('F2')) GB dedicated")
 }
+
+$selectedTier = Select-RoutingTier -Tiers $RoutingTiers -PrimaryGpu $primaryGpu -IntegratedGpu $integratedGpu
+$useCpuOffload = -not [bool]$selectedTier.UseGpu
+$model = if ($env:AI_COMMIT_MODEL) { $env:AI_COMMIT_MODEL } else { [string]$selectedTier.Model }
+$numCtx = [int]$selectedTier.NumCtx
 
 $previousCudaVisibleDevices = $env:CUDA_VISIBLE_DEVICES
 $hadCudaVisibleDevices = Test-Path Env:CUDA_VISIBLE_DEVICES
@@ -151,18 +225,11 @@ $hadCudaVisibleDevices = Test-Path Env:CUDA_VISIBLE_DEVICES
 try {
     if ($useCpuOffload) {
         $env:CUDA_VISIBLE_DEVICES = '-1'
-        $model = $smallModelCandidates[0]
-        $selectedTarget = 'CPU offload (num_gpu=0, CUDA_VISIBLE_DEVICES=-1)'
-        [Console]::Error.WriteLine("[ai-commit] Low VRAM ($($primaryGpu.FreeGb.ToString('F2')) GB free <= $($vramThresholdGb.ToString('F2')) GB threshold) -> routing to $selectedTarget.")
-    } else {
+        $selectedTarget = 'CPU/iGPU fallback (num_gpu=0, CUDA_VISIBLE_DEVICES=-1)'
+    }
+    else {
         $env:CUDA_VISIBLE_DEVICES = '0'
-        $model = $largeModel
-        $selectedTarget = if ($null -ne $primaryGpu) { "GPU $($primaryGpu.Index) ($($primaryGpu.Name))" } else { 'Default GPU (nvidia-smi unavailable)' }
-        if ($null -ne $primaryGpu) {
-            [Console]::Error.WriteLine("[ai-commit] High VRAM ($($primaryGpu.FreeGb.ToString('F2')) GB free > $($vramThresholdGb.ToString('F2')) GB threshold) -> routing to $selectedTarget.")
-        } else {
-            [Console]::Error.WriteLine("[ai-commit] nvidia-smi unavailable -> routing to $selectedTarget.")
-        }
+        $selectedTarget = if ($null -ne $primaryGpu) { "GPU $($primaryGpu.Index) ($($primaryGpu.Name))" } else { 'Default GPU' }
     }
 
     # Verify Ollama is reachable and resolve model if needed
@@ -171,16 +238,8 @@ try {
         $availableModels = @($tagsResp.models | ForEach-Object { $_.name })
         if ($availableModels.Count -gt 0 -and ($availableModels -notcontains $model)) {
             $fallback = $null
-            if ($useCpuOffload) {
-                foreach ($candidate in $smallModelCandidates) {
-                    if ($availableModels -contains $candidate) {
-                        $fallback = $candidate
-                        break
-                    }
-                }
-                if (-not $fallback) {
-                    $fallback = $availableModels | Where-Object { $_ -match 'qwen.*coder.*:(3b|7b|1\.5b)' } | Select-Object -First 1
-                }
+            if ($useCpuOffload -or $selectedTier.Name -ne 'High') {
+                $fallback = $availableModels | Where-Object { $_ -match 'qwen.*coder.*:(7b|3b|1\.5b)' } | Select-Object -First 1
             }
             if (-not $fallback) {
                 $fallback = $availableModels | Where-Object { $_ -like 'qwen*coder*' } | Select-Object -First 1
@@ -190,12 +249,13 @@ try {
                 $model = $fallback
             }
         }
-    } catch {
+    }
+    catch {
         [Console]::Error.WriteLine("[ai-commit] Warning: Ollama not reachable at $ollamaHost ($($_.Exception.Message)). Skipping commit message generation.")
         exit 0
     }
 
-    [Console]::Error.WriteLine("[ai-commit] Selected: $selectedTarget | Model: $model")
+    [Console]::Error.WriteLine("[ai-commit] Selected tier: $($selectedTier.Name) | Target: $selectedTarget | Model: $model")
 
     $systemPrompt = @"
 You are a concise git commit message generator following Conventional Commits (semantic commits).
@@ -222,7 +282,8 @@ $diffStat
 Staged diff:
 $diffBody
 "@
-    } else {
+    }
+    else {
         $userPrompt = @"
 Generate a concise semantic commit message for the following staged changeset.
 
@@ -251,7 +312,7 @@ $diffBody
 
     $ollamaOptions = @{
         temperature = 0.2
-        num_ctx     = if ($useCpuOffload) { 16384 } else { 32768 }
+        num_ctx     = $numCtx
     }
     if ($useCpuOffload) {
         # Force Ollama daemon to keep 0 layers on GPU so the active game's VRAM is untouched
@@ -279,7 +340,8 @@ $diffBody
             -ContentType 'application/json; charset=utf-8' `
             -Body ([System.Text.Encoding]::UTF8.GetBytes($payload)) `
             -TimeoutSec $timeoutSec
-    } catch {
+    }
+    catch {
         [Console]::Error.WriteLine("[ai-commit] Warning: Failed to generate commit message ($($_.Exception.Message)). Keeping original message.")
         exit 0
     }
@@ -297,7 +359,8 @@ $diffBody
 
     try {
         $parsed = $cleanJson | ConvertFrom-Json
-    } catch {
+    }
+    catch {
         [Console]::Error.WriteLine("[ai-commit] Warning: Could not parse JSON from $model. Keeping original message.")
         exit 0
     }
@@ -329,7 +392,8 @@ $diffBody
     $bang = if ($isBreaking) { '!' } else { '' }
     $header = if (-not [string]::IsNullOrWhiteSpace($commitScope)) {
         "${commitType}(${commitScope})${bang}: ${commitSubject}"
-    } else {
+    }
+    else {
         "${commitType}${bang}: ${commitSubject}"
     }
 
@@ -355,18 +419,22 @@ $diffBody
             $markerPath = Join-Path $gitDir '.ai-commit-modified'
             [System.IO.File]::WriteAllText($markerPath, $existingMessage, $utf8NoBom)
         }
-    } else {
+    }
+    else {
         $finalMessage = $commitMessageLines -join "`n"
         if ($Commit) {
             & git commit --no-verify -m $finalMessage
-        } else {
+        }
+        else {
             Write-Output $finalMessage
         }
     }
-} finally {
+}
+finally {
     if ($hadCudaVisibleDevices) {
         $env:CUDA_VISIBLE_DEVICES = $previousCudaVisibleDevices
-    } else {
+    }
+    else {
         Remove-Item Env:CUDA_VISIBLE_DEVICES -ErrorAction SilentlyContinue
     }
 }
