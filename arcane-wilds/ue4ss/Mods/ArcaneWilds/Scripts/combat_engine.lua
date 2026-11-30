@@ -50,19 +50,22 @@ function CombatEngine.IsPlayerDead(pawn)
 end
 
 -- Clear any stuck Dragonwilds spell-casting lockouts (CurrentSpellActor / CastingTag)
--- so PlayerActionPerformer::ActionBlockingQueries never permanently locks out Block or Attack.
-function CombatEngine.ClearStuckCastingLockout(combatMagic, pawn, debugLogFn, reason)
+-- so PlayerActionPerformer::ActionBlockingQueries never permanently locks out Block, Attack, or tools (e.g. shovel).
+-- When tagOnly is true, only removes CastingTag without calling Server_CancelSpell (safe while using non-magic tools).
+function CombatEngine.ClearStuckCastingLockout(combatMagic, pawn, debugLogFn, reason, tagOnly)
     if not pawn or not pawn:IsValid() or not combatMagic or not combatMagic:IsValid() then
         return false
     end
     local clearedAny = false
-    pcall(function()
-        local curActor = combatMagic.CurrentSpellActor
-        if curActor and curActor:IsValid() and combatMagic.Server_CancelSpell then
-            combatMagic:Server_CancelSpell()
-            clearedAny = true
-        end
-    end)
+    if not tagOnly then
+        pcall(function()
+            local curActor = combatMagic.CurrentSpellActor
+            if curActor and curActor:IsValid() and combatMagic.Server_CancelSpell then
+                combatMagic:Server_CancelSpell()
+                clearedAny = true
+            end
+        end)
+    end
     pcall(function()
         local castingTag = combatMagic.CastingTag
         if castingTag ~= nil then
@@ -373,11 +376,18 @@ function CombatEngine.EnforceCastingLockoutGuard(config, state, pawn, combatMagi
 
     -- Refresh live magic-weapon equipped status when equipment component is inspectable
     local equipChecked = false
+    local curWeaponName = state.LastKnownWeaponName
     if pawn and pawn:IsValid() then
         local equipInfo = EquipmentRunes.GetEquippedMagicWeaponInfo(pawn)
         if equipInfo and equipInfo.checked then
             equipChecked = true
             state.HasMagicWeaponEquipped = (equipInfo.hasMagicWeapon == true)
+            if equipInfo.weaponName ~= nil then
+                curWeaponName = equipInfo.weaponName
+                state.LastKnownWeaponName = equipInfo.weaponName
+            elseif not equipInfo.hasMagicWeapon then
+                curWeaponName = nil
+            end
         end
     end
 
@@ -406,20 +416,46 @@ function CombatEngine.EnforceCastingLockoutGuard(config, state, pawn, combatMagi
         or (state.LastForcedMontageObj ~= nil)
         or hasUnfinishedTimeline
 
-    -- 1. Weapon-unequipped guard: clear any lingering cast state or game CastingTag lockout
+    -- 1. Weapon-unequipped / weapon-swapped guard: clear any lingering cast state or game CastingTag lockout
     local hasMagicWeapon = (state.HasMagicWeaponEquipped == true)
     local justUnequipped = (state._PrevHasMagicWeaponEquipped == true) and (not hasMagicWeapon)
+    local prevWeaponName = state._PrevWeaponName
+    local weaponSwapped = hasMagicWeapon and (state._PrevHasMagicWeaponEquipped == true)
+        and (prevWeaponName ~= nil) and (curWeaponName ~= nil) and (prevWeaponName ~= curWeaponName)
     state._PrevHasMagicWeaponEquipped = hasMagicWeapon
+    state._PrevWeaponName = hasMagicWeapon and curWeaponName or nil
+
+    if weaponSwapped then
+        CombatEngine.ResetAllState(config, state, combatMagic, pawn, debugLogFn, "weapon-swapped")
+        CombatEngine.ClearStuckCastingLockout(combatMagic, pawn, debugLogFn, "weapon-swapped")
+        state._ObservedSpellActor = nil
+        state._ObservedSpellActorSince = 0
+        if logFn then
+            logFn(string.format("Casting lockout guard triggered (weapon-swapped: %s -> %s) -> cleared cast state",
+                tostring(prevWeaponName), tostring(curWeaponName)))
+        end
+        return true, "weapon-swapped"
+    end
 
     if not hasMagicWeapon and (justUnequipped or (equipChecked and hasModCastState)) then
         CombatEngine.ResetAllState(config, state, combatMagic, pawn, debugLogFn, "weapon-unequipped")
         CombatEngine.ClearStuckCastingLockout(combatMagic, pawn, debugLogFn, "weapon-unequipped")
         state._ObservedSpellActor = nil
         state._ObservedSpellActorSince = 0
+        -- Schedule one follow-up CastingTag-only sweep after 0.25s so late-replicated CastingTag
+        -- cannot lock out non-magic tools (e.g. shovel) without cancelling tool actions.
+        state._PendingPostUnequipTagSweepAt = curTime + 0.25
         if logFn then
             logFn("Casting lockout guard triggered (weapon-unequipped) -> cleared cast state")
         end
         return true, "weapon-unequipped"
+    end
+
+    if not hasMagicWeapon and state._PendingPostUnequipTagSweepAt and curTime >= state._PendingPostUnequipTagSweepAt then
+        state._PendingPostUnequipTagSweepAt = nil
+        CombatEngine.ClearStuckCastingLockout(combatMagic, pawn, debugLogFn, "post-unequip-tag-sweep", true)
+    elseif hasMagicWeapon then
+        state._PendingPostUnequipTagSweepAt = nil
     end
 
     -- 2. Timeout guard: clear any stuck in-flight mod state or stuck CurrentSpellActor
@@ -1178,9 +1214,10 @@ function CombatEngine.ReleaseModifierAndRevert(config, state, pawn, combatMagic,
             end
         end
     end
-    if not hasSurvivingTimeline then
+    local hadModCast = hadActiveCombo or (state.ModCastInFlightSpellObj ~= nil)
+    if hadModCast and not hasSurvivingTimeline then
         CombatEngine.ClearStuckCastingLockout(combatMagic, relPawn, debugLogFn, "modifier-released")
-    elseif debugLogFn then
+    elseif hadModCast and debugLogFn then
         debugLogFn("Modifier RELEASED -> preserving active non-cancelable timeline (skipped Server_CancelSpell)")
     end
     local currentEquipped = EquipmentRunes.DetectEquippedCategory(relPawn, combatMagic, state, debugLogFn)

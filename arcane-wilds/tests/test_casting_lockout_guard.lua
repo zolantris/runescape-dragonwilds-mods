@@ -263,4 +263,72 @@ T.Suite("Casting Lockout Guards (Weapon Unequip & Timeout)", function()
         T.AssertNil(reason)
         T.AssertEq(fx.getCancelCalls(), 0)
     end)
+
+    T.Test("regression: ReleaseModifierAndRevert (RMB release) does NOT cancel spade/seeds/non-magic tool actions when no combo is active", function()
+        Mock.Reset()
+        local fx = MakeCastFixtures()
+        local cfg = ConfigManager.CreateDefaultConfig()
+        local state = MakeFreshState()
+
+        -- Simulate holding a spade or seeds (no active combo, no mod cast) while CurrentSpellActor is active
+        local spadeItem = Mock.MakeUObject("ItemData /Game/Items/ITEM_Tool_Spade")
+        local equipComp = Mock.MakeUObject("PlayerEquipmentComponent /Game/Test.EquipComp", {
+            HeldRightItemData = spadeItem
+        })
+        fx.pawn.GetPlayerEquipmentComponent = function() return equipComp end
+        state.HasMagicWeaponEquipped = false
+        state.ActiveMacro = nil
+        state.PendingAnchorReturn = false
+        state.StepInFlight = false
+        state.ModCastInFlightSpellObj = nil
+
+        CombatEngine.ReleaseModifierAndRevert(cfg, state, fx.pawn, fx.combatMagic, function() end, function() end)
+
+        T.AssertEq(fx.getCancelCalls(), 0)
+        T.AssertEq(#fx.getRemovedTags(), 0)
+    end)
+
+    T.Test("regression: switching Wand -> Staff clears cast state and CastingTag, and post-unequip sweep clears late CastingTag without cancelling shovel", function()
+        Mock.Reset()
+        local fx = MakeCastFixtures()
+        local cfg = ConfigManager.CreateDefaultConfig()
+        local state = MakeFreshState()
+
+        -- 1. Equip Wand first
+        state.HasMagicWeaponEquipped = true
+        state._PrevHasMagicWeaponEquipped = true
+        state.LastKnownWeaponName = "ITEM_Wand_Air"
+        state._PrevWeaponName = "ITEM_Wand_Air"
+        state.StepInFlight = true
+        state.InFlightStartedTime = 10.0
+
+        -- Swap to Staff -> must trigger weapon-swapped and clear cast state + CastingTag
+        state.LastKnownWeaponName = "ITEM_Staff_Air"
+        local triggered, reason = CombatEngine.EnforceCastingLockoutGuard(
+            cfg, state, fx.pawn, fx.combatMagic, 10.2, nil, nil)
+        T.AssertTrue(triggered)
+        T.AssertEq(reason, "weapon-swapped")
+        T.AssertFalse(state.StepInFlight)
+        T.AssertEq(fx.getCancelCalls(), 1)
+        T.AssertEq(#fx.getRemovedTags(), 1)
+
+        -- 2. Swap from Staff -> Shovel (unequip magic weapon)
+        fx.combatMagic.CurrentSpellActor = fx.spellActor
+        state.HasMagicWeaponEquipped = false
+        state.LastKnownWeaponName = "ITEM_Tool_Spade"
+        triggered, reason = CombatEngine.EnforceCastingLockoutGuard(
+            cfg, state, fx.pawn, fx.combatMagic, 11.0, nil, nil)
+        T.AssertTrue(triggered)
+        T.AssertEq(reason, "weapon-unequipped")
+        T.AssertEq(fx.getCancelCalls(), 2)
+        T.AssertEq(#fx.getRemovedTags(), 2)
+
+        -- 3. At t=11.30 (after 0.25s): post-unequip sweep removes late CastingTag WITHOUT calling Server_CancelSpell
+        fx.combatMagic.CurrentSpellActor = fx.spellActor
+        triggered, reason = CombatEngine.EnforceCastingLockoutGuard(
+            cfg, state, fx.pawn, fx.combatMagic, 11.30, nil, nil)
+        T.AssertFalse(triggered)
+        T.AssertEq(fx.getCancelCalls(), 2, "post-unequip sweep must NOT call Server_CancelSpell on shovel")
+        T.AssertEq(#fx.getRemovedTags(), 3, "post-unequip sweep must remove late-replicated CastingTag")
+    end)
 end)
