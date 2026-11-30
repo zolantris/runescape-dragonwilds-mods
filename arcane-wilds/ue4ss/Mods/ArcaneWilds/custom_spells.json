@@ -305,7 +305,7 @@
         "count": 2
       },
       "timelineDuration": "auto",
-      "stepAdvanceAt": 2.55,
+      "stepAdvanceAt": 4.00,
       "cancelOnRelease": false,
       "overlapPolicy": "replace",
       "cues": [
@@ -318,19 +318,19 @@
         {
           "type": "spell",
           "id": "water_tsunami",
-          "at": "@0.65",
+          "at": "@1.00",
           "asset": "DA_Spell_Primary_Water_04"
         },
         {
           "type": "spell",
           "id": "earth_boulder",
-          "at": "@1.30",
+          "at": "@2.00",
           "asset": "DA_Spell_Primary_Earth_04_NEW"
         },
         {
           "type": "spell",
           "id": "fire_explosion",
-          "at": "@1.95",
+          "at": "@3.00",
           "asset": "DA_Spell_Primary_Fire_04"
         }
       ]

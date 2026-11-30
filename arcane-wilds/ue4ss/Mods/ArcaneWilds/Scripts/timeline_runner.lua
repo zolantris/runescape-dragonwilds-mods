@@ -1525,7 +1525,7 @@ local function ApplySpellCueMontageRate(pawn, effectiveRate)
         local mesh = pawn.Mesh
         if IsValidUObject(mesh) then
             local animInst = mesh:GetAnimInstance()
-            if IsValidUObject(animInst) and HasUFunc(animInst, "GetCurrentActiveMontage") and HasUFunc(animInst, "Montage_SetPlayRate") then
+            if IsValidUObject(animInst) then
                 local activeMontage = animInst:GetCurrentActiveMontage()
                 if IsValidUObject(activeMontage) then
                     pcall(function()
@@ -1533,8 +1533,10 @@ local function ApplySpellCueMontageRate(pawn, effectiveRate)
                             activeMontage.RateScale = 1.0
                         end
                     end)
-                    animInst:Montage_SetPlayRate(activeMontage, effectiveRate)
-                    applied = true
+                    pcall(function()
+                        animInst:Montage_SetPlayRate(activeMontage, effectiveRate)
+                        applied = true
+                    end)
                 end
             end
         end

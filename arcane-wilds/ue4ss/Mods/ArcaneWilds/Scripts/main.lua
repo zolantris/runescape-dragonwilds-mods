@@ -514,6 +514,8 @@ local function PollQuickCastHotkeys(now, pc, pawn, combatMagic)
                                     State.LastAutoAttackTime = now
                                     State.LastTriggeredSpellTime = now
                                     State._LastTriggeredSpellPtr = nil
+                                    State.ActiveMacro = nil
+                                    State.PendingAnchorReturn = false
                                     State.StepInFlight = false
                                     State.InFlightSpellObj = nil
                                     Log(string.format("QuickCast #%d [%s%s] -> %s", idx, prefix, tostring(triggeredKey), tostring(entry.shortName or targetStr)))
