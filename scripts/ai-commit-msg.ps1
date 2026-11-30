@@ -76,14 +76,34 @@ if ($ollamaHost -notmatch '^https?://') {
 $maxDiffChars = if ($env:AI_COMMIT_MAX_DIFF_CHARS) { [int]$env:AI_COMMIT_MAX_DIFF_CHARS } else { 24000 }
 $timeoutSec = if ($env:AI_COMMIT_TIMEOUT_SEC) { [int]$env:AI_COMMIT_TIMEOUT_SEC } else { 120 }
 
+function Get-NvidiaSmiPath {
+    $cmd = Get-Command 'nvidia-smi' -ErrorAction SilentlyContinue
+    if ($cmd -and $cmd.Source) {
+        return $cmd.Source
+    }
+    $candidates = @(
+        'C:\Windows\System32\nvidia-smi.exe',
+        'C:\Windows\Sysnative\nvidia-smi.exe',
+        'C:\Program Files\NVIDIA Corporation\NVSMI\nvidia-smi.exe'
+    )
+    foreach ($path in $candidates) {
+        if (Test-Path -LiteralPath $path) {
+            return $path
+        }
+    }
+    return $null
+}
+
 function Get-NvidiaGpuVramInfo {
     try {
-        $smi = Get-Command 'nvidia-smi' -ErrorAction SilentlyContinue
-        if (-not $smi) {
+        $smiPath = Get-NvidiaSmiPath
+        if (-not $smiPath) {
+            [Console]::Error.WriteLine('[ai-commit] Warning: nvidia-smi not found in PATH or standard locations.')
             return @()
         }
-        $rawLines = & $smi.Source --query-gpu=index, name, memory.free, memory.total --format=csv, noheader, nounits 2>$null
+        $rawLines = & $smiPath '--query-gpu=index,name,memory.free,memory.total' '--format=csv,noheader,nounits' 2>$null
         if ($LASTEXITCODE -ne 0 -or -not $rawLines) {
+            [Console]::Error.WriteLine("[ai-commit] Warning: nvidia-smi exited with code $LASTEXITCODE.")
             return @()
         }
         $gpus = @()
@@ -110,6 +130,7 @@ function Get-NvidiaGpuVramInfo {
         return $gpus
     }
     catch {
+        [Console]::Error.WriteLine("[ai-commit] Warning: Failed to query nvidia-smi ($($_.Exception.Message)).")
         return @()
     }
 }
@@ -208,10 +229,10 @@ $primaryGpu = if ($nvidiaGpus.Count -gt 0) { $nvidiaGpus[0] } else { $null }
 $integratedGpu = if ($igpus.Count -gt 0) { $igpus[0] } else { $null }
 
 foreach ($gpu in $nvidiaGpus) {
-    [Console]::Error.WriteLine("[ai-commit] GPU $($gpu.Index) ($($gpu.Name)): $($gpu.FreeGb.ToString('F2')) GB free / $($gpu.TotalGb.ToString('F2')) GB total")
+    [Console]::Error.WriteLine("[ai-commit] GPU $($gpu.Index) ($($gpu.Name)): $($gpu.FreeGb.ToString('F2')) GB available / $($gpu.TotalGb.ToString('F2')) GB total")
 }
 foreach ($igpu in $igpus) {
-    [Console]::Error.WriteLine("[ai-commit] iGPU $($igpu.Index) ($($igpu.Name)): $($igpu.FreeGb.ToString('F2')) GB dedicated")
+    [Console]::Error.WriteLine("[ai-commit] iGPU $($igpu.Index) ($($igpu.Name)): $($igpu.FreeGb.ToString('F2')) GB available / $($igpu.TotalGb.ToString('F2')) GB total")
 }
 
 $selectedTier = Select-RoutingTier -Tiers $RoutingTiers -PrimaryGpu $primaryGpu -IntegratedGpu $integratedGpu
@@ -370,6 +391,8 @@ $diffBody
     $commitScope = if ($parsed.PSObject.Properties['scope']) { ([string]$parsed.scope).Trim().ToLowerInvariant() } else { '' }
     $isBreaking = if ($parsed.PSObject.Properties['breaking']) { [bool]$parsed.breaking } else { $false }
     $commitSubject = if ($parsed.PSObject.Properties['subject']) { ([string]$parsed.subject).Trim().TrimEnd('.') } else { '' }
+    # Strip accidental duplicate Conventional Commit prefix from subject (common with smaller models)
+    $commitSubject = [regex]::Replace($commitSubject, '^(?:feat|fix|refactor|chore|docs|test|build|ci|perf|style)(?:\([^)]+\))?!?:\s*', '', [System.Text.RegularExpressions.RegexOptions]::IgnoreCase).Trim()
     $commitBody = if ($parsed.PSObject.Properties['body']) { ([string]$parsed.body).Trim() } else { '' }
 
     # Sanity guardrails to prevent sketchy/hallucinated commit messages
