@@ -1173,14 +1173,7 @@ export class SpellsTab {
     }
 
     if (t === "spell") {
-      grid.appendChild(makeCheckboxField("Track Impact", cue.trackImpact === true, (checked) => {
-        cue.trackImpact = checked;
-        this.onDirty();
-      }));
-      grid.appendChild(makeNumberField("Impact Timeout (sec)", cue.impactTimeout ?? 1.8, 0.1, 0.1, (v) => {
-        cue.impactTimeout = v;
-        this.onDirty();
-      }));
+      // Rendered below the main grid in a dedicated impact-tracking panel for clarity.
     }
 
     if (t === "anim" || t === "weaponAnim" || t === "targetAnim") {
@@ -1251,6 +1244,71 @@ export class SpellsTab {
     }
 
     card.appendChild(grid);
+
+    if (t === "spell") {
+      const impactBox = document.createElement("div");
+      impactBox.className = "cue-impact-box";
+
+      const impactRow = document.createElement("div");
+      impactRow.className = "cue-impact-row";
+
+      const chkLabel = document.createElement("label");
+      chkLabel.className = "cue-impact-toggle";
+      const chk = document.createElement("input");
+      chk.type = "checkbox";
+      chk.checked = cue.trackImpact === true;
+      const chkText = document.createElement("span");
+      chkText.textContent = "Track Projectile Impact";
+      chkLabel.append(chk, chkText);
+
+      const timeoutWrap = document.createElement("div");
+      timeoutWrap.className = "cue-impact-timeout";
+      const timeoutLbl = document.createElement("label");
+      timeoutLbl.textContent = "Impact Timeout (sec)";
+      timeoutLbl.title = "Max time to wait for projectile collision before falling back to aim/last known location.";
+      const timeoutInp = document.createElement("input");
+      timeoutInp.type = "number";
+      timeoutInp.className = "input";
+      timeoutInp.min = "0.1";
+      timeoutInp.step = "0.1";
+      timeoutInp.value = cue.impactTimeout ?? 1.8;
+      timeoutInp.addEventListener("input", () => {
+        const n = Number(timeoutInp.value);
+        if (!Number.isNaN(n)) {
+          cue.impactTimeout = n;
+          this.onDirty();
+        }
+      });
+      timeoutWrap.append(timeoutLbl, timeoutInp);
+
+      const syncTimeoutState = () => {
+        timeoutWrap.classList.toggle("is-dimmed", !chk.checked);
+      };
+      syncTimeoutState();
+
+      chk.addEventListener("change", () => {
+        cue.trackImpact = chk.checked;
+        syncTimeoutState();
+        this.onDirty();
+      });
+
+      impactRow.append(chkLabel, timeoutWrap);
+
+      const cueIdHint = cue.id ? escapeHtml(cue.id) : "proj";
+      const impactHelp = document.createElement("details");
+      impactHelp.className = "cue-impact-help";
+      impactHelp.innerHTML =
+        `<summary>What does Track Impact do?</summary>` +
+        `<div class="cue-impact-help-body">` +
+        `Follows this spell's projectile until it hits (or times out), recording the impact spot &amp; struck enemy for later cues. ` +
+        `Set a later cue's <strong>At</strong> to <code>&gt;${cueIdHint}</code> to fire on impact, and <strong>Target</strong> to <code>impact</code> ` +
+        `on <code>hit</code>, <code>vfx</code>, <code>sfx</code>, <code>targetAnim</code>, <code>decal</code>, <code>actor</code>, <code>shake</code>, or <code>chainstrike</code> cues ` +
+        `(<code>targetAnim</code> plays on the hit enemy). <em>Auto-enabled if a later cue already uses <code>&gt;id</code> or <code>target: impact</code>.</em>` +
+        `</div>`;
+
+      impactBox.append(impactRow, impactHelp);
+      card.appendChild(impactBox);
+    }
     return card;
   }
 
@@ -1510,13 +1568,13 @@ function makeCheckboxField(label, checked, onChange) {
   const f = document.createElement("div");
   f.className = "field";
   f.innerHTML = `<label>&nbsp;</label>`;
-  const wrap = document.createElement("div");
+  const wrap = document.createElement("label");
   wrap.className = "field-inline";
   const chk = document.createElement("input");
   chk.type = "checkbox";
   chk.checked = checked;
   chk.addEventListener("change", () => onChange(chk.checked));
-  const lbl = document.createElement("label");
+  const lbl = document.createElement("span");
   lbl.textContent = label;
   wrap.append(chk, lbl);
   f.appendChild(wrap);

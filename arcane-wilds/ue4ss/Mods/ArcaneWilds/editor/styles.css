@@ -1040,3 +1040,81 @@ code {
 .weapon-balance-sep {
   color: #64748b;
 }
+
+/* Spell Cue Impact Tracking Panel */
+.cue-impact-box {
+  margin-top: 10px;
+  padding: 10px 12px;
+  border-radius: 6px;
+  background: rgba(59, 130, 246, 0.06);
+  border: 1px solid rgba(59, 130, 246, 0.2);
+}
+
+.cue-impact-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.cue-impact-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text);
+  cursor: pointer;
+  user-select: none;
+}
+
+.cue-impact-timeout {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  transition: opacity 0.15s ease;
+}
+
+.cue-impact-timeout.is-dimmed {
+  opacity: 0.55;
+}
+
+.cue-impact-timeout label {
+  font-size: 11px;
+  text-transform: uppercase;
+  letter-spacing: 0.4px;
+  color: var(--text-muted);
+  white-space: nowrap;
+}
+
+.cue-impact-timeout .input {
+  width: 84px;
+}
+
+.cue-impact-help {
+  margin-top: 6px;
+  font-size: 12px;
+  line-height: 1.45;
+  color: #cbd5e1;
+}
+
+.cue-impact-help summary {
+  cursor: pointer;
+  font-size: 11px;
+  font-weight: 600;
+  color: #93c5fd;
+  user-select: none;
+}
+
+.cue-impact-help-body {
+  margin-top: 6px;
+}
+
+.cue-impact-help code {
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: rgba(59, 130, 246, 0.16);
+  color: #bfdbfe;
+  font-size: 11px;
+}

@@ -283,7 +283,7 @@
         "ge": { "type": "string", "description": "Optional GameplayEffect class applied to hit targets (e.g. 'GE_AddBurning')." },
         "vfx": { "type": "string", "description": "Optional secondary VFX triggered by a Hit or ChainStrike cue." },
         "sfx": { "type": "string", "description": "Optional secondary SFX triggered by a Hit or ChainStrike cue." },
-        "trackImpact": { "type": "boolean", "description": "For Spell cues: track projectile collision point so later '>id' cues fire on impact." },
+        "trackImpact": { "type": "boolean", "description": "For Spell cues: tracks the projectile until collision (or impactTimeout), recording the impact spot & struck enemy so later cues using At '>id' fire on impact and Target 'impact' cues (hit, vfx, sfx, targetAnim, decal, actor, shake, chainstrike) trigger at the impact point." },
         "impactTimeout": { "type": "number", "minimum": 0.1, "description": "Max seconds to wait for projectile impact before falling back to auto-target." },
         "scaleWithSpeed": { "type": "boolean" },
         "allowUnsafeSpawn": { "type": "boolean" },
