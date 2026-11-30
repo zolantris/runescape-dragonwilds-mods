@@ -384,6 +384,17 @@ local function IsQuickCastModifierSatisfied(pc, modName)
     return down
 end
 
+local function IsQuickCastModifierSatisfiedForSuppression(pc, modName)
+    local m = tostring(modName or "NONE"):upper()
+    if m == "NONE" or m == "" then return false end
+    if m == "BLOCK" or m == "RMB" or m == "MODIFIER" then
+        -- Always require the block/modifier key to be physically held before suppressing game actions
+        -- (even if RequireModifierKey=false for combos), so normal attacks / RB / MMB are never blocked while idle.
+        return CombatEngine.IsModifierKeyPhysicallyDown(Config, pc)
+    end
+    return IsQuickCastModifierSatisfied(pc, modName)
+end
+
 local function SyncQuickCastInputSuppression(pc)
     if not pc or not pc:IsValid() then
         InputBlocker.Clear(State, Log, DebugLog)
@@ -395,7 +406,7 @@ local function SyncQuickCastInputSuppression(pc)
         pc,
         GetQuickCastBindingsList(),
         ParseKeyList,
-        IsQuickCastModifierSatisfied,
+        IsQuickCastModifierSatisfiedForSuppression,
         NormalizeKeyName,
         Log,
         DebugLog
@@ -944,11 +955,31 @@ local function RunMainGameThreadTick()
     local pc, pawn, combatMagic = GetPlayerPawnAndComponents()
     if not pc then
         InputBlocker.Clear(State, Log, DebugLog)
+        if State._LastPawnIdentity ~= nil or State.StepInFlight or State.ActiveMacro or State.ModCastInFlightSpellObj or State.ModifierHeld then
+            CombatEngine.ResetAllState(Config, State, nil, nil, DebugLog, "world-unload")
+            State.ModifierHeld = false
+            State.PrimaryAttackHeld = false
+            State._LastPawnIdentity = nil
+            State._WasPlayerDead = false
+            State._PrevHasMagicWeaponEquipped = false
+            State._ObservedSpellActor = nil
+            State._ObservedSpellActorSince = 0
+        end
         return
     end
     PollHotkeyListener(pc)
     if not pawn then
         InputBlocker.Clear(State, Log, DebugLog)
+        if State._LastPawnIdentity ~= nil or State.StepInFlight or State.ActiveMacro or State.ModCastInFlightSpellObj or State.ModifierHeld then
+            CombatEngine.ResetAllState(Config, State, nil, nil, DebugLog, "pawn-unloaded")
+            State.ModifierHeld = false
+            State.PrimaryAttackHeld = false
+            State._LastPawnIdentity = nil
+            State._WasPlayerDead = false
+            State._PrevHasMagicWeaponEquipped = false
+            State._ObservedSpellActor = nil
+            State._ObservedSpellActorSince = 0
+        end
         return
     end
 
@@ -958,8 +989,9 @@ local function RunMainGameThreadTick()
         State._WasPlayerDead = false
         InputBlocker.Clear(State, Log, DebugLog)
         CombatEngine.RecoverFromDeathOrRespawn(Config, State, combatMagic, pawn, Log, DebugLog, "pawn-changed")
-    elseif curPawnId ~= "" then
+    elseif curPawnId ~= "" and not State._LastPawnIdentity then
         State._LastPawnIdentity = curPawnId
+        CombatEngine.ClearStuckCastingLockout(combatMagic, pawn, DebugLog, "world-join")
     end
 
     -- Detect player death / respawn immediately so ArcaneWilds NEVER triggers abilities or holds
@@ -993,6 +1025,9 @@ local function RunMainGameThreadTick()
     if not State.ActiveMacro and not State.PendingAnchorReturn then
         EquipmentRunes.DetectEquippedCategory(pawn, combatMagic, State, DebugLog)
     end
+
+    -- Safety guard: auto-recover if the player unequips their magic weapon or if a cast times out
+    CombatEngine.EnforceCastingLockoutGuard(Config, State, pawn, combatMagic, now, Log, DebugLog)
 
     local modDown = CombatEngine.IsModifierDown(Config, pc)
     State.PrimaryAttackHeld = CombatEngine.IsPrimaryAttackDown(pc)

@@ -447,4 +447,36 @@ T.Suite("input_blocker", function()
         T.AssertFalse(okAdd)
         T.AssertNil(state._QuickCastSub, "failed AddMappingContext should clear cached subsystem")
     end)
+
+    T.Test("regression: never suppresses secondary attack keys (MiddleMouseButton / Gamepad_RightShoulder) unless holding Block", function()
+        local env = SetupEnhancedInputEnvironment()
+        local config = ConfigManager.CreateDefaultConfig()
+        local bindings = {
+            { modifier = "SHIFT", keysRaw = "MiddleMouseButton,Gamepad_RightShoulder,1", target = "SaradominStrike" }
+        }
+        local state = {}
+
+        -- SHIFT held, but NOT holding Block -> "One" is suppressed, MMB and RB must NOT be suppressed
+        local keysNotBlocking = InputBlocker.CollectActiveSuppressedKeys(
+            config, env.pc, bindings, ParseKeyList,
+            function(_, modName) return modName == "SHIFT" end,
+            NormalizeKey, state
+        )
+        local keySet = {}
+        for _, k in ipairs(keysNotBlocking) do keySet[k] = true end
+        T.AssertTrue(keySet["One"])
+        T.AssertNil(keySet["MiddleMouseButton"], "MiddleMouseButton must not be suppressed when not blocking")
+        T.AssertNil(keySet["Gamepad_RightShoulder"], "Gamepad_RightShoulder (RB) must not be suppressed when not blocking")
+
+        -- Both SHIFT and BLOCK held -> MMB and RB may be suppressed while blocking
+        local keysBlocking = InputBlocker.CollectActiveSuppressedKeys(
+            config, env.pc, bindings, ParseKeyList,
+            function(_, modName) return modName == "SHIFT" or modName == "BLOCK" end,
+            NormalizeKey, state
+        )
+        local keySetBlocking = {}
+        for _, k in ipairs(keysBlocking) do keySetBlocking[k] = true end
+        T.AssertTrue(keySetBlocking["MiddleMouseButton"])
+        T.AssertTrue(keySetBlocking["Gamepad_RightShoulder"])
+    end)
 end)

@@ -385,6 +385,15 @@ function InputBlocker.CollectActiveSuppressedKeys(config, pc, bindings, parseKey
         end
     end
 
+    local secondaryAttackKeys = {
+        MiddleMouseButton = true,
+        Gamepad_RightShoulder = true,
+    }
+    for _, sk in ipairs(InputBlocker.GetSpecialActionKeys(state)) do
+        if sk ~= "" then secondaryAttackKeys[sk] = true end
+    end
+    local isBlocking = isModifierSatisfiedFn(pc, "BLOCK") == true
+
     for _, binding in ipairs(bindings) do
         local targetStr = tostring(binding.target or ""):gsub("^%s*(.-)%s*$", "%1")
         if targetStr ~= "" then
@@ -397,7 +406,10 @@ function InputBlocker.CollectActiveSuppressedKeys(config, pc, bindings, parseKey
                     if config.QuickCastRequireModifier == false and (effMod == "BLOCK" or effMod == "RMB" or effMod == "MODIFIER") then
                         effMod = "NONE"
                     end
-                    if effMod ~= "NONE" and effMod ~= "" and isModifierSatisfiedFn(pc, effMod) then
+                    -- Never intercept secondary/special attack keys (MMB / RB) unless the user is actively holding Block
+                    if secondaryAttackKeys[k] and not isBlocking then
+                        -- allow normal secondary/special attack through
+                    elseif effMod ~= "NONE" and effMod ~= "" and isModifierSatisfiedFn(pc, effMod) then
                         seen[k] = true
                         table.insert(activeKeys, k)
                     end
