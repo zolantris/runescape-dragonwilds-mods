@@ -759,11 +759,12 @@ local function TickActiveMacro(now, pawn, combatMagic)
 
     -- If this step's montage is already running from a previous combo (or just finished within AnimRepeatPadSec),
     -- pad the wait time before applying fast rate / triggering so the first hit stays fast and repeat hits pad cleanly.
+    -- Never pad while the current step is already in flight (that would freeze PlayRate application and step advancement).
     -- Skip repeat padding for explicit parallel-overlap custom timelines (e.g. rapid-fire StormOfArmadyl).
     local isParallelCustom = expectedEntry and expectedEntry.isCustomSpell and expectedEntry.hasTimeline
         and expectedEntry.timeline and ((expectedEntry.timeline.overlapPolicy or "replace"):lower() == "parallel")
     local padWindow = math.max(0.0, tonumber(Config.AnimRepeatPadSec) or 0.45)
-    if expectedEntry and expectedEntry.montageObj and padWindow > 0 and not isParallelCustom then
+    if not State.StepInFlight and expectedEntry and expectedEntry.montageObj and padWindow > 0 and not isParallelCustom then
         local sameMontRunning = (curMont and curMont == expectedEntry.montageObj)
         local recentSameMont = (State.LastActiveMontageObj == expectedEntry.montageObj)
             and ((now - (State.LastActiveMontageSeenAt or now)) < padWindow)
@@ -779,18 +780,19 @@ local function TickActiveMacro(now, pawn, combatMagic)
         return
     end
 
-    if curActor and (State.ActiveStageTargetSpeed or 1.0) > 1.0 then
+    local stageSpeed = tonumber(State.ActiveStageTargetSpeed) or 1.0
+    if (curActor or (State.StepInFlight and curMont)) and stageSpeed ~= 1.0 then
         if expectedEntry and expectedEntry.isSpecialSpell then
-            if Config.AllowFastSpecialCast ~= false then
+            if Config.AllowFastSpecialCast ~= false and stageSpeed > 1.0 then
                 local capRate = math.max(1.0, tonumber(Config.MaxSpecialCastRate) or 1.8)
-                local fastSpecRate = math.min(State.ActiveStageTargetSpeed, capRate)
+                local fastSpecRate = math.min(stageSpeed, capRate)
                 CombatEngine.ApplyMontageRateToInstance(
                     Config, pawn, expectedEntry.montageObj, fastSpecRate, false)
             end
         else
             CombatEngine.ApplyMontageRateToInstance(
                 Config, pawn, expectedEntry and expectedEntry.montageObj,
-                State.ActiveStageTargetSpeed, State.ActiveStageIsAirSmash)
+                stageSpeed, State.ActiveStageIsAirSmash)
         end
     end
 
@@ -822,7 +824,12 @@ local function TickActiveMacro(now, pawn, combatMagic)
                 suppressStepReady = (elapsed >= 0.65)
             end
         end
-        local castCompleted = suppressStepReady or (not isSuppressStep and ((curActor == nil and not stillPlayingMontage and elapsed >= 0.20) or (curActorData ~= nil and curActorData ~= State.InFlightSpellObj) or specialCastReady))
+        local speedScale = math.max(1.0, stageSpeed)
+        local minStepElapsed = math.max(0.05, 0.20 / speedScale)
+        local recoveryCancelElapsed = math.max(0.08, 0.28 / speedScale)
+        local normalStepReady = (curActor == nil and ((not stillPlayingMontage and elapsed >= minStepElapsed) or (elapsed >= recoveryCancelElapsed)))
+            or (curActorData ~= nil and curActorData ~= State.InFlightSpellObj)
+        local castCompleted = suppressStepReady or (not isSuppressStep and (normalStepReady or specialCastReady))
         local safetyTimeout = elapsed >= stepSafetyCap
         if castCompleted or safetyTimeout then
             if isSpecialInFlight then
@@ -869,7 +876,7 @@ local function TickAutoAttack(now, pc, pawn, combatMagic)
         end
     end
 
-    local intervalSec = math.max(0.10, (tonumber(Config.AutoAttackIntervalMs) or 65) / 1000.0)
+    local intervalSec = math.max(0.05, (tonumber(Config.AutoAttackIntervalMs) or 65) / 1000.0)
     if (State.SpecialPostPauseUntil or 0) > now or (State.AnimPadUntil or 0) > now then
         return
     end
@@ -892,7 +899,9 @@ local function TickAutoAttack(now, pc, pawn, combatMagic)
         if not entry then return end
         local isParallelTimeline = entry.isCustomSpell and entry.hasTimeline and entry.timeline
             and ((entry.timeline.overlapPolicy or "replace"):lower() == "parallel")
-        local minTriggerGap = entry.isSpecialSpell and 0.45 or (isParallelTimeline and 0.12 or 0.25)
+        local stageSpeed = math.max(1.0, tonumber(State.ActiveStageTargetSpeed) or 1.0)
+        local minTriggerGap = entry.isSpecialSpell and 0.45
+            or (isParallelTimeline and 0.12 or math.max(0.05, 0.25 / stageSpeed))
         if (isBusy and not isParallelTimeline)
             or CombatEngine.ShouldBlockForInFlightCast(Config, State, pawn, combatMagic, entry)
             or (now - (State.LastTriggeredSpellTime or 0)) < minTriggerGap then

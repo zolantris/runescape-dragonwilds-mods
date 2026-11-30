@@ -195,11 +195,12 @@ function CombatEngine.PickWeightedMacroForElement(state, anchorCategory, activeS
         end
     end
 
-    -- Priority 2: Same base element match (e.g. "air_wand" -> "air"), NEVER crossing into another element
-    if #candidates == 0 and requiredBase ~= requiredCat then
+    -- Priority 2: Same base element match (e.g. "air_wand" <-> "air"), NEVER crossing into another element
+    if #candidates == 0 then
         for _, m in ipairs(state.ParsedMacros) do
             local mCat = GetMacroStartCategory(m)
-            if mCat and mCat == requiredBase and IsMacroAllowed(m) then
+            local mBase = mCat and mCat:gsub("_wand$", ""):gsub("_hold$", "") or nil
+            if mBase and mBase == requiredBase and IsMacroAllowed(m) then
                 table.insert(candidates, m)
             end
         end
@@ -780,9 +781,10 @@ function CombatEngine.TriggerSpellEntryForPlayer(config, state, pawn, entry, deb
     local spKey = tostring(entry.shortName or entry.spellObj)
     local isParallelTimeline = entry.isCustomSpell and entry.hasTimeline and entry.timeline
         and ((entry.timeline.overlapPolicy or "replace"):lower() == "parallel")
+    local effectiveSpeed = math.max(1.0, tonumber(entry.customOverrideSpeed) or tonumber(state.ActiveStageTargetSpeed) or 1.0)
     local minGap = entry.isSpecialSpell
         and (tonumber(config and config.SpecialCastCooldownSec) or 1.50)
-        or (isParallelTimeline and 0.12 or 0.35)
+        or (isParallelTimeline and 0.12 or math.max(0.05, 0.35 / effectiveSpeed))
     if state._LastTriggeredSpellPtr == spKey and (now - (state._LastTriggeredSpellPtrTime or 0)) < minGap then
         return false
     end

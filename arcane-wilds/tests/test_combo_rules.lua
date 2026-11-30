@@ -175,6 +175,25 @@ T.Suite("combo_rules + rule_parser + combat_engine", function()
         T.AssertNil(pickedWater)
     end)
 
+    T.Test("regression: CombatEngine.PickWeightedMacroForElement matches same-element wand rule when holding a staff", function()
+        Mock.Reset()
+        local byCat, globalMap = LoadDefaultNameMaps()
+        local jsonRules = [[{
+            "rules": [
+                { "name": "Fire Wand Chain", "weight": 5, "stages": [{ "category": "Fire_Wand", "spells": ["bolt_1", "bolt_2", "burst", "explosion"], "speed": 2.5 }] }
+            ]
+        }]]
+        local macros = RuleParser.ParseWeightedMacros(jsonRules, byCat, globalMap, {})
+        local state = { ParsedMacros = macros, SpellRegistry = {}, SpellChains = {} }
+
+        local pickedForStaff = CombatEngine.PickWeightedMacroForElement(state, "Fire", nil)
+        T.AssertNotNil(pickedForStaff)
+        T.AssertEq(pickedForStaff.name, "Fire Wand Chain")
+
+        local pickedForWaterStaff = CombatEngine.PickWeightedMacroForElement(state, "Water", nil)
+        T.AssertNil(pickedForWaterStaff)
+    end)
+
     T.Test("ConfigManager.ResolveStepEntry resolves custom spell stages without category duplication", function()
         local sgsEntry = {
             shortName = "SaradominGodsword",
