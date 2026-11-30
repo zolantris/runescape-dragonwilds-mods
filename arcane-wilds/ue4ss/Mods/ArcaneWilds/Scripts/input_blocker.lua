@@ -428,13 +428,14 @@ function InputBlocker.CollectActiveSuppressedKeys(config, pc, bindings, parseKey
         end
     end
 
-    local secondaryAttackKeys = {
+    -- Primary (LMB / RT) and Secondary (MMB / RB) attack keys are distinct from Special actions
+    -- and must never be intercepted unless the user is actively holding Block.
+    local primaryOrSecondaryAttackKeys = {
+        LeftMouseButton = true,
+        Gamepad_RightTrigger = true,
         MiddleMouseButton = true,
         Gamepad_RightShoulder = true,
     }
-    for _, sk in ipairs(InputBlocker.GetSpecialActionKeys(state)) do
-        if sk ~= "" then secondaryAttackKeys[sk] = true end
-    end
     local isBlocking = isModifierSatisfiedFn(pc, "BLOCK") == true
 
     for _, binding in ipairs(bindings) do
@@ -449,9 +450,9 @@ function InputBlocker.CollectActiveSuppressedKeys(config, pc, bindings, parseKey
                     if config.QuickCastRequireModifier == false and (effMod == "BLOCK" or effMod == "RMB" or effMod == "MODIFIER") then
                         effMod = "NONE"
                     end
-                    -- Never intercept secondary/special attack keys (MMB / RB) unless the user is actively holding Block
-                    if secondaryAttackKeys[k] and not isBlocking then
-                        -- allow normal secondary/special attack through
+                    -- Never intercept primary/secondary attack keys (LMB / RT / MMB / RB) unless actively holding Block
+                    if primaryOrSecondaryAttackKeys[k] and not isBlocking then
+                        -- allow normal primary/secondary attack through
                     elseif effMod ~= "NONE" and effMod ~= "" and isModifierSatisfiedFn(pc, effMod) then
                         seen[k] = true
                         table.insert(activeKeys, k)
