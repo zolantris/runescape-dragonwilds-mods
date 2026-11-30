@@ -22,6 +22,123 @@ const OVERLAP_POLICIES = ["replace", "parallel", "ignore"];
 const RUNE_ELEMENTS = ["", "air", "fire", "water", "earth", "blood", "death", "chaos", "law", "nature", "astral"];
 const ANIM_SLOTS = ["auto", "FullBody", "Spine", "RightArm", "LeftArm", "Legs", "Pelvis", "Head", "Curves"];
 
+export const SPATIAL_TARGET_OPTIONS = [
+  { value: "", label: "(Default)" },
+  { value: "player", label: "player — Caster" },
+  { value: "impact", label: "impact — Spell Impact / Fallback" },
+  { value: "lock", label: "lock — Locked / Aimed Enemy" },
+  { value: "hit_targets", label: "hit_targets — Enemies Hit by Previous Cue" },
+  { value: "targets", label: "targets — Nearby Enemies" },
+  { value: "nearest_enemy", label: "nearest_enemy — Nearest Enemy" },
+  { value: "weapon_right", label: "weapon_right — Right Weapon" },
+  { value: "weapon_left", label: "weapon_left — Left Weapon" },
+  { value: "world", label: "world — World Space" },
+  { value: "2d", label: "2d — Non-Spatial / 2D" },
+  { value: "forward:", label: "forward:<dist> — In Front of Player" },
+  { value: "actor:", label: "actor:<id> — Spawned Actor Cue" },
+];
+
+const STATIC_SPATIAL_TARGETS = new Set([
+  "player",
+  "impact",
+  "lock",
+  "locked",
+  "lockon",
+  "auto_target",
+  "aim",
+  "crosshair",
+  "look",
+  "aimed_enemy",
+  "hit_targets",
+  "hit_area",
+  "targets",
+  "nearest_enemy",
+  "weapon_right",
+  "weapon_left",
+  "weapon",
+  "world",
+  "2d",
+]);
+
+const TARGET_ALIAS_TO_CANONICAL = {
+  locked: "lock",
+  lockon: "lock",
+  auto_target: "lock",
+  aim: "lock",
+  crosshair: "lock",
+  look: "lock",
+  aimed_enemy: "lock",
+  hit_area: "hit_targets",
+  weapon: "weapon_right",
+};
+
+export function validateCueTarget(raw) {
+  if (raw === undefined || raw === null || String(raw).trim() === "") {
+    return { valid: true, mode: "", param: "", canonical: "" };
+  }
+  const str = String(raw).trim();
+  const lower = str.toLowerCase();
+
+  if (STATIC_SPATIAL_TARGETS.has(lower)) {
+    const canonical = TARGET_ALIAS_TO_CANONICAL[lower] || lower;
+    return { valid: true, mode: canonical, param: "", canonical };
+  }
+
+  const fwdMatch = lower.match(/^forward:(-?\d+(?:\.\d+)?)$/);
+  if (fwdMatch) {
+    return { valid: true, mode: "forward:", param: fwdMatch[1], canonical: `forward:${fwdMatch[1]}` };
+  }
+  if (lower.startsWith("forward:")) {
+    return {
+      valid: false,
+      mode: "forward:",
+      param: str.slice(8),
+      error: "forward:<dist> requires a valid number (e.g. forward:250).",
+    };
+  }
+
+  const actorMatch = str.match(/^actor:([A-Za-z0-9_-]+)$/i);
+  if (actorMatch) {
+    return { valid: true, mode: "actor:", param: actorMatch[1], canonical: `actor:${actorMatch[1]}` };
+  }
+  if (lower.startsWith("actor:")) {
+    return {
+      valid: false,
+      mode: "actor:",
+      param: str.slice(6),
+      error: "actor:<id> requires a non-empty cue ID (letters, numbers, _ or -).",
+    };
+  }
+
+  return {
+    valid: false,
+    mode: "__invalid__",
+    param: str,
+    error: `Unknown target "${str}". Select a valid spatial target from the dropdown.`,
+  };
+}
+
+export function validateSpellTargets(spellsMap) {
+  const errors = [];
+  if (!spellsMap || typeof spellsMap !== "object") return errors;
+  for (const [spellId, def] of Object.entries(spellsMap)) {
+    if (!def || !Array.isArray(def.cues)) continue;
+    def.cues.forEach((cue, idx) => {
+      if (!cue || cue.target === undefined || cue.target === null || String(cue.target).trim() === "") return;
+      const res = validateCueTarget(cue.target);
+      if (!res.valid) {
+        errors.push({
+          spellId,
+          cueIndex: idx,
+          target: cue.target,
+          message: `Spell "${spellId}" cue #${idx + 1}: ${res.error}`,
+        });
+      }
+    });
+  }
+  return errors;
+}
+
 export class SpellsTab {
   constructor({
     listEl,
@@ -814,8 +931,8 @@ export class SpellsTab {
 
     // Spatial target
     if (t !== "anim" && t !== "weaponAnim") {
-      grid.appendChild(makeTextField("Target (player, impact, lock…)", cue.target || "", (v) => {
-        if (v.trim() === "") delete cue.target;
+      grid.appendChild(makeSpatialTargetField(cue, def, (v) => {
+        if (!v || v.trim() === "") delete cue.target;
         else cue.target = v.trim();
         this.onDirty();
       }));
@@ -1030,6 +1147,133 @@ function makeNumberField(label, value, min, step, onChange, allowBlank = false) 
     if (!Number.isNaN(n)) onChange(n);
   });
   f.appendChild(inp);
+  return f;
+}
+
+function makeSpatialTargetField(cue, def, onChange) {
+  const f = document.createElement("div");
+  f.className = "field";
+  f.innerHTML = `<label>Target</label>`;
+
+  const parsed = validateCueTarget(cue.target);
+
+  const sel = document.createElement("select");
+  sel.className = "select";
+
+  if (parsed.mode === "__invalid__") {
+    const invOpt = document.createElement("option");
+    invOpt.value = "__invalid__";
+    invOpt.textContent = `⚠ Invalid: "${parsed.param}"`;
+    invOpt.selected = true;
+    sel.appendChild(invOpt);
+  }
+
+  SPATIAL_TARGET_OPTIONS.forEach((o) => {
+    const opt = document.createElement("option");
+    opt.value = o.value;
+    opt.textContent = o.label;
+    if (o.value === parsed.mode) opt.selected = true;
+    sel.appendChild(opt);
+  });
+
+  const paramWrap = document.createElement("div");
+  paramWrap.className = "target-param-wrap";
+
+  const errEl = document.createElement("div");
+  errEl.className = "field-error";
+
+  const actorCueIds = (Array.isArray(def?.cues) ? def.cues : [])
+    .filter((c) => c && c.type === "actor" && typeof c.id === "string" && c.id.trim() !== "")
+    .map((c) => c.id.trim());
+
+  function updateValidationUI(val) {
+    const check = validateCueTarget(val);
+    sel.classList.toggle("select-invalid", !check.valid && check.mode === "__invalid__");
+    const paramInput = paramWrap.querySelector("input, select");
+    if (paramInput) {
+      paramInput.classList.toggle("input-invalid", !check.valid);
+    }
+    errEl.textContent = check.valid ? "" : (check.error || "Invalid target.");
+    errEl.style.display = check.valid ? "none" : "block";
+  }
+
+  function renderParamControl(mode, initialParam) {
+    paramWrap.innerHTML = "";
+    if (mode === "forward:") {
+      const inp = document.createElement("input");
+      inp.type = "number";
+      inp.className = "input";
+      inp.step = "25";
+      inp.placeholder = "Distance in cm (e.g. 250)";
+      inp.value = initialParam !== "" ? initialParam : "250";
+      inp.addEventListener("input", () => {
+        const raw = inp.value.trim();
+        const combined = `forward:${raw}`;
+        onChange(combined);
+        updateValidationUI(combined);
+      });
+      paramWrap.appendChild(inp);
+      paramWrap.style.display = "block";
+    } else if (mode === "actor:") {
+      const inp = document.createElement("input");
+      inp.type = "text";
+      inp.className = "input";
+      inp.placeholder = actorCueIds.length ? `Actor cue ID (e.g. ${actorCueIds[0]})` : "Actor cue ID (e.g. orb1)";
+      inp.value = initialParam || actorCueIds[0] || "";
+      if (actorCueIds.length) {
+        const listId = `actor-ids-${Math.random().toString(36).slice(2, 8)}`;
+        const dl = document.createElement("datalist");
+        dl.id = listId;
+        actorCueIds.forEach((aid) => {
+          const opt = document.createElement("option");
+          opt.value = aid;
+          dl.appendChild(opt);
+        });
+        inp.setAttribute("list", listId);
+        paramWrap.appendChild(dl);
+      }
+      inp.addEventListener("input", () => {
+        const raw = inp.value.trim();
+        const combined = `actor:${raw}`;
+        onChange(combined);
+        updateValidationUI(combined);
+      });
+      paramWrap.appendChild(inp);
+      paramWrap.style.display = "block";
+    } else {
+      paramWrap.style.display = "none";
+    }
+  }
+
+  sel.addEventListener("change", () => {
+    const mode = sel.value;
+    if (mode === "__invalid__") return;
+    // Remove temporary invalid option once user picks a valid mode
+    const invOpt = sel.querySelector('option[value="__invalid__"]');
+    if (invOpt) invOpt.remove();
+
+    if (mode === "forward:") {
+      const dist = parsed.mode === "forward:" && parsed.param ? parsed.param : "250";
+      renderParamControl("forward:", dist);
+      const val = `forward:${dist}`;
+      onChange(val);
+      updateValidationUI(val);
+    } else if (mode === "actor:") {
+      const aid = parsed.mode === "actor:" && parsed.param ? parsed.param : (actorCueIds[0] || "");
+      renderParamControl("actor:", aid);
+      const val = `actor:${aid}`;
+      onChange(val);
+      updateValidationUI(val);
+    } else {
+      renderParamControl(mode, "");
+      onChange(mode);
+      updateValidationUI(mode);
+    }
+  });
+
+  renderParamControl(parsed.mode, parsed.param);
+  f.append(sel, paramWrap, errEl);
+  updateValidationUI(cue.target);
   return f;
 }
 

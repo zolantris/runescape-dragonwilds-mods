@@ -1000,7 +1000,9 @@ local function RunMainGameThreadTick()
         State.SpecialPostPauseUntil = 0
         State.AnimPadUntil = 0
         State.LastTriggeredSpellTime = 0
-        CustomSpells.StopForcedMontage(State, pawn)
+        if not TimelineRunner.IsSpellTimelineBusy(State, nil, now) then
+            CustomSpells.StopForcedMontage(State, pawn)
+        end
         CombatEngine.ReleaseModifierAndRevert(Config, State, pawn, combatMagic, Log, DebugLog)
     end
 
@@ -1009,7 +1011,7 @@ local function RunMainGameThreadTick()
         State.InFlightSpellObj = nil
         State.SpecialPostPauseUntil = 0
         State.AnimPadUntil = 0
-        if State.LastForcedMontageObj ~= nil then
+        if State.LastForcedMontageObj ~= nil and not TimelineRunner.IsSpellTimelineBusy(State, nil, now) then
             CustomSpells.StopForcedMontage(State, pawn)
         end
     end

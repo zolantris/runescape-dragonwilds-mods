@@ -959,7 +959,20 @@ function CombatEngine.ReleaseModifierAndRevert(config, state, pawn, combatMagic,
             pcall(function() combatMagic.LastChainedSpell = nil end)
         end
     end
-    CombatEngine.ClearStuckCastingLockout(combatMagic, relPawn, debugLogFn, "modifier-released")
+    local hasSurvivingTimeline = false
+    if state.ActiveTimelines then
+        for _, tlInst in ipairs(state.ActiveTimelines) do
+            if tlInst and not tlInst.finished then
+                hasSurvivingTimeline = true
+                break
+            end
+        end
+    end
+    if not hasSurvivingTimeline then
+        CombatEngine.ClearStuckCastingLockout(combatMagic, relPawn, debugLogFn, "modifier-released")
+    elseif debugLogFn then
+        debugLogFn("Modifier RELEASED -> preserving active non-cancelable timeline (skipped Server_CancelSpell)")
+    end
     local currentEquipped = EquipmentRunes.DetectEquippedCategory(relPawn, combatMagic, state, debugLogFn)
     state.AnchorElement = currentEquipped
     if hadActiveCombo then

@@ -177,7 +177,8 @@
         },
         "target": {
           "type": "string",
-          "description": "Spatial target: 'player', 'impact', 'hit_targets', 'targets', 'lock', 'weapon_right', 'weapon_left', 'world', '2d', 'forward:<dist>', or 'actor:<id>'."
+          "pattern": "^(player|impact|lock|locked|lockon|auto_target|aim|crosshair|look|aimed_enemy|hit_targets|hit_area|targets|nearest_enemy|weapon_right|weapon_left|weapon|world|2d|forward:-?[0-9]+(\\.[0-9]+)?|actor:[A-Za-z0-9_-]+)$",
+          "description": "Spatial target: 'player', 'impact', 'hit_targets', 'targets', 'nearest_enemy', 'lock', 'weapon_right', 'weapon_left', 'world', '2d', 'forward:<dist>', or 'actor:<id>'."
         },
         "duration": {
           "description": "Cue duration in seconds, or 'auto'.",

@@ -2,7 +2,7 @@
 
 import { CatalogStore } from "./catalog_store.js";
 import { CombosTab, cleanRuleForSave, buildCustomSpellFromCombo } from "./combos_tab.js";
-import { SpellsTab } from "./spells_tab.js";
+import { SpellsTab, validateSpellTargets } from "./spells_tab.js";
 import { QuickCastTab } from "./quickcast_tab.js";
 import { ImportModal } from "./io_modal.js";
 import {
@@ -487,6 +487,12 @@ async function bootstrap() {
 }
 
 async function saveUserSpells() {
+  const targetErrors = validateSpellTargets(state.userSpells.spells);
+  if (targetErrors.length > 0) {
+    toast(`Fix invalid cue target(s) before saving: ${targetErrors[0].message}`, "error");
+    return;
+  }
+
   const payload = {
     schemaVersion: CURRENT_VERSIONS.user_spells,
     format: FORMAT_IDS.user_spells,

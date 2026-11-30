@@ -350,6 +350,58 @@ T.Suite("combo_rules + rule_parser + combat_engine", function()
         T.AssertNil(state.ActiveMacro)
     end)
 
+    T.Test("ReleaseModifierAndRevert preserves active non-cancelable QuickCast timelines like ElementalCataclysm", function()
+        Mock.Reset()
+        local removedTag = nil
+        local cancelledSpell = false
+
+        local bpLib = Mock.MakeUObject("/Script/Dominion.Default__DominionRuntimeBlueprintLibrary", {
+            RemoveTagFromPlayerCharacter = function(_, _, tag)
+                removedTag = tag
+            end,
+        })
+        Mock.RegisterPath("/Script/Dominion.Default__DominionRuntimeBlueprintLibrary", bpLib)
+
+        local spellActor = Mock.MakeUObject("BP_SpellActor_Air_1")
+        local castingTag = { TagName = "Status.Casting" }
+        local combatMagic = Mock.MakeUObject("CombatMagicComponent_1", {
+            CurrentSpellActor = spellActor,
+            CastingTag = castingTag,
+            Server_CancelSpell = function()
+                cancelledSpell = true
+            end,
+        })
+        local pawn = Mock.MakeUObject("BP_PlayerCharacter_C_1")
+        local activeTimeline = {
+            instanceId = 1,
+            spellName = "ElementalCataclysm",
+            spellKey = "elementalcataclysm",
+            cancelOnRelease = false,
+            finished = false,
+            timeline = { cues = {} },
+            cueStates = {},
+        }
+        local state = {
+            ActiveMacro = nil,
+            ModifierHeld = false,
+            ActiveTimelines = { activeTimeline },
+            SpellRegistry = {},
+            SpellChains = {},
+        }
+        local cfg = ConfigManager.CreateDefaultConfig()
+        local debugLogs = {}
+        CombatEngine.ReleaseModifierAndRevert(
+            cfg, state, pawn, combatMagic,
+            function() end,
+            function(msg) table.insert(debugLogs, msg) end
+        )
+
+        T.AssertFalse(cancelledSpell, "Server_CancelSpell must NOT cancel an active non-cancelable QuickCast timeline")
+        T.AssertNil(removedTag, "CastingTag must NOT be stripped while a non-cancelable QuickCast timeline is active")
+        T.AssertEq(#state.ActiveTimelines, 1, "Non-cancelable timeline must remain active")
+        T.AssertFalse(state.ActiveTimelines[1].finished, "Non-cancelable timeline must not be marked finished")
+    end)
+
     T.Test("PreventAbilityCanceling defaults true and guards in-flight spells, montages, and non-parallel timelines", function()
         Mock.Reset()
         local cfg = ConfigManager.CreateDefaultConfig()
