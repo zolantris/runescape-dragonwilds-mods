@@ -1549,6 +1549,16 @@ local function ExecuteCueOnGameThread(tlInst, cue, cueState, config, state, pawn
     local p = cue.params or {}
     local cType = cue.type
 
+    if p.requireImpact == true and tlInst.impactOccurred ~= true then
+        cueState.status = "done"
+        cueState.endedAt = os.clock()
+        if debugLogFn then
+            debugLogFn(string.format("Timeline [%s] Cue #%d (%s) cancelled: no projectile impact occurred (requireImpact=true)",
+                tostring(tlInst.spellName), tonumber(cue.index) or 0, tostring(cType)))
+        end
+        return
+    end
+
     local stageSpeed = tlInst.stageSpeed or 1.0
     local scaleSpeed = (tlInst.timeline.scaleWithSpeed ~= false) and (p.scaleWithSpeed ~= false)
 
@@ -2307,7 +2317,8 @@ local function CleanupCueHandles(cue, cueState, isCancel, pawn)
     local blendOut = tonumber(p.blendOut) or 0.15
 
     -- Stop active montage ONLY when explicit dur= was set or timeline was explicitly cancelled
-    if (isCancel or p.dur ~= nil) and IsValidUObject(pawn) then
+    local hasAnimToStop = IsValidUObject(cueState.montageObj) or cueState.isDynamicMontage
+    if (isCancel or p.dur ~= nil or hasAnimToStop) and IsValidUObject(pawn) then
         local freshInst = nil
         pcall(function()
             if cueState.targetKind == "player" or not cueState.targetKind then
@@ -2319,11 +2330,20 @@ local function CleanupCueHandles(cue, cueState, isCancel, pawn)
             end
         end)
         if IsValidUObject(freshInst) then
-            if cueState.isDynamicMontage and p.slot and p.slot:lower() ~= "auto" and HasUFunc(freshInst, "StopSlotAnimation") then
-                local slotFn = ResolveSlotFName(pawn, p.slot)
-                if slotFn then pcall(function() freshInst:StopSlotAnimation(blendOut, slotFn) end) end
-            elseif IsValidUObject(cueState.montageObj) and HasUFunc(freshInst, "Montage_Stop") then
-                pcall(function() freshInst:Montage_Stop(blendOut, cueState.montageObj) end)
+            local shouldStop = isCancel or (p.dur ~= nil)
+            if not shouldStop and IsValidUObject(cueState.montageObj) and HasUFunc(freshInst, "Montage_IsPlaying") then
+                local okPlaying, isPlaying = pcall(function() return freshInst:Montage_IsPlaying(cueState.montageObj) end)
+                if okPlaying and isPlaying == true then
+                    shouldStop = true
+                end
+            end
+            if shouldStop then
+                if cueState.isDynamicMontage and p.slot and p.slot:lower() ~= "auto" and HasUFunc(freshInst, "StopSlotAnimation") then
+                    local slotFn = ResolveSlotFName(pawn, p.slot)
+                    if slotFn then pcall(function() freshInst:StopSlotAnimation(blendOut, slotFn) end) end
+                elseif IsValidUObject(cueState.montageObj) and HasUFunc(freshInst, "Montage_Stop") then
+                    pcall(function() freshInst:Montage_Stop(blendOut, cueState.montageObj) end)
+                end
             end
         end
     end
@@ -2861,6 +2881,7 @@ function TimelineRunner.Tick(now, config, state, pawn, combatMagic, customSpells
                     local sourceTag = IsNonZeroWorldLoc(exactCollisionPoint) and "SPELL-COLLISION"
                         or (IsNonZeroWorldLoc(cs.lastTrackedLoc) and "PROJECTILE-END" or "TARGET-INFO")
                     local hitEnemy = nil
+                    local hadRealImpact = (finalLoc ~= nil)
 
                     if finalLoc then
                         -- If the Air Spell struck near an alive enemy, snap cleanly onto that enemy's center
@@ -2879,6 +2900,8 @@ function TimelineRunner.Tick(now, config, state, pawn, combatMagic, customSpells
 
                     tl.impactLoc = finalLoc
                     tl.impactActor = hitEnemy
+                    tl.impactOccurred = hadRealImpact
+                    cs.impactOccurred = hadRealImpact
                     cs.trackingImpact = false
                     cs.status = "done"
                     cs.endedAt = item.now

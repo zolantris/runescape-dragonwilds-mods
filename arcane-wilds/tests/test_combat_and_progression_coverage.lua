@@ -206,8 +206,11 @@ T.Suite("spell_scanner coverage", function()
         end
 
         local specialCostMod = Mock.MakeUObject("SpellModule_CostSpecialCharge /Game/Spells/Combat/Fire/DA_Spell_Secondary_Fire_HOLD.DA_Spell_Secondary_Fire_HOLD:SpellModule_CostSpecialCharge_0", {})
+        local chargeUpMod = Mock.MakeUObject("SpellModule_ChargeUpTracker /Game/Spells/Combat/Fire/DA_Spell_Secondary_Fire_HOLD.DA_Spell_Secondary_Fire_HOLD:SpellModule_ChargeUpTracker_0", {
+            MaxChargeUpTime = 2.0
+        })
         local fireHold = Mock.MakeUObject("DominionSpellData /Game/Gameplay/Character/Player/Spells/Combat/Fire/DA_Spell_Secondary_Fire_HOLD.DA_Spell_Secondary_Fire_HOLD", {
-            Modules = { Modules = makeForEachArray({ { Module = specialCostMod } }) }
+            Modules = { Modules = makeForEachArray({ { Module = specialCostMod }, { Module = chargeUpMod } }) }
         })
         local genericSpecialCost = Mock.MakeUObject("SpellModule_CostSpecialCharge /Game/Spells/AI/DA_AI_BossSpecial.DA_AI_BossSpecial:SpellModule_CostSpecialCharge_0", {})
         local aiSpecial = Mock.MakeUObject("DominionSpellData /Game/Spells/AI/DA_AI_BossSpecial.DA_AI_BossSpecial", {
@@ -228,6 +231,12 @@ T.Suite("spell_scanner coverage", function()
         T.AssertNotNil(holdEntry)
         T.AssertEq(holdEntry.categoryTag, "Fire_Hold")
         T.AssertTrue(holdEntry.isSpecialSpell)
+        T.AssertNear(chargeUpMod.MaxChargeUpTime, 0.01)
+
+        -- Toggle off InstantSecondarySpecials -> restores original MaxChargeUpTime snapshot
+        cfg.InstantSecondarySpecials = false
+        SpellScanner.ScanAndPatchSpells(cfg, "1.2.0", nil, {}, {}, function() end)
+        T.AssertNear(chargeUpMod.MaxChargeUpTime, 2.0)
 
         local aiEntry = registry["da_ai_bossspecial"]
         T.AssertNotNil(aiEntry)

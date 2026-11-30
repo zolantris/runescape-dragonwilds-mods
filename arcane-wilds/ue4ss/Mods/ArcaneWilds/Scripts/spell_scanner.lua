@@ -132,6 +132,21 @@ local function PatchPlayMontageMovement(modObj, unlock, maxMoveSpeed)
     return m
 end
 
+local function PatchChargeUpTrackerModule(modObj, instantRelease)
+    local key = "chargeup:" .. SpellScanner.SafeGetName(modObj)
+    local snap = _MovementSnapshots[key]
+    if not snap then
+        snap = {}
+        pcall(function() snap.MaxChargeUpTime = modObj.MaxChargeUpTime end)
+        _MovementSnapshots[key] = snap
+    end
+    if instantRelease then
+        pcall(function() modObj.MaxChargeUpTime = 0.01 end)
+    elseif snap.MaxChargeUpTime ~= nil then
+        pcall(function() modObj.MaxChargeUpTime = snap.MaxChargeUpTime end)
+    end
+end
+
 local function PatchStopMovementModule(modObj, unlock)
     local key = "stopmove:" .. SpellScanner.SafeGetName(modObj)
     local snap = _MovementSnapshots[key]
@@ -437,6 +452,8 @@ local function PatchSpellModules(spellObj, cfg, chainEntry, idx, lowerName)
                         end
                     elseif modFull:find("SpellModule_StopMovementImmediately") then
                         PatchStopMovementModule(modObj, effectiveUnlock)
+                    elseif modFull:find("SpellModule_ChargeUpTracker") then
+                        PatchChargeUpTrackerModule(modObj, effectiveUnlock and cfg.InstantSecondarySpecials ~= false)
                     else
                         ExtractCostItemsFromModule(modObj, costItems)
                     end

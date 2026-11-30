@@ -184,6 +184,16 @@
         "at": {
           "$ref": "#/definitions/Timing"
         },
+        "enabled": {
+          "type": "boolean",
+          "default": true,
+          "description": "Set to false to temporarily disable/skip this cue without deleting it."
+        },
+        "requireImpact": {
+          "type": "boolean",
+          "default": false,
+          "description": "If true, cancel/skip this cue when no real projectile impact occurred."
+        },
         "asset": {
           "type": "string",
           "description": "UE asset path, short name, or keyword (e.g. 'DA_Spell_Primary_Air_01', 'lightning', or '/Game/...')."

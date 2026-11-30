@@ -172,8 +172,8 @@ code {
 /* Main */
 .app-main {
   flex: 1;
-  padding: 18px 20px 36px;
-  max-width: 1480px;
+  padding: 18px 24px 36px;
+  max-width: none;
   width: 100%;
   margin: 0 auto;
 }
@@ -325,9 +325,12 @@ code {
   position: absolute;
   top: calc(100% + 3px);
   left: 0;
-  right: 0;
-  max-height: 260px;
+  min-width: 100%;
+  width: max-content;
+  max-width: min(720px, 85vw);
+  max-height: 360px;
   overflow-y: auto;
+  overflow-x: hidden;
   background: var(--surface);
   border: 1px solid var(--border-strong);
   border-radius: var(--radius-sm);
@@ -352,11 +355,19 @@ code {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 8px;
+  gap: 10px;
 }
 
-.combobox-option-label { font-weight: 600; font-size: 13px; }
+.combobox-option-label {
+  font-weight: 600;
+  font-size: 13px;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 .combobox-option-badge {
+  flex-shrink: 0;
   font-size: 10px;
   padding: 1px 6px;
   border-radius: 99px;
@@ -396,6 +407,9 @@ code {
 }
 
 .combo-row.disabled { opacity: 0.65; }
+.cue-card.disabled { opacity: 0.5; border-style: dashed; }
+.cue-enable-toggle { display: inline-flex; align-items: center; cursor: pointer; }
+.cue-enable-toggle input[type="checkbox"] { width: 15px; height: 15px; margin: 0; accent-color: var(--accent); cursor: pointer; }
 
 .combo-row-header {
   display: flex;

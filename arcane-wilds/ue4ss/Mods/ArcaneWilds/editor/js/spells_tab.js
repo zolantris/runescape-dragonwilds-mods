@@ -1016,17 +1016,35 @@ export class SpellsTab {
   }
 
   renderCueCard(def, cue, cIdx, { readOnly = false, spellErrors = [] } = {}) {
+    const isEnabled = cue.enabled !== false;
     const card = document.createElement("div");
-    card.className = "cue-card";
+    card.className = "cue-card" + (isEnabled ? "" : " disabled");
 
     const head = document.createElement("div");
     head.className = "cue-header";
 
     const left = document.createElement("div");
     left.className = "combo-row-actions";
+
+    const enableWrap = document.createElement("label");
+    enableWrap.className = "cue-enable-toggle";
+    enableWrap.title = "Enable or temporarily skip this cue without deleting it";
+    const enableCb = document.createElement("input");
+    enableCb.type = "checkbox";
+    enableCb.checked = isEnabled;
+    enableCb.disabled = readOnly;
+    enableCb.addEventListener("change", () => {
+      if (enableCb.checked) delete cue.enabled;
+      else cue.enabled = false;
+      this.onDirty();
+      this.render();
+    });
+    enableWrap.appendChild(enableCb);
+    left.appendChild(enableWrap);
+
     const badge = document.createElement("span");
     badge.className = "cue-type-badge";
-    badge.textContent = `#${cIdx + 1} ${cue.type}`;
+    badge.textContent = `#${cIdx + 1} ${cue.type}` + (isEnabled ? "" : " (SKIPPED)");
     left.appendChild(badge);
 
     if (!readOnly) {
@@ -1061,17 +1079,207 @@ export class SpellsTab {
     const grid = document.createElement("div");
     grid.className = "grid-4";
 
-    // Common timing + id fields
-    grid.appendChild(makeTextField("At (Timing: @0.00, &, >id)", cue.at ?? "@0.00", (v) => {
-      cue.at = v;
-      this.onDirty();
-    }));
+    // Structured timing picker (replaces error-prone raw '@0.00 / & / >id' string entry)
+    const earlierIds = [];
+    for (let i = 0; i < cIdx; i++) {
+      const prev = def.cues[i];
+      if (prev && typeof prev.id === "string" && prev.id.trim() !== "") {
+        earlierIds.push({ id: prev.id.trim(), label: `#${i + 1} ${prev.type} (${prev.id.trim()})` });
+      }
+    }
 
-    grid.appendChild(makeTextField("Cue ID (Optional)", cue.id || "", (v) => {
+    const rawAt = String(cue.at ?? "@0.00").trim();
+    let atMode = "time";
+    let atTimeSec = 0;
+    let atCueId = earlierIds[0]?.id || "";
+    let atOffsetSec = 0;
+
+    if (rawAt === "&" || rawAt.startsWith("&+")) {
+      atMode = "with_prev";
+      atOffsetSec = rawAt.startsWith("&+") ? (parseFloat(rawAt.slice(2)) || 0) : 0;
+    } else if (rawAt === ">" || rawAt.startsWith(">+")) {
+      atMode = "after_prev";
+      atOffsetSec = rawAt.startsWith(">+") ? (parseFloat(rawAt.slice(2)) || 0) : 0;
+    } else if (rawAt.startsWith(">")) {
+      atMode = "after_cue";
+      const m = rawAt.match(/^>([A-Za-z0-9_-]+)(?:\+([0-9.]+))?$/);
+      if (m) {
+        atCueId = m[1];
+        atOffsetSec = m[2] ? (parseFloat(m[2]) || 0) : 0;
+      }
+    } else {
+      atMode = "time";
+      atTimeSec = parseFloat(rawAt.replace(/^@/, "")) || 0;
+    }
+
+    const rebuildAtString = () => {
+      if (atMode === "time") {
+        cue.at = `@${Number(atTimeSec || 0).toFixed(2)}`;
+      } else if (atMode === "with_prev") {
+        cue.at = atOffsetSec > 0 ? `&+${Number(atOffsetSec).toFixed(2)}` : "&";
+      } else if (atMode === "after_prev") {
+        cue.at = atOffsetSec > 0 ? `>+${Number(atOffsetSec).toFixed(2)}` : ">";
+      } else if (atMode === "after_cue") {
+        const refId = atCueId || earlierIds[0]?.id || "";
+        if (refId) {
+          cue.at = atOffsetSec > 0 ? `>${refId}+${Number(atOffsetSec).toFixed(2)}` : `>${refId}`;
+        } else {
+          cue.at = ">";
+        }
+      }
+      this.onDirty();
+    };
+
+    const timingWrap = document.createElement("div");
+    timingWrap.className = "field";
+    const timingLbl = document.createElement("label");
+    timingLbl.textContent = "When To Fire";
+    timingWrap.appendChild(timingLbl);
+
+    const timingRow = document.createElement("div");
+    timingRow.style.display = "flex";
+    timingRow.style.gap = "6px";
+    timingRow.style.alignItems = "center";
+
+    const modeSel = document.createElement("select");
+    modeSel.disabled = readOnly;
+    modeSel.style.flex = "1 1 auto";
+    const modeOpts = [
+      { value: "time", label: "At Time (@)" },
+      { value: "after_cue", label: "After Cue (>id)" },
+      { value: "with_prev", label: "With Previous (&)" },
+      { value: "after_prev", label: "After Previous (>)" }
+    ];
+    for (const o of modeOpts) {
+      const opt = document.createElement("option");
+      opt.value = o.value;
+      opt.textContent = o.label;
+      if (o.value === atMode) opt.selected = true;
+      modeSel.appendChild(opt);
+    }
+    modeSel.addEventListener("change", () => {
+      atMode = modeSel.value;
+      if (atMode === "after_cue" && !earlierIds.some((e) => e.id === atCueId)) {
+        atCueId = earlierIds[0]?.id || "";
+      }
+      rebuildAtString();
+      this.render();
+    });
+    timingRow.appendChild(modeSel);
+
+    if (atMode === "time") {
+      const secInput = document.createElement("input");
+      secInput.type = "number";
+      secInput.step = "0.05";
+      secInput.min = "0";
+      secInput.value = String(atTimeSec);
+      secInput.disabled = readOnly;
+      secInput.style.width = "76px";
+      secInput.title = "Seconds after cast start";
+      secInput.addEventListener("input", () => {
+        atTimeSec = Math.max(0, parseFloat(secInput.value) || 0);
+        rebuildAtString();
+      });
+      timingRow.appendChild(secInput);
+    } else if (atMode === "after_cue") {
+      const cueSel = document.createElement("select");
+      cueSel.disabled = readOnly || earlierIds.length === 0;
+      cueSel.style.flex = "1 1 auto";
+      if (earlierIds.length === 0) {
+        const opt = document.createElement("option");
+        opt.value = "";
+        opt.textContent = "(Add a Cue ID above first)";
+        cueSel.appendChild(opt);
+      } else {
+        const hasCurrent = earlierIds.some((e) => e.id === atCueId);
+        if (!hasCurrent && atCueId) {
+          const warnOpt = document.createElement("option");
+          warnOpt.value = atCueId;
+          warnOpt.textContent = `⚠ Missing: ${atCueId}`;
+          warnOpt.selected = true;
+          cueSel.appendChild(warnOpt);
+        }
+        for (const e of earlierIds) {
+          const opt = document.createElement("option");
+          opt.value = e.id;
+          opt.textContent = e.label;
+          if (e.id === atCueId) opt.selected = true;
+          cueSel.appendChild(opt);
+        }
+      }
+      cueSel.addEventListener("change", () => {
+        atCueId = cueSel.value;
+        rebuildAtString();
+      });
+      timingRow.appendChild(cueSel);
+
+      const offInput = document.createElement("input");
+      offInput.type = "number";
+      offInput.step = "0.05";
+      offInput.min = "0";
+      offInput.value = String(atOffsetSec);
+      offInput.disabled = readOnly;
+      offInput.style.width = "68px";
+      offInput.title = "Optional extra delay (sec) after the referenced cue finishes";
+      offInput.placeholder = "+0s";
+      offInput.addEventListener("input", () => {
+        atOffsetSec = Math.max(0, parseFloat(offInput.value) || 0);
+        rebuildAtString();
+      });
+      timingRow.appendChild(offInput);
+    } else {
+      const offInput = document.createElement("input");
+      offInput.type = "number";
+      offInput.step = "0.05";
+      offInput.min = "0";
+      offInput.value = String(atOffsetSec);
+      offInput.disabled = readOnly;
+      offInput.style.width = "68px";
+      offInput.title = "Optional extra delay (sec)";
+      offInput.placeholder = "+0s";
+      offInput.addEventListener("input", () => {
+        atOffsetSec = Math.max(0, parseFloat(offInput.value) || 0);
+        rebuildAtString();
+      });
+      timingRow.appendChild(offInput);
+    }
+
+    timingWrap.appendChild(timingRow);
+
+    if (atMode === "after_cue" || cue.target === "impact" || cue.requireImpact === true) {
+      const reqWrap = document.createElement("label");
+      reqWrap.style.display = "inline-flex";
+      reqWrap.style.alignItems = "center";
+      reqWrap.style.gap = "6px";
+      reqWrap.style.marginTop = "4px";
+      reqWrap.style.fontSize = "12px";
+      reqWrap.style.cursor = "pointer";
+      reqWrap.title = "Cancel/skip this cue if the tracked projectile times out without an actual impact";
+      const reqCb = document.createElement("input");
+      reqCb.type = "checkbox";
+      reqCb.checked = cue.requireImpact === true;
+      reqCb.disabled = readOnly;
+      reqCb.addEventListener("change", () => {
+        if (reqCb.checked) cue.requireImpact = true;
+        else delete cue.requireImpact;
+        this.onDirty();
+      });
+      reqWrap.append(reqCb, document.createTextNode("Cancel if no impact"));
+      timingWrap.appendChild(reqWrap);
+    }
+
+    grid.appendChild(timingWrap);
+
+    const cueIdField = makeTextField("Cue ID (Optional)", cue.id || "", (v) => {
       if (v.trim() === "") delete cue.id;
       else cue.id = v.trim();
       this.onDirty();
-    }));
+    });
+    const cueIdInput = cueIdField.querySelector("input");
+    if (cueIdInput) {
+      cueIdInput.addEventListener("blur", () => this.render());
+    }
+    grid.appendChild(cueIdField);
 
     // Asset dropdown tailored to cue.type!
     const t = cue.type;

@@ -454,6 +454,8 @@ function TimelineParser.ParseCueLine(cueType, rawVal, defaultTarget)
                 params.scaleWithSpeed = ParseBool(val, true)
             elseif kl == "trackimpact" or kl == "waitimpact" then
                 params.trackImpact = ParseBool(val, true)
+            elseif kl == "requireimpact" or kl == "cancelonmiss" then
+                params.requireImpact = ParseBool(val, false)
             elseif kl == "impacttimeout" then
                 params.impactTimeout = tonumber(val) or 2.5
             elseif kl == "range" or kl == "maxrange" or kl == "maxdist" or kl == "maxdistance" then
@@ -811,6 +813,7 @@ function TimelineParser.ParseJsonCue(cueObj)
     if cueObj.allowUnsafeSpawn ~= nil then params.allowUnsafeSpawn = ParseBool(cueObj.allowUnsafeSpawn, false) end
     if cueObj.scaleWithSpeed ~= nil then params.scaleWithSpeed = ParseBool(cueObj.scaleWithSpeed, true) end
     if cueObj.trackImpact ~= nil then params.trackImpact = ParseBool(cueObj.trackImpact, true) end
+    if cueObj.requireImpact ~= nil then params.requireImpact = ParseBool(cueObj.requireImpact, false) end
     if cueObj.impactTimeout ~= nil then params.impactTimeout = tonumber(cueObj.impactTimeout) or 2.5 end
     if cueObj.range ~= nil then params.range = tonumber(cueObj.range) or 700.0 end
     if cueObj.requireLock ~= nil then params.requireLock = ParseBool(cueObj.requireLock, true) end
@@ -986,10 +989,12 @@ function TimelineParser.BuildTimeline(def)
 
     if def and def.jsonCues and #def.jsonCues > 0 then
         for _, jc in ipairs(def.jsonCues) do
-            local cue, warn = TimelineParser.ParseJsonCue(jc)
-            if warn then table.insert(warnings, warn) end
-            if cue then
-                table.insert(cues, cue)
+            if not (type(jc) == "table" and jc.enabled == false) then
+                local cue, warn = TimelineParser.ParseJsonCue(jc)
+                if warn then table.insert(warnings, warn) end
+                if cue then
+                    table.insert(cues, cue)
+                end
             end
         end
     elseif def and def.rawCues and #def.rawCues > 0 then

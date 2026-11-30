@@ -302,6 +302,55 @@ T.Suite("custom_spells + timeline_parser", function()
         T.AssertEq(resolvedGs, gsSpin, "Greatsword keyword should still resolve to 2H Greatsword secondary spin")
     end)
 
+    T.Test("BuildTimeline skips cues with enabled=false while keeping enabled cues", function()
+        local fixture = [[{
+            "schemaVersion": 1,
+            "spells": {
+                "SkipCueTest": {
+                    "enabled": true,
+                    "category": "Air",
+                    "cues": [
+                        { "type": "spell", "at": "@0.00", "asset": "DA_Spell_Primary_Air_01", "enabled": true },
+                        { "type": "vfx",   "at": "@0.10", "asset": "NS_Skipped_VFX",          "enabled": false },
+                        { "type": "sfx",   "at": "@0.20", "asset": "S_Kept_SFX" }
+                    ]
+                }
+            }
+        }]]
+        local defs, err = CustomSpells.ParseDefinitions(fixture)
+        T.AssertNil(err)
+        local tl, warnings = TimelineParser.BuildTimeline(defs["skipcuetest"])
+        T.AssertNotNil(tl)
+        T.AssertEq(#warnings, 0)
+        T.AssertEq(#tl.cues, 2)
+        T.AssertEq(tl.cues[1].type, "spell")
+        T.AssertEq(tl.cues[2].type, "sfx")
+    end)
+
+    T.Test("BuildTimeline parses requireImpact=true on cues", function()
+        local fixture = [[{
+            "schemaVersion": 1,
+            "spells": {
+                "RequireImpactTest": {
+                    "enabled": true,
+                    "category": "Air",
+                    "cues": [
+                        { "type": "spell", "id": "proj", "at": "@0.00", "asset": "DA_Spell_Primary_Air_01", "trackImpact": true },
+                        { "type": "vfx",   "at": ">proj", "asset": "lightning", "target": "impact", "requireImpact": true }
+                    ]
+                }
+            }
+        }]]
+        local defs, err = CustomSpells.ParseDefinitions(fixture)
+        T.AssertNil(err)
+        local tl, warnings = TimelineParser.BuildTimeline(defs["requireimpacttest"])
+        T.AssertNotNil(tl)
+        T.AssertEq(#warnings, 0)
+        T.AssertEq(#tl.cues, 2)
+        T.AssertTrue(tl.cues[1].params.trackImpact)
+        T.AssertTrue(tl.cues[2].params.requireImpact)
+    end)
+
     T.Test("regression: DominionSpellData asset in montage/anim cue is rejected safely without AnimSequence scan", function()
         Mock.Reset()
         CustomSpells.ClearCache()
