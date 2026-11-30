@@ -8,6 +8,7 @@ local TimelineRunner = require("timeline_runner")
 local ConfigManager = require("config_manager")
 local EquipmentRunes = require("equipment_runes")
 local ProgressionScaling = require("progression_scaling")
+local DirectionResolver = require("direction_resolver")
 
 local CombatEngine = {}
 
@@ -612,6 +613,39 @@ function CombatEngine.TriggerSpellEntryForPlayer(config, state, pawn, entry, deb
             debugLogFn("Blocked locked spell: " .. tostring(lockInfo.reason))
         end
         return false
+    end
+
+    -- Directional spell routing: select and delegate to the spell mapped to the player's controller direction
+    if type(entry.directionalSpells) == "table" and state and state.SpellRegistry then
+        local depth = tonumber(state._DirectionalRouteDepth) or 0
+        if depth >= 4 then
+            if debugLogFn then
+                debugLogFn("Blocked directional spell cycle for [" .. tostring(entry.shortName) .. "]")
+            end
+            return false
+        end
+        local pc = nil
+        pcall(function() pc = FindFirstOf("PlayerController") end)
+        local targetName, dirName = DirectionResolver.PickDirectionalValue(entry.directionalSpells, pawn, pc)
+        if not targetName or targetName == "" then
+            return false
+        end
+        local targetEntry = state.SpellRegistry[tostring(targetName):lower()]
+        if not targetEntry or targetEntry == entry then
+            if debugLogFn then
+                debugLogFn("Directional spell [" .. tostring(entry.shortName) .. "] (" .. tostring(dirName) .. ") -> '" .. tostring(targetName) .. "' not found in SpellRegistry")
+            end
+            return false
+        end
+        if debugLogFn then
+            debugLogFn(string.format("Directional spell [%s] (%s) -> [%s]",
+                tostring(entry.shortName), tostring(dirName), tostring(targetEntry.shortName)))
+        end
+        state._DirectionalRouteDepth = depth + 1
+        local okRoute, res = pcall(CombatEngine.TriggerSpellEntryForPlayer,
+            config, state, pawn, targetEntry, debugLogFn, combatMagic, notifyIfLocked)
+        state._DirectionalRouteDepth = depth
+        return okRoute and res == true
     end
     local now = os.clock()
     local spKey = tostring(entry.shortName or entry.spellObj)

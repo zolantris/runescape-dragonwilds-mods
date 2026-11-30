@@ -4,6 +4,7 @@
 -- Decals, and Camera Shakes with full lifecycle cleanup and combo macro integration.
 
 local TimelineRunner = {}
+local DirectionResolver = require("direction_resolver")
 
 local TimelineInstanceCounter = 0
 local CachedUeClasses = {}
@@ -1521,23 +1522,38 @@ local function ExecuteCueOnGameThread(tlInst, cue, cueState, config, state, pawn
     local scaleSpeed = (tlInst.timeline.scaleWithSpeed ~= false) and (p.scaleWithSpeed ~= false)
 
     if cType == "anim" then
-        local assetLowCheck = tostring(cue.asset or ""):lower()
+        local effectiveAsset = cue.asset
+        if type(cue.directional) == "table" then
+            local pc = nil
+            pcall(function() pc = FindFirstOf("PlayerController") end)
+            local dirAsset, dirName = DirectionResolver.PickDirectionalValue(cue.directional, pawn, pc)
+            if dirAsset and dirAsset ~= "" then
+                effectiveAsset = dirAsset
+                cueState.resolvedDirection = dirName
+                cueState.resolvedAsset = dirAsset
+                if debugLogFn then
+                    debugLogFn(string.format("CustomSpell [%s] Cue #%d (anim): directional [%s] -> %s",
+                        tostring(tlInst.spellName), tonumber(cue.index) or 0, tostring(dirName), tostring(dirAsset)))
+                end
+            end
+        end
+        local assetLowCheck = tostring(effectiveAsset or ""):lower()
         local regMatch = state and state.SpellRegistry and state.SpellRegistry[assetLowCheck] or nil
         if assetLowCheck:find("^da_spell_") ~= nil or (regMatch and not regMatch.suppressBaseSpell and not regMatch.isCustomSpell) then
-            LogMismatchOnce(tlInst.spellName .. ":" .. tostring(cue.index) .. ":spelldata_in_anim:" .. tostring(cue.asset),
+            LogMismatchOnce(tlInst.spellName .. ":" .. tostring(cue.index) .. ":spelldata_in_anim:" .. tostring(effectiveAsset),
                 string.format("CustomSpell [%s] Cue #%d (anim): '%s' is a DominionSpellData asset, not an AnimMontage! Use \"baseSpell\": \"%s\" or a cue with \"type\": \"spell\" instead; skipping safely.",
-                    tlInst.spellName, cue.index, tostring(cue.asset), tostring(cue.asset)))
+                    tlInst.spellName, cue.index, tostring(effectiveAsset), tostring(effectiveAsset)))
             cueState.expectedDur = 0.0
             return
         end
-        local animObj, isMontage = ResolveAnimAsset(cue.asset, customSpells, safeGetNameFn)
+        local animObj, isMontage = ResolveAnimAsset(effectiveAsset, customSpells, safeGetNameFn)
         if not IsValidUObject(animObj) then
-            LogMismatchOnce(tlInst.spellName .. ":" .. tostring(cue.index) .. ":missing:" .. tostring(cue.asset),
-                string.format("CustomSpell [%s] Cue #%d (anim): asset '%s' not found; skipping safely.", tlInst.spellName, cue.index, tostring(cue.asset)))
+            LogMismatchOnce(tlInst.spellName .. ":" .. tostring(cue.index) .. ":missing:" .. tostring(effectiveAsset),
+                string.format("CustomSpell [%s] Cue #%d (anim): asset '%s' not found; skipping safely.", tlInst.spellName, cue.index, tostring(effectiveAsset)))
             cueState.expectedDur = 0.0
             return
         end
-        if not ValidateCueAssetType(animObj, "anim", tlInst.spellName, cue.index, cue.asset) then
+        if not ValidateCueAssetType(animObj, "anim", tlInst.spellName, cue.index, effectiveAsset) then
             cueState.expectedDur = 0.0
             return
         end
@@ -1545,7 +1561,7 @@ local function ExecuteCueOnGameThread(tlInst, cue, cueState, config, state, pawn
 
         local baseRate = tonumber(p.rate) or 1.0
         local effectiveRate = scaleSpeed and (baseRate * stageSpeed) or baseRate
-        local assetLow = tostring(cue.asset or ""):lower()
+        local assetLow = tostring(effectiveAsset or ""):lower()
         local isHeavyWeaponMont = assetLow:find("greatsword", 1, true) ~= nil or assetLow:find("godsword", 1, true) ~= nil or assetLow:find("special", 1, true) ~= nil
         if isHeavyWeaponMont and p.unsafeRate ~= "true" then
             -- Keep Greatsword/Special AnimNotifyState windows safe from notify-skipping

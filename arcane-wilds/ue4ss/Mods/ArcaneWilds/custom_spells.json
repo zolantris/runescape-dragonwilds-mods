@@ -453,6 +453,30 @@
           "rate": 1.0
         }
       ]
+    },
+    "SurgeDirectional": {
+      "enabled": true,
+      "displayName": "Surge Directional",
+      "description": "Directional surge dodge animation that selects Forward, Back, Right, or Left based on controller movement input, defaulting to Back when neutral or tied.",
+      "baseSpell": null,
+      "category": "Custom",
+      "speed": 1.0,
+      "timelineDuration": "auto",
+      "overlapPolicy": "replace",
+      "cues": [
+        {
+          "type": "anim",
+          "at": "@0.00",
+          "directional": {
+            "forward": "AM_PlayerM_Dodge_Surge_Fwd",
+            "back": "AM_PlayerM_Dodge_Surge_Bck",
+            "right": "AM_PlayerM_Dodge_Surge_Rt",
+            "left": "AM_PlayerM_Dodge_Surge_Lf",
+            "default": "back"
+          },
+          "rate": 1.0
+        }
+      ]
     }
   }
 }

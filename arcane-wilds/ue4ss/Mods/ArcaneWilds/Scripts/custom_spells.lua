@@ -6,6 +6,7 @@ local TimelineParser = require("timeline_parser")
 local ProgressionScaling = require("progression_scaling")
 local Json = require("json")
 local SchemaMigrator = require("schema_migrator")
+local DirectionResolver = require("direction_resolver")
 
 local CustomSpells = {}
 local ObjectLookupCache = {}
@@ -314,6 +315,11 @@ local function NormalizeJsonSpellDef(nameStr, raw, includeDisabled)
         def.jsonCues = raw.cues
     end
 
+    -- Optional directional spell routing ({ forward, back, right, left, default })
+    if type(raw.directionalSpells) == "table" then
+        def.directionalSpells = DirectionResolver.NormalizeDirectionalMap(raw.directionalSpells)
+    end
+
     -- Legacy/flat spell presentation & hitbox properties
     if raw.vfx ~= nil and Trim(tostring(raw.vfx)) ~= "" then def.vfx = Trim(tostring(raw.vfx)) end
     if raw.sfx ~= nil and Trim(tostring(raw.sfx)) ~= "" then def.sfx = Trim(tostring(raw.sfx)) end
@@ -350,6 +356,7 @@ local function NormalizeJsonSpellDef(nameStr, raw, includeDisabled)
     -- custom cues or custom presentation/hitbox fields, suppress the native base spell automatically.
     if def.baseSpell == nil and def.suppressBaseSpell == nil then
         local hasCustomBody = (def.jsonCues ~= nil and #def.jsonCues > 0)
+            or (def.directionalSpells ~= nil)
             or (def.montage ~= nil)
             or (def.spawnActor ~= nil)
             or (def.spinHitbox == true)
@@ -741,8 +748,9 @@ function CustomSpells.BuildCustomRegistryEntries(defs, spellRegistry, spellChain
         end
 
         local hasTimelineCues = (timeline ~= nil and timeline.cues ~= nil and #timeline.cues > 0)
-        local hasActorOrEffect = hasTimelineCues or (def.spawnActor and def.spawnActor ~= "") or (def.vfx and def.vfx ~= "") or (def.sfx and def.sfx ~= "") or (def.impactDamageMin ~= nil)
-        if (resolvedBaseSpellObj and resolvedBaseSpellObj:IsValid()) or (montObj and montObj:IsValid()) or hasTimelineCues or (def.suppressBaseSpell and hasActorOrEffect) then
+        local hasDirectionalSpells = (def.directionalSpells ~= nil)
+        local hasActorOrEffect = hasTimelineCues or hasDirectionalSpells or (def.spawnActor and def.spawnActor ~= "") or (def.vfx and def.vfx ~= "") or (def.sfx and def.sfx ~= "") or (def.impactDamageMin ~= nil)
+        if (resolvedBaseSpellObj and resolvedBaseSpellObj:IsValid()) or (montObj and montObj:IsValid()) or hasTimelineCues or hasDirectionalSpells or (def.suppressBaseSpell and hasActorOrEffect) then
             if (not resolvedBaseSpellObj or not resolvedBaseSpellObj:IsValid()) and def.suppressBaseSpell then
                 -- Never pull a DominionSpellData asset (e.g. DA_Spell_Primary_Water_Wand_03) when BaseSpell=none.
                 -- Use montObj if available, or fall back to First PlayerController / Character / StaticFindObject
@@ -808,6 +816,7 @@ function CustomSpells.BuildCustomRegistryEntries(defs, spellRegistry, spellChain
                 categoryTag = effectiveCategory,
                 stepIndex = baseEntry and baseEntry.stepIndex or 0,
                 shortName = def.name,
+                directionalSpells = def.directionalSpells,
                 fullName = resolvedFull,
                 montageName = effectiveMontageName,
                 isSmash = (baseEntry and baseEntry.isSmash) or false,

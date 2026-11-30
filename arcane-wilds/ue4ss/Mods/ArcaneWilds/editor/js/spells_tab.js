@@ -919,9 +919,30 @@ export class SpellsTab {
       }));
     } else if (t === "anim" || t === "weaponAnim" || t === "targetAnim") {
       grid.appendChild(this.makeAssetField("Montage Asset (Detected)", cue.asset || "", () => this.catalogStore.getMontageOptions(), (v) => {
-        cue.asset = v;
+        if (!v || v.trim() === "") delete cue.asset;
+        else cue.asset = v;
         this.onDirty();
       }));
+      if (t === "anim") {
+        const updateDir = (key, val) => {
+          if (!cue.directional) cue.directional = {};
+          if (!val || val.trim() === "") delete cue.directional[key];
+          else cue.directional[key] = val.trim();
+          const hasAny = ["forward", "back", "right", "left"].some((d) => cue.directional[d]);
+          if (!hasAny) delete cue.directional;
+          this.onDirty();
+        };
+        const dir = cue.directional || {};
+        grid.appendChild(this.makeAssetField("Directional Forward", dir.forward || "", () => this.catalogStore.getMontageOptions(), (v) => updateDir("forward", v)));
+        grid.appendChild(this.makeAssetField("Directional Back", dir.back || "", () => this.catalogStore.getMontageOptions(), (v) => updateDir("back", v)));
+        grid.appendChild(this.makeAssetField("Directional Right", dir.right || "", () => this.catalogStore.getMontageOptions(), (v) => updateDir("right", v)));
+        grid.appendChild(this.makeAssetField("Directional Left", dir.left || "", () => this.catalogStore.getMontageOptions(), (v) => updateDir("left", v)));
+        grid.appendChild(makeSelectField("Directional Default", dir.default || "back", ["back", "forward", "right", "left"], (v) => {
+          if (!cue.directional) return;
+          cue.directional.default = v;
+          this.onDirty();
+        }));
+      }
     } else if (t === "actor" || t === "decal" || t === "shake") {
       grid.appendChild(makeTextField("Asset Path / Name", cue.asset || "", (v) => {
         cue.asset = v;

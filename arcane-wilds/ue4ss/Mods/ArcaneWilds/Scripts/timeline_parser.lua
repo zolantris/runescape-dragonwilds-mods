@@ -3,6 +3,7 @@
 -- custom_spells.txt timeline definitions supporting simultaneous (&/@/+) and synchronous (>) cues.
 
 local TimelineParser = {}
+local DirectionResolver = require("direction_resolver")
 
 local function Trim(s)
     if s == nil then return "" end
@@ -845,10 +846,23 @@ function TimelineParser.ParseJsonCue(cueObj)
         end
     end
 
+    local directional = nil
+    if type(cueObj.directional) == "table" then
+        directional = DirectionResolver.NormalizeDirectionalMap(cueObj.directional)
+        if directional then
+            params.directional = directional
+            if not asset then
+                local defKey = DirectionResolver.NormalizeDirectionName(directional.default) or "back"
+                asset = directional[defKey] or directional.back or directional.forward or directional.right or directional.left
+            end
+        end
+    end
+
     local cue = {
         type = resolvedType,
         timing = timing,
         asset = asset,
+        directional = directional,
         id = params.id,
         idLower = params.idLower,
         params = params

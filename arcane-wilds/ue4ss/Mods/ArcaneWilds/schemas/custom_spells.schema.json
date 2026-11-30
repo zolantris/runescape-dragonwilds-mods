@@ -143,6 +143,18 @@
         }
       ]
     },
+    "DirectionalMap": {
+      "type": "object",
+      "description": "Maps controller movement direction (forward, back, right, left) to an animation montage or spell name, with an optional default direction or fallback value.",
+      "properties": {
+        "forward": { "type": "string" },
+        "back": { "type": "string" },
+        "right": { "type": "string" },
+        "left": { "type": "string" },
+        "default": { "type": "string", "default": "back" }
+      },
+      "additionalProperties": false
+    },
     "TimelineCue": {
       "type": "object",
       "required": ["type"],
@@ -296,6 +308,10 @@
           "type": "object",
           "description": "Map of Niagara vector user parameter names to Vec3 values.",
           "additionalProperties": { "$ref": "#/definitions/Vec3" }
+        },
+        "directional": {
+          "$ref": "#/definitions/DirectionalMap",
+          "description": "For anim cues: maps controller movement direction (forward, back, right, left) to AnimMontage assets with a default fallback."
         }
       },
       "allOf": [
@@ -309,7 +325,16 @@
           }
         },
         {
-          "if": { "properties": { "type": { "enum": ["vfx", "sfx", "anim", "weaponAnim", "targetAnim", "spell", "actor", "decal", "shake"] } } },
+          "if": { "properties": { "type": { "const": "anim" } } },
+          "then": {
+            "anyOf": [
+              { "required": ["asset"] },
+              { "required": ["directional"] }
+            ]
+          }
+        },
+        {
+          "if": { "properties": { "type": { "enum": ["vfx", "sfx", "weaponAnim", "targetAnim", "spell", "actor", "decal", "shake"] } } },
           "then": {
             "required": ["asset"]
           }
@@ -468,6 +493,10 @@
           "items": {
             "$ref": "#/definitions/TimelineCue"
           }
+        },
+        "directionalSpells": {
+          "$ref": "#/definitions/DirectionalMap",
+          "description": "Optional directional spell router: maps controller movement direction (forward, back, right, left) to spell IDs/names to cast, with a default fallback."
         },
         "spawnActor": { "type": "string", "description": "Legacy flat field: Blueprint/Actor class to spawn." },
         "allowUnsafeSpawn": { "type": "boolean" },
