@@ -855,14 +855,10 @@ export class SpellsTab {
       this.onDirty();
     }));
 
-    progGrid.appendChild(makeSelectField("Damage Scaling", def.damageScaling || "", DAMAGE_SCALING_MODES, (v) => {
-      if (!v) delete def.damageScaling;
-      else def.damageScaling = v;
-      this.onDirty();
-    }));
-
-    progGrid.appendChild(makeCheckboxField("Scale With Staff", def.scaleWithStaff !== false, (checked) => {
-      def.scaleWithStaff = checked;
+    const effectiveScaling = def.damageScaling || (def.scaleWithStaff === false ? "none" : "full");
+    progGrid.appendChild(makeSelectField("Damage Scaling", effectiveScaling, ["full", "staff", "magic", "none"], (v) => {
+      def.damageScaling = v;
+      def.scaleWithStaff = (v === "full" || v === "staff");
       this.onDirty();
     }));
 
@@ -887,7 +883,48 @@ export class SpellsTab {
       this.onDirty();
     }, true));
 
+    const balancePreview = document.createElement("div");
+    balancePreview.className = "weapon-balance-pill";
+    const updateBalancePreview = () => {
+      const sDmg = def.staffDamageMultiplier ?? 1.0;
+      const wDmg = def.wandDamageMultiplier ?? 0.75;
+      const sSpd = def.staffSpeedMultiplier ?? 1.0;
+      const wSpd = def.wandSpeedMultiplier ?? 1.0;
+      const wLabel = def.wandDamageMultiplier !== undefined ? `${Number(wDmg).toFixed(2)}x` : `${Number(wDmg).toFixed(2)}x (global)`;
+      balancePreview.innerHTML = `<span><strong>Staff:</strong> ${Number(sDmg).toFixed(2)}x dmg · ${Number(sSpd).toFixed(2)}x speed</span><span class="weapon-balance-sep">|</span><span><strong>Wand:</strong> ${wLabel} dmg · ${Number(wSpd).toFixed(2)}x speed</span>`;
+    };
+
+    progGrid.appendChild(makeNumberField("Staff Damage Mult", def.staffDamageMultiplier ?? "", 0.05, 0.05, (v) => {
+      if (v === null) delete def.staffDamageMultiplier;
+      else def.staffDamageMultiplier = v;
+      updateBalancePreview();
+      this.onDirty();
+    }, true));
+
+    progGrid.appendChild(makeNumberField("Wand Damage Mult", def.wandDamageMultiplier ?? "", 0.05, 0.05, (v) => {
+      if (v === null) delete def.wandDamageMultiplier;
+      else def.wandDamageMultiplier = v;
+      updateBalancePreview();
+      this.onDirty();
+    }, true));
+
+    progGrid.appendChild(makeNumberField("Staff Speed Mult", def.staffSpeedMultiplier ?? "", 0.1, 0.05, (v) => {
+      if (v === null) delete def.staffSpeedMultiplier;
+      else def.staffSpeedMultiplier = v;
+      updateBalancePreview();
+      this.onDirty();
+    }, true));
+
+    progGrid.appendChild(makeNumberField("Wand Speed Mult", def.wandSpeedMultiplier ?? "", 0.1, 0.05, (v) => {
+      if (v === null) delete def.wandSpeedMultiplier;
+      else def.wandSpeedMultiplier = v;
+      updateBalancePreview();
+      this.onDirty();
+    }, true));
+
     progCard.appendChild(progGrid);
+    updateBalancePreview();
+    progCard.appendChild(balancePreview);
     formHost.appendChild(progCard);
 
     // Section 3: Spell Combo Timeline (only shown for Combo / Multi-Step Timeline spells)
@@ -928,7 +965,7 @@ export class SpellsTab {
       cueGuide.innerHTML = `
         <summary>What do the cue types &amp; timings mean?</summary>
         <div class="cue-guide-grid">
-          <div><code>spell</code> — Casts a built-in game spell (e.g. <em>DA_Spell_Primary_Air_04</em>).</div>
+          <div><code>spell</code> — Casts a built-in game spell (e.g. <em>DA_Spell_Primary_Air_04</em>). Enable <strong>Track Impact</strong> to trigger follow-up cues when its projectile hits.</div>
           <div><code>custom_spell</code> — Invokes another one of your custom spells (loops are blocked automatically).</div>
           <div><code>vfx</code> — Plays a visual effect (particles, lightning, fire, explosions).</div>
           <div><code>sfx</code> — Plays a sound effect.</div>
@@ -946,6 +983,9 @@ export class SpellsTab {
           <code>@0.00</code> exact seconds from cast start ·
           <code>&gt;id</code> wait until cue <em>id</em> finishes/impacts ·
           <code>&amp;id+0.1</code> run at the same time as cue <em>id</em> (with optional delay).
+          <br>
+          <strong>Impact Chaining:</strong>
+          Give a <code>spell</code> cue an ID (e.g. <code>proj</code>) and enable <strong>Track Impact</strong>, then set later <code>hit</code>, <code>vfx</code>, <code>sfx</code>, <code>targetAnim</code>, <code>decal</code>, <code>actor</code>, <code>shake</code>, or <code>chainstrike</code> cues to <code>At: &gt;proj</code> and <code>Target: impact</code>.
         </div>
       `;
       cuesCard.appendChild(cueGuide);

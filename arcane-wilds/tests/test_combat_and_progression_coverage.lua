@@ -1538,4 +1538,57 @@ T.Suite("combat_engine coverage", function()
         CombatEngine.AdvanceLockedMacro({}, state, pawn, cm, logFn)
         T.AssertNil(state.ActiveMacro)
     end)
+
+    T.Test("WandDamageMultiplier defaults to 0.75 vs Staff 1.0 and supports per-spell overrides", function()
+        Mock.Reset()
+        ProgressionScaling.ClearCache()
+
+        WithUserdataMocks(function()
+            local function makeWeaponPawn(weaponPath, tier)
+                local heldData = MakeUObj(weaponPath, {
+                    AmmoType = 5,
+                    Tier = tier,
+                    DamageMultiplier = 1.0,
+                    AdditionalDamageMultiplier = 0.0
+                })
+                local eqComp = MakeUObj("PlayerEquipmentComponent /Game/Eq.Eq", {
+                    GetHeldEquipmentDataRight = function() return heldData end
+                })
+                return MakeUObj("DominionPlayerCharacter /Game/Pawn.Pawn", {
+                    GetPlayerEquipmentComponent = function() return eqComp end
+                })
+            end
+
+            local staffPawn = makeWeaponPawn("HeldEquipmentData /Game/ITEM_Staff_T3.ITEM_Staff_T3", 3)
+            local wandPawn  = makeWeaponPawn("HeldEquipmentData /Game/ITEM_Wand_T3.ITEM_Wand_T3", 3)
+
+            local entryDefault = { customDef = { damageScaling = "staff", staffBaselineTier = 1, staffTierStep = 0.30 } }
+            local staffMult, staffBd = ProgressionScaling.ComputeDamageMultiplier({}, nil, staffPawn, entryDefault)
+            local wandMult, wandBd   = ProgressionScaling.ComputeDamageMultiplier({}, nil, wandPawn, entryDefault)
+
+            -- T3 staff = 1.0 + (3-1)*0.30 = 1.60; T3 wand = 1.60 * 0.75 = 1.20
+            T.AssertNear(staffMult, 1.60, 0.001)
+            T.AssertNear(wandMult, 1.20, 0.001)
+            T.AssertFalse(staffBd.isWand)
+            T.AssertTrue(wandBd.isWand)
+            T.AssertNear(wandBd.weaponTypeMult, 0.75, 0.001)
+
+            -- Global config.WandDamageMultiplier override
+            local wandCustomGlobal = ProgressionScaling.ComputeDamageMultiplier({ WandDamageMultiplier = 0.60 }, nil, wandPawn, entryDefault)
+            T.AssertNear(wandCustomGlobal, 1.60 * 0.60, 0.001)
+
+            -- Per-spell staffDamageMultiplier & wandDamageMultiplier overrides
+            local entryOverride = {
+                customDef = {
+                    damageScaling = "staff",
+                    staffBaselineTier = 1,
+                    staffTierStep = 0.30,
+                    staffDamageMultiplier = 1.25,
+                    wandDamageMultiplier = 0.50
+                }
+            }
+            T.AssertNear(ProgressionScaling.ComputeDamageMultiplier({}, nil, staffPawn, entryOverride), 1.60 * 1.25, 0.001)
+            T.AssertNear(ProgressionScaling.ComputeDamageMultiplier({}, nil, wandPawn, entryOverride), 1.60 * 0.50, 0.001)
+        end)
+    end)
 end)

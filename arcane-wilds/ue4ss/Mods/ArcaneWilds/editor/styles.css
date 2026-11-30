@@ -1021,3 +1021,22 @@ code {
   border-top: 1px solid rgba(255, 255, 255, 0.08);
   line-height: 1.5;
 }
+
+/* Weapon Balance (Staff vs Wand) Preview Pill */
+.weapon-balance-pill {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-top: 10px;
+  padding: 6px 10px;
+  border-radius: 6px;
+  background: rgba(59, 130, 246, 0.08);
+  border: 1px solid rgba(59, 130, 246, 0.22);
+  font-size: 12px;
+  color: #cbd5e1;
+}
+
+.weapon-balance-sep {
+  color: #64748b;
+}
