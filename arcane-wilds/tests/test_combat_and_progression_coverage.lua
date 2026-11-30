@@ -780,7 +780,90 @@ T.Suite("equipment_runes coverage", function()
         Mock.RegisterClassInstance("MagicAmmoData", rune)
         local entryByCat = { shortName = "FireBolt", categoryTag = "Fire_Wand" }
         T.AssertTrue(EquipmentRunes.ConsumeRunesForSpellEntry({ ConsumeRunesOnSwappedCasts = true }, state, pawn, entryByCat, logFn))
-        T.AssertContains(logs[#logs], "Swapped element rune consume")
+        T.AssertContains(logs[#logs], "Rune/Cost consume [FireBolt]: ITEM_Rune_Fire x1 -> true")
+    end)
+
+    T.Test("Native RemoveItemByData, GetNumItemsByData, loadout+inventory split, lazy runeCost, and pre-cast guard", function()
+        Mock.Reset()
+        local fireRune = Mock.MakeUObject("MagicAmmoData /Game/ITEM_Rune_Fire.ITEM_Rune_Fire")
+        Mock.RegisterClassInstance("MagicAmmoData", fireRune)
+
+        -- Player has 1 Fire Rune in Loadout (MagicAmmo1) and 2 in main Inventory
+        local loadoutCount = 1
+        local invCount = 2
+        local loadoutRemoved = 0
+        local invRemoved = 0
+
+        local loadout = Mock.MakeUObject("LoadoutComponent /Game/Loadout.Loadout", {
+            GetNumItemsByData = function(_, item)
+                return (item == fireRune) and loadoutCount or 0
+            end,
+            RemoveItemByData = function(_, item, qty)
+                if item == fireRune and loadoutCount >= qty then
+                    loadoutCount = loadoutCount - qty
+                    loadoutRemoved = loadoutRemoved + qty
+                    return true
+                end
+                return false
+            end
+        })
+        local mainInv = Mock.MakeUObject("InventoryComponent /Game/Inv.Inv", {
+            GetNumItemsByData = function(_, item)
+                return (item == fireRune) and invCount or 0
+            end,
+            RemoveItemByData = function(_, item, qty)
+                if item == fireRune and invCount >= qty then
+                    invCount = invCount - qty
+                    invRemoved = invRemoved + qty
+                    return true
+                end
+                return false
+            end
+        })
+        local pc = Mock.MakeUObject("DominionPlayerController /Game/PC.PC", {
+            GetLoadout = function() return loadout end,
+            GetInventory = function() return mainInv end
+        })
+        local pawn = Mock.MakeUObject("DominionPlayerCharacter /Game/Pawn.Pawn", {
+            Controller = pc
+        })
+
+        -- Total count across loadout + inventory = 3
+        T.AssertEq(EquipmentRunes.GetItemCountFromInventory(pawn, fireRune), 3)
+
+        -- Custom spell entry with lazy runeCost/runeCount (costItems empty at build time)
+        local state = MakeState()
+        local logs = {}
+        local logFn = function(m) table.insert(logs, m) end
+        local cfg = { ConsumeRunesOnSwappedCasts = true }
+
+        local entryNeed4 = { shortName = "BigFire", runeCost = "fire", runeCount = 4 }
+        T.AssertFalse(EquipmentRunes.HasSufficientRunesForSpellEntry(cfg, state, pawn, entryNeed4, logFn))
+        T.AssertContains(logs[#logs], "Insufficient runes for [BigFire]: need ITEM_Rune_Fire x4, have 3")
+
+        local entryNeed3 = { shortName = "FireTri", runeCost = "fire", runeCount = 3 }
+        T.AssertTrue(EquipmentRunes.HasSufficientRunesForSpellEntry(cfg, state, pawn, entryNeed3, logFn))
+        T.AssertTrue(EquipmentRunes.ConsumeRunesForSpellEntry(cfg, state, pawn, entryNeed3, logFn))
+        T.AssertEq(loadoutRemoved, 1)
+        T.AssertEq(invRemoved, 2)
+        T.AssertEq(EquipmentRunes.GetItemCountFromInventory(pawn, fireRune), 0)
+
+        -- Now 0 runes remain: TriggerSpellEntry must block the cast before firing
+        local fired = false
+        local bpLib = Mock.MakeUObject("BPLib", {
+            TriggerModularAbilityForPlayer = function() fired = true end
+        })
+        Mock.RegisterPath("/Script/Dominion.Default__DominionRuntimeBlueprintLibrary", bpLib)
+        local spellObj = Mock.MakeUObject("DominionSpellData /Game/DA_Fire.DA_Fire")
+        local castEntry = {
+            shortName = "FireTri",
+            spellObj = spellObj,
+            runeCost = "fire",
+            runeCount = 1
+        }
+        local okCast = CombatEngine.TriggerSpellEntryForPlayer(cfg, state, pawn, castEntry, logFn, nil)
+        T.AssertFalse(okCast)
+        T.AssertFalse(fired)
     end)
 
     T.Test("EnsureEquipmentDelegates and InstallEquipmentSwapHooks register and invoke swap callbacks", function()

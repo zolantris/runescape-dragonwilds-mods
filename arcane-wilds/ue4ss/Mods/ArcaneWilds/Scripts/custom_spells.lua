@@ -812,6 +812,8 @@ function CustomSpells.BuildCustomRegistryEntries(defs, spellRegistry, spellChain
                 spellObj = resolvedBaseSpellObj,
                 montageObj = effectiveMontage,
                 costItems = mergedCosts,
+                runeCost = def.runeCost,
+                runeCount = def.runeCount,
                 prevSpellObj = baseEntry and baseEntry.prevSpellObj or nil,
                 categoryTag = effectiveCategory,
                 stepIndex = baseEntry and baseEntry.stepIndex or 0,

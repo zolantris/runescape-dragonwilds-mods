@@ -662,7 +662,7 @@ local function BindWebEditorHotkey()
             RegisterKeyBind(keyEnum, { ModifierKey.SHIFT }, function()
                 if State.BoundEditorKey ~= boundKey then return end
                 if Config.EnableWebEditorHotkey ~= false then
-                    LaunchWebEditor()
+                    ExecuteInGameThread(function() LaunchWebEditor() end)
                 end
             end)
         end)
@@ -965,6 +965,16 @@ local function RunMainGameThreadTick()
             State._ObservedSpellActor = nil
             State._ObservedSpellActorSince = 0
         end
+        return
+    end
+    local isPaused = false
+    pcall(function()
+        if pc.IsPaused then
+            isPaused = (pc:IsPaused() == true)
+        end
+    end)
+    if isPaused then
+        InputBlocker.Clear(State, Log, DebugLog)
         return
     end
     PollHotkeyListener(pc)

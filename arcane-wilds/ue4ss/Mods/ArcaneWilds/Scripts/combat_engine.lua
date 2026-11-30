@@ -433,7 +433,7 @@ function CombatEngine.EnforceCastingLockoutGuard(config, state, pawn, combatMagi
         and ((curTime - tonumber(state.LastForcedMontageStartedTime)) >= timeoutSec)
 
     local actorTimedOut = false
-    if curActor ~= nil then
+    if curActor ~= nil and (hasMagicWeapon or hasModCastState) then
         if state._ObservedSpellActor == curActor then
             local since = tonumber(state._ObservedSpellActorSince) or curTime
             if (curTime - since) >= timeoutSec then
@@ -784,6 +784,10 @@ function CombatEngine.TriggerSpellEntryForPlayer(config, state, pawn, entry, deb
         and (tonumber(config and config.SpecialCastCooldownSec) or 1.50)
         or (isParallelTimeline and 0.12 or 0.35)
     if state._LastTriggeredSpellPtr == spKey and (now - (state._LastTriggeredSpellPtrTime or 0)) < minGap then
+        return false
+    end
+
+    if not EquipmentRunes.HasSufficientRunesForSpellEntry(config, state, pawn, entry, debugLogFn) then
         return false
     end
 
