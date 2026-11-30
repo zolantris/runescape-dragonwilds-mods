@@ -1095,7 +1095,7 @@ function createDefaultCue(type) {
     case "anim":
     case "weaponAnim":
     case "targetAnim":
-      return { type, at: "@0.00", asset: "AM_Spell_Primary_Air_01", rate: 1.2, slot: "FullBody" };
+      return { type, at: "@0.00", asset: "AM_Spell_Primary_Air_01", rate: 1.0, slot: "FullBody" };
     default:
       return { type, at: "@0.00", asset: "" };
   }

@@ -197,8 +197,8 @@
             "left": "AM_PlayerM_Dodge_Surge_Lf",
             "default": "back"
           },
-          "rate": 5,
-          "slot": "FullBody"
+          "rate": 1,
+          "slot": "auto"
         },
         {
           "type": "sfx",

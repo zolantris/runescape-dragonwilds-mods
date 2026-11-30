@@ -119,6 +119,8 @@ T.Suite("custom_spells + timeline_parser", function()
         T.AssertEq(adfTl.cues[1].directional.back, "AM_PlayerM_Dodge_Surge_Bck")
         T.AssertEq(adfTl.cues[1].directional.right, "AM_PlayerM_Dodge_Surge_Rt")
         T.AssertEq(adfTl.cues[1].directional.left, "AM_PlayerM_Dodge_Surge_Lf")
+        T.AssertNear(adfTl.cues[1].params.rate, 1.0)
+        T.AssertEq(adfTl.cues[1].params.slot, "auto")
         T.AssertEq(adfTl.cues[2].type, "sfx")
         T.AssertEq(adfTl.cues[3].type, "vfx")
 

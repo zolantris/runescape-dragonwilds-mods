@@ -206,7 +206,7 @@
             { "type": "string", "enum": ["auto"] }
           ]
         },
-        "rate": { "type": "number", "minimum": 0.1, "description": "Animation playback rate multiplier." },
+        "rate": { "type": "number", "minimum": 0.1, "default": 1.0, "description": "Animation playback rate multiplier (defaults to 1.0)." },
         "start": { "type": "number", "minimum": 0, "description": "Start time offset in seconds for Anim/SFX." },
         "slot": {
           "type": "string",
