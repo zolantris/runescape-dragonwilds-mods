@@ -179,6 +179,13 @@ function Get-MinidumpSummary {
         else {
             [void]$out.AppendLine('ExceptionStream not found in minidump.')
         }
+        $modDlls = @($modules | Where-Object { $_.Name -match '(?i)\\ue4ss\\Mods\\[^\\]+\\dlls\\[^\\]+\.dll$' } |
+            ForEach-Object {
+                if ($_.Name -match '(?i)\\ue4ss\\Mods\\([^\\]+)\\') { $Matches[1] } else { [System.IO.Path]::GetFileNameWithoutExtension($_.Name) }
+            } | Sort-Object -Unique)
+        if ($modDlls.Count -gt 0) {
+            [void]$out.AppendLine(("Loaded Mod DLLs  : ({0}) {1}" -f $modDlls.Count, ($modDlls -join ', ')))
+        }
         return $out.ToString().TrimEnd()
     }
     finally {
@@ -264,6 +271,17 @@ if ($null -ne $resolvedDumpFile) {
     [void]$sb.AppendLine('--- UE4SS Minidump Exception Summary ---')
     [void]$sb.AppendLine((Get-MinidumpSummary -DumpPath $resolvedDumpFile.FullName))
     [void]$sb.AppendLine('')
+
+    # Include sibling Relic Mod Manager crash report if present (contains in-memory Lua errors & call path)
+    $relicReportPath = Join-Path $resolvedDumpFile.DirectoryName ($resolvedDumpFile.BaseName + '-RelicCrashReport.txt')
+    if (Test-Path -LiteralPath $relicReportPath -PathType Leaf) {
+        [void]$sb.AppendLine('--- Relic Mod Manager Crash Report ---')
+        $relicText = Get-Content -LiteralPath $relicReportPath -Raw -Encoding UTF8 -ErrorAction SilentlyContinue
+        if ($relicText) {
+            [void]$sb.AppendLine($relicText.Trim())
+        }
+        [void]$sb.AppendLine('')
+    }
 }
 else {
     # 2b. Parse CrashContext.runtime-xml
