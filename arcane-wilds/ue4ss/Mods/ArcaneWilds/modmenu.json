@@ -273,8 +273,8 @@
       "key": "UnlockUtilitySpells",
       "type": "toggle",
       "label": "Unlock Utility Magic Movement",
-      "description": "Experimental: unlock movement on utility perk spells (USD_*).",
-      "default": false
+      "description": "Allow moving freely while casting utility spells (USD_*).",
+      "default": true
     },
     {
       "key": "KeepGroundSmashAnchored",

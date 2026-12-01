@@ -816,7 +816,7 @@ local function TryTriggerSpecialAbility(pawn, spellObj, debugLogFn)
     return triggered
 end
 
-function CombatEngine.PrepareUtilitySpellForPlayer(pawn, entry, debugLogFn)
+function CombatEngine.PrepareUtilitySpellForPlayer(pawn, entry, debugLogFn, config)
     if not pawn or not pawn:IsValid() or not entry or not entry.isUtilitySpell then
         return false
     end
@@ -832,14 +832,20 @@ function CombatEngine.PrepareUtilitySpellForPlayer(pawn, entry, debugLogFn)
     if not utilComp or not utilComp:IsValid() then
         pcall(function() utilComp = pawn.PlayerUtilityMagicComponent end)
     end
-    if utilComp and utilComp:IsValid() and utilComp.Server_NotifyPreparingSpell then
-        local ok = pcall(function()
-            utilComp:Server_NotifyPreparingSpell(entry.spellObj)
-        end)
-        if ok and debugLogFn then
-            debugLogFn("Prepared utility spell via PlayerUtilityMagicComponent: " .. tostring(entry.shortName))
+    if utilComp and utilComp:IsValid() then
+        if not config or config.UnlockUtilitySpells ~= false then
+            pcall(function() utilComp.bShouldBlockMovement = false end)
+            pcall(function() utilComp.MaxMovementSpeedDuringMontage = (config and tonumber(config.MaxMoveSpeed)) or 600.0 end)
         end
-        return ok
+        if utilComp.Server_NotifyPreparingSpell then
+            local ok = pcall(function()
+                utilComp:Server_NotifyPreparingSpell(entry.spellObj)
+            end)
+            if ok and debugLogFn then
+                debugLogFn("Prepared utility spell via PlayerUtilityMagicComponent: " .. tostring(entry.shortName))
+            end
+            return ok
+        end
     end
     return false
 end
@@ -962,7 +968,7 @@ function CombatEngine.TriggerSpellEntryForPlayer(config, state, pawn, entry, deb
             pcall(function()
                 if pawn and pawn:IsValid() and bpLib and bpLib:IsValid() and entry.spellObj and entry.spellObj:IsValid() then
                     if entry.isUtilitySpell then
-                        CombatEngine.PrepareUtilitySpellForPlayer(pawn, entry, debugLogFn)
+                        CombatEngine.PrepareUtilitySpellForPlayer(pawn, entry, debugLogFn, config)
                     end
                     bpLib:TriggerModularAbilityForPlayer(pawn, entry.spellObj)
                 end

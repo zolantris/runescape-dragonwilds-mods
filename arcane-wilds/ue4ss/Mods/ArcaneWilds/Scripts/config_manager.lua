@@ -256,7 +256,7 @@ function ConfigManager.CreateDefaultConfig()
         UnlockWater = true,
         UnlockEarth = true,
         UnlockModdedCombat = true,
-        UnlockUtilitySpells = false,
+        UnlockUtilitySpells = true,
         KeepGroundSmashAnchored = false,
         EnableFinisherSpeedClamp = true,
         FixAir4thVerticalAim = true,
@@ -1234,7 +1234,7 @@ function ConfigManager.LoadConfigFile(paths, config, state, logFn, forceRebuildM
                 elseif k == "UnlockWater" then config.UnlockWater = ConfigManager.ParseBool(v, true)
                 elseif k == "UnlockEarth" then config.UnlockEarth = ConfigManager.ParseBool(v, true)
                 elseif k == "UnlockModdedCombat" then config.UnlockModdedCombat = ConfigManager.ParseBool(v, true)
-                elseif k == "UnlockUtilitySpells" then config.UnlockUtilitySpells = ConfigManager.ParseBool(v, false)
+                elseif k == "UnlockUtilitySpells" then config.UnlockUtilitySpells = ConfigManager.ParseBool(v, true)
                 elseif k == "KeepGroundSmashAnchored" then config.KeepGroundSmashAnchored = ConfigManager.ParseBool(v, false)
                 elseif k == "EnableFinisherSpeedClamp" then config.EnableFinisherSpeedClamp = ConfigManager.ParseBool(v, true)
                 elseif k == "FixAir4thVerticalAim" then config.FixAir4thVerticalAim = ConfigManager.ParseBool(v, true)

@@ -422,6 +422,8 @@ T.Suite("custom_spells + timeline_parser", function()
         local CombatEngine = require("combat_engine")
         local prepared = {}
         local utilComp = Mock.MakeUObject("PlayerUtilityMagicComponent /Game/Test.UtilMagic", {
+            bShouldBlockMovement = true,
+            MaxMovementSpeedDuringMontage = 0.0,
             Server_NotifyPreparingSpell = function(_, sp) table.insert(prepared, sp) end,
         })
         local pawn = Mock.MakeUObject("DominionPlayerCharacter /Game/Test.PlayerPawn", {
@@ -430,9 +432,11 @@ T.Suite("custom_spells + timeline_parser", function()
         local utilSpell = Mock.MakeUObject("UtilitySpellData /Game/Spells/USD_Rocksplosion.USD_Rocksplosion")
         local combatSpell = Mock.MakeUObject("DominionSpellData /Game/Spells/DA_Spell_Primary_Fire_01.DA_Spell_Primary_Fire_01")
 
-        T.AssertTrue(CombatEngine.PrepareUtilitySpellForPlayer(pawn, { shortName = "USD_Rocksplosion", spellObj = utilSpell, isUtilitySpell = true }))
+        T.AssertTrue(CombatEngine.PrepareUtilitySpellForPlayer(pawn, { shortName = "USD_Rocksplosion", spellObj = utilSpell, isUtilitySpell = true }, nil, { UnlockUtilitySpells = true, MaxMoveSpeed = 600.0 }))
         T.AssertEq(#prepared, 1)
         T.AssertEq(prepared[1], utilSpell)
+        T.AssertFalse(utilComp.bShouldBlockMovement, "utility movement lock should be cleared")
+        T.AssertNear(utilComp.MaxMovementSpeedDuringMontage, 600.0, 1e-6)
 
         -- Non-utility spells must not trigger utility preparation
         T.AssertFalse(CombatEngine.PrepareUtilitySpellForPlayer(pawn, { shortName = "DA_Spell_Primary_Fire_01", spellObj = combatSpell, isUtilitySpell = false }))
