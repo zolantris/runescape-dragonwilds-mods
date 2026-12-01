@@ -1545,11 +1545,14 @@ local function ApplySpellCueMontageRate(pawn, effectiveRate)
     return applied
 end
 
--- Resolve per-cue playback rate, preferring optional staffRate / wandRate for the equipped weapon.
+-- Resolve per-cue playback rate:
+--   Staff equipped: rate * staffRate (if staffRate > 0)
+--   Wand equipped:  rate * wandRate  (if wandRate > 0)
+--   Other/unknown:  rate
 function TimelineRunner.ResolveCueRate(p, state, defaultRate)
-    local fallback = tonumber(p and p.rate) or tonumber(defaultRate) or 1.0
+    local base = tonumber(p and p.rate) or tonumber(defaultRate) or 1.0
     if not p or not state or state.HasMagicWeaponEquipped ~= true then
-        return fallback
+        return base
     end
     local suffix = (state.LastKnownWeaponSuffix or ""):lower()
     local name = (state.LastKnownWeaponName or ""):lower()
@@ -1557,16 +1560,16 @@ function TimelineRunner.ResolveCueRate(p, state, defaultRate)
     local isWand = suffix:find("wand", 1, true) ~= nil
         or name:find("wand", 1, true) ~= nil
         or equipped:find("_wand$", 1) ~= nil
-    local override = nil
+    local mult = nil
     if isWand then
-        override = tonumber(p.wandRate)
+        mult = tonumber(p.wandRate)
     else
-        override = tonumber(p.staffRate)
+        mult = tonumber(p.staffRate)
     end
-    if override and override > 0 then
-        return override
+    if mult and mult > 0 then
+        return base * mult
     end
-    return fallback
+    return base
 end
 
 -- Execute a single cue on the Game Thread and populate cueState handles for duration/cleanup.

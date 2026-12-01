@@ -1418,12 +1418,12 @@ export class SpellsTab {
         cue.rate = v;
         this.onDirty();
       }));
-      grid.appendChild(makeNumberField("Staff Rate (optional)", cue.staffRate ?? "", 0.1, 0.1, (v) => {
+      grid.appendChild(makeNumberField("Staff Rate Mult (optional)", cue.staffRate ?? "", 0.1, 0.1, (v) => {
         if (v === null) delete cue.staffRate;
         else cue.staffRate = v;
         this.onDirty();
       }, true));
-      grid.appendChild(makeNumberField("Wand Rate (optional)", cue.wandRate ?? "", 0.1, 0.1, (v) => {
+      grid.appendChild(makeNumberField("Wand Rate Mult (optional)", cue.wandRate ?? "", 0.1, 0.1, (v) => {
         if (v === null) delete cue.wandRate;
         else cue.wandRate = v;
         this.onDirty();
@@ -1435,12 +1435,12 @@ export class SpellsTab {
         cue.rate = v;
         this.onDirty();
       }));
-      grid.appendChild(makeNumberField("Staff Rate (optional)", cue.staffRate ?? "", 0.1, 0.1, (v) => {
+      grid.appendChild(makeNumberField("Staff Rate Mult (optional)", cue.staffRate ?? "", 0.1, 0.1, (v) => {
         if (v === null) delete cue.staffRate;
         else cue.staffRate = v;
         this.onDirty();
       }, true));
-      grid.appendChild(makeNumberField("Wand Rate (optional)", cue.wandRate ?? "", 0.1, 0.1, (v) => {
+      grid.appendChild(makeNumberField("Wand Rate Mult (optional)", cue.wandRate ?? "", 0.1, 0.1, (v) => {
         if (v === null) delete cue.wandRate;
         else cue.wandRate = v;
         this.onDirty();

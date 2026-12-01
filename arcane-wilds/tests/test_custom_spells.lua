@@ -392,10 +392,10 @@ T.Suite("custom_spells + timeline_parser", function()
         local wandState = { HasMagicWeaponEquipped = true, LastKnownWeaponSuffix = "Wand", LastKnownEquippedElement = "fire_wand" }
         local noWeapon = { HasMagicWeaponEquipped = false }
 
-        T.AssertNear(TimelineRunner.ResolveCueRate(p1, staffState, 1.0), 1.6, 1e-6)
-        T.AssertNear(TimelineRunner.ResolveCueRate(p1, wandState, 1.0), 2.4, 1e-6)
+        T.AssertNear(TimelineRunner.ResolveCueRate(p1, staffState, 1.0), 1.2 * 1.6, 1e-6)
+        T.AssertNear(TimelineRunner.ResolveCueRate(p1, wandState, 1.0), 1.2 * 2.4, 1e-6)
         T.AssertNear(TimelineRunner.ResolveCueRate(p1, noWeapon, 1.0), 1.2, 1e-6)
-        -- Fallback when only one weapon rate is set
+        -- Fallback when only one weapon mult is set
         T.AssertNear(TimelineRunner.ResolveCueRate({ rate = 1.3, wandRate = 2.0 }, staffState, 1.0), 1.3, 1e-6)
         T.AssertNear(TimelineRunner.ResolveCueRate({ staffRate = 1.7 }, wandState, 1.5), 1.5, 1e-6)
 
@@ -404,8 +404,8 @@ T.Suite("custom_spells + timeline_parser", function()
         T.AssertContains(schemaRaw, '"staffRate"')
         T.AssertContains(schemaRaw, '"wandRate"')
         local editorRaw = ReadFile(MOD_ROOT .. "/editor/js/spells_tab.js")
-        T.AssertContains(editorRaw, "Staff Rate (optional)")
-        T.AssertContains(editorRaw, "Wand Rate (optional)")
+        T.AssertContains(editorRaw, "Staff Rate Mult (optional)")
+        T.AssertContains(editorRaw, "Wand Rate Mult (optional)")
     end)
 
     T.Test("BuildTimeline parses requireImpact=true on cues", function()
