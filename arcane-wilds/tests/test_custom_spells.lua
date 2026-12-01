@@ -398,6 +398,15 @@ T.Suite("custom_spells + timeline_parser", function()
         -- Fallback when only one weapon mult is set
         T.AssertNear(TimelineRunner.ResolveCueRate({ rate = 1.3, wandRate = 2.0 }, staffState, 1.0), 1.3, 1e-6)
         T.AssertNear(TimelineRunner.ResolveCueRate({ staffRate = 1.7 }, wandState, 1.5), 1.5, 1e-6)
+        -- Bounds: clamped to [0.1, 10.0]
+        T.AssertNear(TimelineRunner.ResolveCueRate({ rate = 0.01 }, noWeapon, 1.0), 0.1, 1e-6)
+        T.AssertNear(TimelineRunner.ResolveCueRate({ rate = 5.0, wandRate = 4.0 }, wandState, 1.0), 10.0, 1e-6)
+        T.AssertNear(TimelineRunner.ResolveCueRate({ rate = 0.2, staffRate = 0.05 }, staffState, 1.0), 0.1, 1e-6)
+        local clampDefs = CustomSpells.ParseDefinitions([[{"schemaVersion":1,"spells":{"ClampTest":{"enabled":true,"category":"Fire","cues":[{"type":"anim","at":"@0","asset":"AM_X","rate":0.01,"staffRate":25,"wandRate":0.02}]}}}]])
+        local clampTl = TimelineParser.BuildTimeline(clampDefs["clamptest"])
+        T.AssertNear(clampTl.cues[1].params.rate, 0.1, 1e-6)
+        T.AssertNear(clampTl.cues[1].params.staffRate, 10.0, 1e-6)
+        T.AssertNear(clampTl.cues[1].params.wandRate, 0.1, 1e-6)
 
         -- Schema and editor expose per-cue staffRate / wandRate
         local schemaRaw = ReadFile(MOD_ROOT .. "/schemas/custom_spells.schema.json")

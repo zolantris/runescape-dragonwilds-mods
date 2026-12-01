@@ -1545,12 +1545,22 @@ local function ApplySpellCueMontageRate(pawn, effectiveRate)
     return applied
 end
 
+TimelineRunner.MIN_CUE_RATE = 0.1
+TimelineRunner.MAX_CUE_RATE = 10.0
+
+local function ClampCueRate(val, fallback)
+    local n = tonumber(val)
+    if not n or n ~= n then n = tonumber(fallback) or 1.0 end
+    return math.max(TimelineRunner.MIN_CUE_RATE, math.min(TimelineRunner.MAX_CUE_RATE, n))
+end
+
 -- Resolve per-cue playback rate:
 --   Staff equipped: rate * staffRate (if staffRate > 0)
 --   Wand equipped:  rate * wandRate  (if wandRate > 0)
 --   Other/unknown:  rate
+-- Clamped to [0.1, 10.0].
 function TimelineRunner.ResolveCueRate(p, state, defaultRate)
-    local base = tonumber(p and p.rate) or tonumber(defaultRate) or 1.0
+    local base = ClampCueRate(p and p.rate, defaultRate or 1.0)
     if not p or not state or state.HasMagicWeaponEquipped ~= true then
         return base
     end
@@ -1567,7 +1577,8 @@ function TimelineRunner.ResolveCueRate(p, state, defaultRate)
         mult = tonumber(p.staffRate)
     end
     if mult and mult > 0 then
-        return base * mult
+        local clampedMult = ClampCueRate(mult, 1.0)
+        return ClampCueRate(base * clampedMult, base)
     end
     return base
 end
@@ -1655,7 +1666,7 @@ local function ExecuteCueOnGameThread(tlInst, cue, cueState, config, state, pawn
         else
             effectiveRate = math.min(effectiveRate, 3.0)
         end
-        effectiveRate = math.max(0.20, effectiveRate)
+        effectiveRate = ClampCueRate(effectiveRate, 1.0)
 
         -- Resolve optional leader montage for MontageSync_Follow (re-fetching fresh AnimInstance)
         local leaderInst, leaderMont = nil, nil
@@ -2035,7 +2046,7 @@ local function ExecuteCueOnGameThread(tlInst, cue, cueState, config, state, pawn
                 local clampMax = math.max(1.0, tonumber(config.MaxFinisherSpeedClamp) or 5.0)
                 effectiveRate = math.min(effectiveRate, clampMax)
             end
-            effectiveRate = math.max(0.25, effectiveRate)
+            effectiveRate = ClampCueRate(effectiveRate, 1.0)
 
             pcall(function()
                 local bpLib = StaticFindObject("/Script/Dominion.Default__DominionRuntimeBlueprintLibrary")
@@ -2130,7 +2141,7 @@ local function ExecuteCueOnGameThread(tlInst, cue, cueState, config, state, pawn
         end
 
         local baseRate = TimelineRunner.ResolveCueRate(p, state, targetEntry.customOverrideSpeed or 1.0)
-        local effectiveRate = math.max(0.25, scaleSpeed and (baseRate * stageSpeed) or baseRate)
+        local effectiveRate = ClampCueRate(scaleSpeed and (baseRate * stageSpeed) or baseRate, 1.0)
 
         -- Trigger base spell if the referenced custom spell has one (sub-spell bypasses rune cost / level gate)
         if not targetEntry.suppressBaseSpell and IsValidUObject(targetEntry.spellObj) then

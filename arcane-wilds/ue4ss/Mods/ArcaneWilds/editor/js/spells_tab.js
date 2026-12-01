@@ -799,7 +799,7 @@ export class SpellsTab {
     coreGrid.appendChild(makeNumberField("Cast Speed Multiplier", def.speed ?? 1.0, 0.1, 0.1, (v) => {
       def.speed = v;
       this.onDirty();
-    }));
+    }, false, 10));
 
     const clampWrap = makeCheckboxField("Speed Clamp (Notify-Safe)", def.clamp === true, (checked) => {
       def.clamp = checked;
@@ -1417,34 +1417,34 @@ export class SpellsTab {
       grid.appendChild(makeNumberField("Cast Speed (Rate)", cue.rate ?? 1.0, 0.1, 0.1, (v) => {
         cue.rate = v;
         this.onDirty();
-      }));
+      }, false, 10));
       grid.appendChild(makeNumberField("Staff Rate Mult (optional)", cue.staffRate ?? "", 0.1, 0.1, (v) => {
         if (v === null) delete cue.staffRate;
         else cue.staffRate = v;
         this.onDirty();
-      }, true));
+      }, true, 10));
       grid.appendChild(makeNumberField("Wand Rate Mult (optional)", cue.wandRate ?? "", 0.1, 0.1, (v) => {
         if (v === null) delete cue.wandRate;
         else cue.wandRate = v;
         this.onDirty();
-      }, true));
+      }, true, 10));
     }
 
     if (t === "anim" || t === "weaponAnim" || t === "targetAnim") {
       grid.appendChild(makeNumberField("Playback Rate", cue.rate ?? 1.0, 0.1, 0.1, (v) => {
         cue.rate = v;
         this.onDirty();
-      }));
+      }, false, 10));
       grid.appendChild(makeNumberField("Staff Rate Mult (optional)", cue.staffRate ?? "", 0.1, 0.1, (v) => {
         if (v === null) delete cue.staffRate;
         else cue.staffRate = v;
         this.onDirty();
-      }, true));
+      }, true, 10));
       grid.appendChild(makeNumberField("Wand Rate Mult (optional)", cue.wandRate ?? "", 0.1, 0.1, (v) => {
         if (v === null) delete cue.wandRate;
         else cue.wandRate = v;
         this.onDirty();
-      }, true));
+      }, true, 10));
       grid.appendChild(makeSelectField("Anim Slot", cue.slot || "auto", ANIM_SLOTS, (v) => {
         cue.slot = v;
         this.onDirty();
@@ -1663,7 +1663,7 @@ function makeTextField(label, value, onChange) {
   return f;
 }
 
-function makeNumberField(label, value, min, step, onChange, allowBlank = false) {
+function makeNumberField(label, value, min, step, onChange, allowBlank = false, max = undefined) {
   const f = document.createElement("div");
   f.className = "field";
   f.innerHTML = `<label>${escapeHtml(label)}</label>`;
@@ -1672,14 +1672,19 @@ function makeNumberField(label, value, min, step, onChange, allowBlank = false) 
   inp.className = "input";
   inp.value = value === "" || value === undefined || value === null ? "" : String(value);
   if (min !== undefined) inp.min = String(min);
+  if (max !== undefined) inp.max = String(max);
   if (step !== undefined) inp.step = String(step);
   inp.addEventListener("input", () => {
     if (allowBlank && inp.value.trim() === "") {
       onChange(null);
       return;
     }
-    const n = parseFloat(inp.value);
-    if (!Number.isNaN(n)) onChange(n);
+    let n = parseFloat(inp.value);
+    if (!Number.isNaN(n)) {
+      if (min !== undefined && n < min) n = min;
+      if (max !== undefined && n > max) n = max;
+      onChange(n);
+    }
   });
   f.appendChild(inp);
   return f;
