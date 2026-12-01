@@ -417,30 +417,41 @@ T.Suite("custom_spells + timeline_parser", function()
         T.AssertContains(editorRaw, "Wand Rate Mult (optional)")
     end)
 
-    T.Test("utility spells prepare via PlayerUtilityMagicComponent::Server_NotifyPreparingSpell", function()
+    T.Test("utility spells trigger via PlayerController::SpellcastingComponent and unlock movement", function()
         Mock.Reset()
         local CombatEngine = require("combat_engine")
-        local prepared = {}
+        local calls = {}
+        local scComp = Mock.MakeUObject("SpellcastingComponent /Game/Test.Spellcasting", {
+            Server_UpdateSpellData = function(_, sp, slot) table.insert(calls, { fn = "update", sp = sp, slot = slot }) end,
+            Server_NotifySpellRadialSelected = function(_, r) table.insert(calls, { fn = "radial", r = r }) end,
+            OnPlaceSpellInputActionTriggered = function() table.insert(calls, { fn = "trigger" }) end,
+        })
+        local pc = Mock.MakeUObject("DominionPlayerController /Game/Test.PC", {
+            GetSpellcastingComponent = function() return scComp end,
+        })
         local utilComp = Mock.MakeUObject("PlayerUtilityMagicComponent /Game/Test.UtilMagic", {
             bShouldBlockMovement = true,
             MaxMovementSpeedDuringMontage = 0.0,
-            Server_NotifyPreparingSpell = function(_, sp) table.insert(prepared, sp) end,
         })
         local pawn = Mock.MakeUObject("DominionPlayerCharacter /Game/Test.PlayerPawn", {
+            Controller = pc,
             GetPlayerUtilityMagicComponent = function() return utilComp end,
         })
-        local utilSpell = Mock.MakeUObject("UtilitySpellData /Game/Spells/USD_Rocksplosion.USD_Rocksplosion")
+        local utilSpell = Mock.MakeUObject("UtilitySpellData /Game/Spells/USD_PhaseDash.USD_PhaseDash")
         local combatSpell = Mock.MakeUObject("DominionSpellData /Game/Spells/DA_Spell_Primary_Fire_01.DA_Spell_Primary_Fire_01")
 
-        T.AssertTrue(CombatEngine.PrepareUtilitySpellForPlayer(pawn, { shortName = "USD_Rocksplosion", spellObj = utilSpell, isUtilitySpell = true }, nil, { UnlockUtilitySpells = true, MaxMoveSpeed = 600.0 }))
-        T.AssertEq(#prepared, 1)
-        T.AssertEq(prepared[1], utilSpell)
+        T.AssertTrue(CombatEngine.TriggerUtilitySpellForPlayer(pawn, { shortName = "USD_PhaseDash", spellObj = utilSpell, isUtilitySpell = true }, nil, { UnlockUtilitySpells = true, MaxMoveSpeed = 600.0 }))
+        T.AssertEq(#calls, 3)
+        T.AssertEq(calls[1].fn, "update")
+        T.AssertEq(calls[1].sp, utilSpell)
+        T.AssertEq(calls[2].fn, "radial")
+        T.AssertEq(calls[3].fn, "trigger")
         T.AssertFalse(utilComp.bShouldBlockMovement, "utility movement lock should be cleared")
         T.AssertNear(utilComp.MaxMovementSpeedDuringMontage, 600.0, 1e-6)
 
-        -- Non-utility spells must not trigger utility preparation
-        T.AssertFalse(CombatEngine.PrepareUtilitySpellForPlayer(pawn, { shortName = "DA_Spell_Primary_Fire_01", spellObj = combatSpell, isUtilitySpell = false }))
-        T.AssertEq(#prepared, 1)
+        -- Non-utility spells must not trigger utility path
+        T.AssertFalse(CombatEngine.TriggerUtilitySpellForPlayer(pawn, { shortName = "DA_Spell_Primary_Fire_01", spellObj = combatSpell, isUtilitySpell = false }))
+        T.AssertEq(#calls, 3)
     end)
 
     T.Test("regression: UtilitySpellData already returned by FindAllOf(DominionSpellData) is upgraded to isUtilitySpell=true", function()

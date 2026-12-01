@@ -2066,19 +2066,28 @@ local function ExecuteCueOnGameThread(tlInst, cue, cueState, config, state, pawn
             effectiveRate = ClampCueRate(effectiveRate, 1.0)
 
             pcall(function()
+                local handledUtility = false
                 if reg and reg.isUtilitySpell then
-                    local utilComp = nil
-                    if HasUFunc(pawn, "GetPlayerUtilityMagicComponent") then
-                        utilComp = pawn:GetPlayerUtilityMagicComponent()
+                    local pc = nil
+                    if IsValidUObject(pawn.Controller) then pc = pawn.Controller end
+                    if not IsValidUObject(pc) then pc = FindFirstOf("DominionPlayerController") end
+                    local scComp = nil
+                    if IsValidUObject(pc) then
+                        if HasUFunc(pc, "GetSpellcastingComponent") then scComp = pc:GetSpellcastingComponent() end
+                        if not IsValidUObject(scComp) then scComp = pc.SpellcastingComponent end
                     end
-                    if not IsValidUObject(utilComp) then utilComp = pawn.PlayerUtilityMagicComponent end
-                    if IsValidUObject(utilComp) and HasUFunc(utilComp, "Server_NotifyPreparingSpell") then
-                        utilComp:Server_NotifyPreparingSpell(spObj)
+                    if IsValidUObject(scComp) and HasUFunc(scComp, "OnPlaceSpellInputActionTriggered") then
+                        if HasUFunc(scComp, "Server_UpdateSpellData") then scComp:Server_UpdateSpellData(spObj, 0) end
+                        if HasUFunc(scComp, "Server_NotifySpellRadialSelected") then scComp:Server_NotifySpellRadialSelected(0) end
+                        scComp:OnPlaceSpellInputActionTriggered()
+                        handledUtility = true
                     end
                 end
-                local bpLib = StaticFindObject("/Script/Dominion.Default__DominionRuntimeBlueprintLibrary")
-                if IsValidUObject(bpLib) and HasUFunc(bpLib, "TriggerModularAbilityForPlayer") then
-                    bpLib:TriggerModularAbilityForPlayer(pawn, spObj)
+                if not handledUtility then
+                    local bpLib = StaticFindObject("/Script/Dominion.Default__DominionRuntimeBlueprintLibrary")
+                    if IsValidUObject(bpLib) and HasUFunc(bpLib, "TriggerModularAbilityForPlayer") then
+                        bpLib:TriggerModularAbilityForPlayer(pawn, spObj)
+                    end
                 end
             end)
             triggeredSpell = true

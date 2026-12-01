@@ -816,13 +816,14 @@ local function TryTriggerSpecialAbility(pawn, spellObj, debugLogFn)
     return triggered
 end
 
-function CombatEngine.PrepareUtilitySpellForPlayer(pawn, entry, debugLogFn, config)
+function CombatEngine.TriggerUtilitySpellForPlayer(pawn, entry, debugLogFn, config)
     if not pawn or not pawn:IsValid() or not entry or not entry.isUtilitySpell then
         return false
     end
     if not entry.spellObj or not entry.spellObj:IsValid() then
         return false
     end
+    -- Unlock movement on PlayerUtilityMagicComponent when enabled
     local utilComp = nil
     pcall(function()
         if pawn.GetPlayerUtilityMagicComponent then
@@ -832,23 +833,53 @@ function CombatEngine.PrepareUtilitySpellForPlayer(pawn, entry, debugLogFn, conf
     if not utilComp or not utilComp:IsValid() then
         pcall(function() utilComp = pawn.PlayerUtilityMagicComponent end)
     end
-    if utilComp and utilComp:IsValid() then
-        if not config or config.UnlockUtilitySpells ~= false then
-            pcall(function() utilComp.bShouldBlockMovement = false end)
-            pcall(function() utilComp.MaxMovementSpeedDuringMontage = (config and tonumber(config.MaxMoveSpeed)) or 600.0 end)
+    if utilComp and utilComp:IsValid() and (not config or config.UnlockUtilitySpells ~= false) then
+        pcall(function() utilComp.bShouldBlockMovement = false end)
+        pcall(function() utilComp.MaxMovementSpeedDuringMontage = (config and tonumber(config.MaxMoveSpeed)) or 600.0 end)
+    end
+
+    -- Primary path: ADominionPlayerController::SpellcastingComponent
+    local pc = nil
+    pcall(function()
+        if pawn.Controller and pawn.Controller:IsValid() then pc = pawn.Controller end
+    end)
+    if not pc then
+        pcall(function()
+            local found = FindFirstOf("DominionPlayerController")
+            if found and found:IsValid() then pc = found end
+        end)
+    end
+    local scComp = nil
+    if pc and pc:IsValid() then
+        pcall(function()
+            if pc.GetSpellcastingComponent then scComp = pc:GetSpellcastingComponent() end
+        end)
+        if not scComp or not scComp:IsValid() then
+            pcall(function() scComp = pc.SpellcastingComponent end)
         end
-        if utilComp.Server_NotifyPreparingSpell then
-            local ok = pcall(function()
-                utilComp:Server_NotifyPreparingSpell(entry.spellObj)
-            end)
-            if ok and debugLogFn then
-                debugLogFn("Prepared utility spell via PlayerUtilityMagicComponent: " .. tostring(entry.shortName))
+    end
+    if scComp and scComp:IsValid() and scComp.OnPlaceSpellInputActionTriggered then
+        local ok = pcall(function()
+            if scComp.Server_UpdateSpellData then
+                scComp:Server_UpdateSpellData(entry.spellObj, 0)
             end
-            return ok
+            if scComp.Server_NotifySpellRadialSelected then
+                scComp:Server_NotifySpellRadialSelected(0)
+            end
+            scComp:OnPlaceSpellInputActionTriggered()
+        end)
+        if ok then
+            if debugLogFn then
+                debugLogFn("Triggered utility spell via SpellcastingComponent: " .. tostring(entry.shortName))
+            end
+            return true
         end
     end
     return false
 end
+
+-- Kept as alias for backwards compatibility
+CombatEngine.PrepareUtilitySpellForPlayer = CombatEngine.TriggerUtilitySpellForPlayer
 
 function CombatEngine.TriggerSpellEntryForPlayer(config, state, pawn, entry, debugLogFn, combatMagic, notifyIfLocked)
     if not pawn or not pawn:IsValid() or not entry then
@@ -966,11 +997,13 @@ function CombatEngine.TriggerSpellEntryForPlayer(config, state, pawn, entry, deb
         end
         local function fireAbility()
             pcall(function()
-                if pawn and pawn:IsValid() and bpLib and bpLib:IsValid() and entry.spellObj and entry.spellObj:IsValid() then
-                    if entry.isUtilitySpell then
-                        CombatEngine.PrepareUtilitySpellForPlayer(pawn, entry, debugLogFn, config)
+                if pawn and pawn:IsValid() and entry.spellObj and entry.spellObj:IsValid() then
+                    if entry.isUtilitySpell and CombatEngine.TriggerUtilitySpellForPlayer(pawn, entry, debugLogFn, config) then
+                        return
                     end
-                    bpLib:TriggerModularAbilityForPlayer(pawn, entry.spellObj)
+                    if bpLib and bpLib:IsValid() then
+                        bpLib:TriggerModularAbilityForPlayer(pawn, entry.spellObj)
+                    end
                 end
             end)
         end
