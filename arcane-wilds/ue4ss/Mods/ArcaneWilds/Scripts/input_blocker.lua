@@ -309,6 +309,31 @@ function InputBlocker.GetSpecialActionKeys(state)
     return InputBlocker.ResolveActionKeys(state, InputBlocker.SPECIAL_ACTION_PATH, InputBlocker.DEFAULT_SPECIAL_KEYS)
 end
 
+-- Shared actions: one name usable in quick-cast key lists / modifiers that expands to keyboard + controller keys.
+-- RUN = Shift or thumbstick (L3) click, so the same binding works on keyboard and Xbox controller.
+InputBlocker.DEFAULT_RUN_KEYS = { "LeftShift", "RightShift", "Gamepad_LeftThumbstick" }
+
+local SHARED_ACTION_ALIASES = {
+    SPECIAL = "SPECIAL", SPECIALACTION = "SPECIAL", SPECIAL_ACTION = "SPECIAL",
+    RUN = "RUN", SPRINT = "RUN",
+}
+
+-- Returns the canonical shared action name for a token (or nil if not a shared action).
+function InputBlocker.GetSharedActionName(token)
+    return SHARED_ACTION_ALIASES[tostring(token or ""):gsub("^%s*(.-)%s*$", "%1"):upper()]
+end
+
+-- Returns the resolved key list for a shared action token, or nil if the token is not a shared action.
+function InputBlocker.ResolveSharedAction(state, token)
+    local name = InputBlocker.GetSharedActionName(token)
+    if name == "SPECIAL" then
+        return InputBlocker.GetSpecialActionKeys(state)
+    elseif name == "RUN" then
+        return CopyKeyList(InputBlocker.DEFAULT_RUN_KEYS)
+    end
+    return nil
+end
+
 local function AddModifierExclusionKeys(config, modName, normalizeKeyFn, excluded, state)
     local m = tostring(modName or "NONE"):upper()
     if m == "BLOCK" or m == "RMB" or m == "MODIFIER" then
@@ -332,16 +357,16 @@ local function AddModifierExclusionKeys(config, modName, normalizeKeyFn, exclude
             excluded["ThumbMouseButton2"] = true
         elseif mk == "MMB" or mk == "MB3" then
             excluded["MiddleMouseButton"] = true
-        elseif mk == "SPECIAL" or mk == "SPECIALACTION" or mk == "SPECIAL_ACTION" then
-            for _, sk in ipairs(InputBlocker.GetSpecialActionKeys(state)) do
+        elseif InputBlocker.GetSharedActionName(mk) then
+            for _, sk in ipairs(InputBlocker.ResolveSharedAction(state, mk)) do
                 excluded[sk] = true
             end
         else
             local normMk = normalizeKeyFn and normalizeKeyFn(mk) or mk
             if normMk ~= "" then excluded[normMk] = true end
         end
-    elseif m == "SPECIAL" or m == "SPECIALACTION" or m == "SPECIAL_ACTION" then
-        for _, sk in ipairs(InputBlocker.GetSpecialActionKeys(state)) do
+    elseif InputBlocker.GetSharedActionName(m) then
+        for _, sk in ipairs(InputBlocker.ResolveSharedAction(state, m)) do
             excluded[sk] = true
         end
     elseif m == "SHIFT" then

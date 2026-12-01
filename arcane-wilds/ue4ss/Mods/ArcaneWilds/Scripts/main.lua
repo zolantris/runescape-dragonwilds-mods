@@ -284,6 +284,17 @@ local FRIENDLY_KEY_ALIASES = {
     ["GP_RB"] = "Gamepad_RightShoulder",
     ["GP_LT"] = "Gamepad_LeftTrigger",
     ["GP_RT"] = "Gamepad_RightTrigger",
+    ["GP_L3"] = "Gamepad_LeftThumbstick",
+    ["GP_LS"] = "Gamepad_LeftThumbstick",
+    ["GP_LSB"] = "Gamepad_LeftThumbstick",
+    ["GP_THUMBSTICK_DOWN"] = "Gamepad_LeftThumbstick",
+    ["THUMBSTICK_DOWN"] = "Gamepad_LeftThumbstick",
+    ["LEFT_THUMBSTICK"] = "Gamepad_LeftThumbstick",
+    ["GP_R3"] = "Gamepad_RightThumbstick",
+    ["GP_RS"] = "Gamepad_RightThumbstick",
+    ["GP_RSB"] = "Gamepad_RightThumbstick",
+    ["RIGHT_THUMBSTICK"] = "Gamepad_RightThumbstick",
+    ["SHIFT"] = "LeftShift",
     ["GP_UP"] = "Gamepad_DPad_Up",
     ["DPAD_UP"] = "Gamepad_DPad_Up",
     ["GP_DOWN"] = "Gamepad_DPad_Down",
@@ -313,9 +324,9 @@ local function ParseKeyList(rawStr)
     local s = tostring(rawStr or "")
     for token in s:gmatch("[^,|;]+") do
         local trimmed = token:gsub("^%s*(.-)%s*$", "%1")
-        local up = trimmed:upper()
-        if up == "SPECIAL" or up == "SPECIALACTION" or up == "SPECIAL_ACTION" then
-            for _, sk in ipairs(InputBlocker.GetSpecialActionKeys(State)) do
+        local sharedKeys = InputBlocker.ResolveSharedAction(State, trimmed)
+        if sharedKeys then
+            for _, sk in ipairs(sharedKeys) do
                 if sk ~= "" and not seen[sk] then
                     seen[sk] = true
                     table.insert(keys, sk)
@@ -367,8 +378,8 @@ local function IsQuickCastModifierSatisfied(pc, modName)
             down = pc:IsInputKeyDown({ KeyName = FName("LeftAlt") }) or pc:IsInputKeyDown({ KeyName = FName("RightAlt") })
         elseif m == "CTRL" or m == "CONTROL" then
             down = pc:IsInputKeyDown({ KeyName = FName("LeftControl") }) or pc:IsInputKeyDown({ KeyName = FName("RightControl") })
-        elseif m == "SPECIAL" or m == "SPECIALACTION" or m == "SPECIAL_ACTION" then
-            for _, sk in ipairs(InputBlocker.GetSpecialActionKeys(State)) do
+        elseif InputBlocker.GetSharedActionName(m) then
+            for _, sk in ipairs(InputBlocker.ResolveSharedAction(State, m)) do
                 if pc:IsInputKeyDown({ KeyName = FName(sk) }) then
                     down = true
                     break

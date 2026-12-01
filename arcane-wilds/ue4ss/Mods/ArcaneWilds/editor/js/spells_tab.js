@@ -3,6 +3,7 @@
 import { createCombobox } from "./combobox.js";
 
 const CUE_TYPES = [
+  "stamina",
   "vfx",
   "sfx",
   "spell",
@@ -885,13 +886,14 @@ export class SpellsTab {
 
     const balancePreview = document.createElement("div");
     balancePreview.className = "weapon-balance-pill";
+    // Staff/Wand speed multipliers were removed (they never affected casting); drop stale values on save.
+    delete def.staffSpeedMultiplier;
+    delete def.wandSpeedMultiplier;
     const updateBalancePreview = () => {
       const sDmg = def.staffDamageMultiplier ?? 1.0;
       const wDmg = def.wandDamageMultiplier ?? 0.75;
-      const sSpd = def.staffSpeedMultiplier ?? 1.0;
-      const wSpd = def.wandSpeedMultiplier ?? 1.0;
       const wLabel = def.wandDamageMultiplier !== undefined ? `${Number(wDmg).toFixed(2)}x` : `${Number(wDmg).toFixed(2)}x (global)`;
-      balancePreview.innerHTML = `<span><strong>Staff:</strong> ${Number(sDmg).toFixed(2)}x dmg · ${Number(sSpd).toFixed(2)}x speed</span><span class="weapon-balance-sep">|</span><span><strong>Wand:</strong> ${wLabel} dmg · ${Number(wSpd).toFixed(2)}x speed</span>`;
+      balancePreview.innerHTML = `<span><strong>Staff:</strong> ${Number(sDmg).toFixed(2)}x dmg</span><span class="weapon-balance-sep">|</span><span><strong>Wand:</strong> ${wLabel} dmg</span>`;
     };
 
     progGrid.appendChild(makeNumberField("Staff Damage Mult", def.staffDamageMultiplier ?? "", 0.05, 0.05, (v) => {
@@ -904,20 +906,6 @@ export class SpellsTab {
     progGrid.appendChild(makeNumberField("Wand Damage Mult", def.wandDamageMultiplier ?? "", 0.05, 0.05, (v) => {
       if (v === null) delete def.wandDamageMultiplier;
       else def.wandDamageMultiplier = v;
-      updateBalancePreview();
-      this.onDirty();
-    }, true));
-
-    progGrid.appendChild(makeNumberField("Staff Speed Mult", def.staffSpeedMultiplier ?? "", 0.1, 0.05, (v) => {
-      if (v === null) delete def.staffSpeedMultiplier;
-      else def.staffSpeedMultiplier = v;
-      updateBalancePreview();
-      this.onDirty();
-    }, true));
-
-    progGrid.appendChild(makeNumberField("Wand Speed Mult", def.wandSpeedMultiplier ?? "", 0.1, 0.05, (v) => {
-      if (v === null) delete def.wandSpeedMultiplier;
-      else def.wandSpeedMultiplier = v;
       updateBalancePreview();
       this.onDirty();
     }, true));
@@ -971,6 +959,7 @@ export class SpellsTab {
           <div><code>sfx</code> — Plays a sound effect.</div>
           <div><code>hit</code> — Deals an area-of-effect damage pulse around a target.</div>
           <div><code>chainstrike</code> — Fires a multi-hit barrage that chains between nearby enemies.</div>
+      <div><code>stamina</code> — Drains the set amount of player stamina when it fires (any cue can also set an optional Stamina Cost).</div>
           <div><code>anim</code> — Plays a casting animation on your character.</div>
           <div><code>weaponAnim</code> — Plays an animation on your equipped staff or wand.</div>
           <div><code>targetAnim</code> — Plays a hit-reaction animation on enemies hit by the spell.</div>
@@ -1377,7 +1366,7 @@ export class SpellsTab {
     }
 
     // Spatial target
-    if (t !== "anim" && t !== "weaponAnim") {
+    if (t !== "anim" && t !== "weaponAnim" && t !== "stamina") {
       grid.appendChild(makeSpatialTargetField(cue, def, (v) => {
         if (!v || v.trim() === "") delete cue.target;
         else cue.target = v.trim();
@@ -1410,8 +1399,25 @@ export class SpellsTab {
       }));
     }
 
+    if (t === "stamina") {
+      grid.appendChild(makeNumberField("Stamina Cost", cue.cost ?? cue.staminaCost ?? 10, 0, 1, (v) => {
+        cue.cost = v;
+        delete cue.staminaCost;
+        this.onDirty();
+      }));
+    } else {
+      grid.appendChild(makeNumberField("Stamina Cost (optional)", cue.staminaCost ?? "", 0, 1, (v) => {
+        if (v === null || v === 0) delete cue.staminaCost;
+        else cue.staminaCost = v;
+        this.onDirty();
+      }, true));
+    }
+
     if (t === "spell") {
-      // Rendered below the main grid in a dedicated impact-tracking panel for clarity.
+      grid.appendChild(makeNumberField("Cast Speed (Rate)", cue.rate ?? 1.0, 0.1, 0.1, (v) => {
+        cue.rate = v;
+        this.onDirty();
+      }));
     }
 
     if (t === "anim" || t === "weaponAnim" || t === "targetAnim") {
@@ -1570,6 +1576,8 @@ function createDefaultCue(type) {
       return { type: "vfx", at: "@0.00", asset: "lightning", target: "impact", scale: 1.0, duration: 0.8 };
     case "sfx":
       return { type: "sfx", at: "@0.00", asset: "lightning", target: "player", volume: 1.0, pitch: 1.0 };
+    case "stamina":
+      return { type: "stamina", at: "@0.00", cost: 10 };
     case "spell":
       return { type: "spell", id: "proj", at: "@0.00", asset: "DA_Spell_Primary_Air_01", trackImpact: true, impactTimeout: 1.8 };
     case "custom_spell":

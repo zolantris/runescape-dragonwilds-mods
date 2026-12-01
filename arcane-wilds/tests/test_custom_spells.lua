@@ -327,6 +327,30 @@ T.Suite("custom_spells + timeline_parser", function()
         T.AssertEq(tl.cues[2].type, "sfx")
     end)
 
+    T.Test("BuildTimeline keeps per-cue rate on spell cues and round-trips it", function()
+        local fixture = [[{
+            "schemaVersion": 1,
+            "spells": {
+                "SpellCueRate": {
+                    "enabled": true,
+                    "category": "Fire",
+                    "cues": [
+                        { "type": "spell", "id": "a", "at": "@0.00", "asset": "DA_Spell_Primary_Fire_01", "rate": 2.5 },
+                        { "type": "spell", "id": "b", "at": ">a", "asset": "DA_Spell_Primary_Fire_02" }
+                    ]
+                }
+            }
+        }]]
+        local defs, err = CustomSpells.ParseDefinitions(fixture)
+        T.AssertNil(err)
+        local tl = TimelineParser.BuildTimeline(defs["spellcuerate"])
+        T.AssertNotNil(tl)
+        T.AssertNear(tl.cues[1].params.rate, 2.5, 1e-6)
+        T.AssertTrue(tl.cues[2].params.rate == nil or tl.cues[2].params.rate == 1.0, "unset rate defaults to 1.0")
+        local text = TimelineParser.SerializeCue(tl.cues[1])
+        T.AssertContains(text, "rate=2.5")
+    end)
+
     T.Test("BuildTimeline parses requireImpact=true on cues", function()
         local fixture = [[{
             "schemaVersion": 1,

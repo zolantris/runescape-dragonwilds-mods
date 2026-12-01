@@ -283,8 +283,6 @@ local function NormalizeJsonSpellDef(nameStr, raw, includeDisabled)
     if raw.autoTargetCone ~= nil then def.autoTargetCone = tonumber(raw.autoTargetCone) end
     if raw.staffDamageMultiplier ~= nil then def.staffDamageMultiplier = tonumber(raw.staffDamageMultiplier) end
     if raw.wandDamageMultiplier ~= nil then def.wandDamageMultiplier = tonumber(raw.wandDamageMultiplier) end
-    if raw.staffSpeedMultiplier ~= nil then def.staffSpeedMultiplier = tonumber(raw.staffSpeedMultiplier) end
-    if raw.wandSpeedMultiplier ~= nil then def.wandSpeedMultiplier = tonumber(raw.wandSpeedMultiplier) end
 
     if raw.requiredSkill ~= nil and Trim(tostring(raw.requiredSkill)) ~= "" then
         local rs = Trim(tostring(raw.requiredSkill))

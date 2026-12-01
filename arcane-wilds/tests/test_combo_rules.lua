@@ -5,7 +5,7 @@ local Mock = require("ue4ss_mock")
 local RuleParser = require("rule_parser")
 local ConfigManager = require("config_manager")
 local CombatEngine = require("combat_engine")
-
+local CustomSpells = require("custom_spells")
 local function ReadFile(path)
     local f, err = io.open(path, "r")
     T.AssertNotNil(f, "failed to open " .. tostring(path) .. ": " .. tostring(err))
@@ -216,7 +216,33 @@ T.Suite("combo_rules + rule_parser + combat_engine", function()
         T.AssertNear(CombatEngine.ComputeEffectiveStepSpeed(staffState, { speed = 2.0 }, wandEntry), 2.70, 0.001)
         -- Staff spell on a staff and wand spell on a wand keep their configured speed
         T.AssertNear(CombatEngine.ComputeEffectiveStepSpeed(staffState, { speed = 1.0 }, staffEntry), 1.0, 0.001)
-        T.AssertNear(CombatEngine.ComputeEffectiveStepSpeed(wandState, { speed = 1.0 }, wandEntry), 1.0, 0.001)
+    end)
+
+    T.Test("regression: staff/wand speed multiplier fields are no longer supported and never change cast speed", function()
+        local defs = CustomSpells.ParseDefinitions([[{"schemaVersion":1,"spells":{"OldMult":{"enabled":true,"category":"Fire","speed":1.5,"staffSpeedMultiplier":0.5,"wandSpeedMultiplier":3.0}}}]])
+        T.AssertNil(defs["oldmult"].staffSpeedMultiplier)
+        T.AssertNil(defs["oldmult"].wandSpeedMultiplier)
+        T.AssertNil(CombatEngine.GetWeaponSpeedMultiplier)
+        T.AssertNil(CombatEngine.ResolveCastRate)
+
+        local wandState = { HasMagicWeaponEquipped = true, LastKnownWeaponSuffix = "Wand", LastKnownEquippedElement = "fire_wand" }
+        local staffState = { HasMagicWeaponEquipped = true, LastKnownWeaponSuffix = "Staff", LastKnownEquippedElement = "fire" }
+        local entry = { shortName = "OldMult", categoryTag = "Fire", customOverrideSpeed = 1.5,
+            staffSpeedMultiplier = 0.5, wandSpeedMultiplier = 3.0 }
+        T.AssertNear(CombatEngine.ComputeEffectiveStepSpeed(wandState, { speed = 1.0 }, entry), 1.5, 0.001)
+        T.AssertNear(CombatEngine.ComputeEffectiveStepSpeed(staffState, { speed = 1.0 }, entry), 1.5, 0.001)
+    end)
+
+    T.Test("shipped schema and editor no longer expose staff/wand speed multipliers", function()
+        local function read(path)
+            local f = io.open(path, "rb"); T.AssertNotNil(f, path); local r = f:read("*a"); f:close(); return r
+        end
+        local schema = read(MOD_ROOT .. "/schemas/custom_spells.schema.json")
+        T.AssertFalse(schema:find("staffSpeedMultiplier", 1, true) ~= nil)
+        T.AssertFalse(schema:find("wandSpeedMultiplier", 1, true) ~= nil)
+        local ed = read(MOD_ROOT .. "/editor/js/spells_tab.js")
+        T.AssertFalse(ed:find("Staff Speed Mult", 1, true) ~= nil)
+        T.AssertFalse(ed:find("Wand Speed Mult", 1, true) ~= nil)
     end)
 
     T.Test("ConfigManager.ResolveStepEntry resolves custom spell stages without category duplication", function()

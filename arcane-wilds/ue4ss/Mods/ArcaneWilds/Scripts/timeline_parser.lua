@@ -148,6 +148,9 @@ local CUE_KEY_MAP = {
     damagepulse= { cueType = "hit",   alwaysCue = true,  defaultTarget = "player" },
     decal      = { cueType = "decal", alwaysCue = true,  defaultTarget = "player" },
     shake      = { cueType = "shake", alwaysCue = true,  defaultTarget = "player" },
+    stamina    = { cueType = "stamina", alwaysCue = true, defaultTarget = "player" },
+    staminacue = { cueType = "stamina", alwaysCue = true, defaultTarget = "player" },
+    usestamina = { cueType = "stamina", alwaysCue = true, defaultTarget = "player" },
     camerashake= { cueType = "shake", alwaysCue = true,  defaultTarget = "player" },
     chainstrike= { cueType = "chainstrike", alwaysCue = true, defaultTarget = "lock" },
     strike     = { cueType = "chainstrike", alwaysCue = true, defaultTarget = "lock" },
@@ -337,6 +340,8 @@ function TimelineParser.ParseCueLine(cueType, rawVal, defaultTarget)
                 params.idLower = val:lower()
             elseif kl == "rate" or kl == "speed" or kl == "playrate" then
                 params.rate = tonumber(val) or 1.0
+            elseif kl == "stamina" or kl == "staminacost" or kl == "cost" then
+                params.staminaCost = math.max(0.0, tonumber(val) or 0.0)
             elseif kl == "start" or kl == "starttime" then
                 params.start = tonumber(val) or 0.0
             elseif kl == "dur" or kl == "duration" then
@@ -697,7 +702,12 @@ function TimelineParser.ParseJsonCue(cueObj)
     if cueObj.start ~= nil then
         params.start = tonumber(cueObj.start) or 0.0
     end
-
+    do
+        local rawStamina = cueObj.staminaCost
+        if rawStamina == nil then rawStamina = cueObj.stamina end
+        if rawStamina == nil and resolvedType == "stamina" then rawStamina = cueObj.cost end
+        if rawStamina ~= nil then params.staminaCost = math.max(0.0, tonumber(rawStamina) or 0.0) end
+    end
     local rawDur = cueObj.duration ~= nil and cueObj.duration or cueObj.dur
     if rawDur ~= nil then
         if type(rawDur) == "string" and rawDur:lower() == "auto" then
@@ -1192,6 +1202,7 @@ local SERIALIZE_KEY_LABELS = {
     hit   = "Hit",
     decal = "Decal",
     shake = "Shake",
+    stamina = "Stamina",
     chainstrike = "ChainStrike"
 }
 
@@ -1236,6 +1247,7 @@ function TimelineParser.SerializeCue(cue)
     if p.slot and p.slot ~= "auto" then table.insert(parts, "slot=" .. tostring(p.slot)) end
     if p.section and p.section ~= "" then table.insert(parts, "section=" .. tostring(p.section)) end
     if p.rate and math.abs(p.rate - 1.0) > 1e-4 then table.insert(parts, "rate=" .. FormatNumber(p.rate)) end
+    if p.staminaCost ~= nil and p.staminaCost > 0 then table.insert(parts, "stamina=" .. FormatNumber(p.staminaCost)) end
     if p.start and math.abs(p.start) > 1e-4 then table.insert(parts, "start=" .. FormatNumber(p.start)) end
     if p.dur ~= nil then table.insert(parts, "dur=" .. FormatNumber(p.dur)) end
     if p.blendIn ~= nil then table.insert(parts, "blendIn=" .. FormatNumber(p.blendIn)) end

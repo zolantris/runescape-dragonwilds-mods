@@ -173,9 +173,20 @@
             "hit",
             "decal",
             "shake",
-            "chainstrike"
+            "chainstrike",
+            "stamina"
           ],
           "description": "Cue action type executed on the spell timeline."
+        },
+        "staminaCost": {
+          "type": "number",
+          "minimum": 0,
+          "description": "Stamina drained when this cue fires (any cue type). For type 'stamina' cues, 'cost' is accepted as an alias."
+        },
+        "cost": {
+          "type": "number",
+          "minimum": 0,
+          "description": "Alias of staminaCost for type 'stamina' cues."
         },
         "id": {
           "type": "string",
@@ -455,18 +466,6 @@
           "minimum": 0.05,
           "maximum": 10.0,
           "description": "Optional per-spell damage multiplier when cast with a Wand (defaults to global WandDamageMultiplier, 0.75)."
-        },
-        "staffSpeedMultiplier": {
-          "type": "number",
-          "minimum": 0.1,
-          "maximum": 5.0,
-          "description": "Optional per-spell speed multiplier when cast with a Staff (defaults to 1.0)."
-        },
-        "wandSpeedMultiplier": {
-          "type": "number",
-          "minimum": 0.1,
-          "maximum": 5.0,
-          "description": "Optional per-spell speed multiplier when cast with a Wand (defaults to 1.0)."
         },
         "staffTierStep": {
           "type": "number",

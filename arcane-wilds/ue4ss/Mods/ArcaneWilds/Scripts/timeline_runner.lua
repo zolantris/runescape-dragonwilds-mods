@@ -5,6 +5,7 @@
 
 local TimelineRunner = {}
 local DirectionResolver = require("direction_resolver")
+local StaminaCost = require("stamina_cost")
 
 local TimelineInstanceCounter = 0
 local CachedUeClasses = {}
@@ -1562,7 +1563,21 @@ local function ExecuteCueOnGameThread(tlInst, cue, cueState, config, state, pawn
     local stageSpeed = tlInst.stageSpeed or 1.0
     local scaleSpeed = (tlInst.timeline.scaleWithSpeed ~= false) and (p.scaleWithSpeed ~= false)
 
-    if cType == "anim" then
+    -- Stamina cost: any cue may carry staminaCost; a dedicated "stamina" cue just applies it.
+    local staminaCost = StaminaCost.NormalizeCost(p.staminaCost)
+    if staminaCost then
+        local okSt, how = StaminaCost.Consume(pawn, staminaCost, debugLogFn)
+        if debugLogFn then
+            debugLogFn(string.format("Timeline [%s] Cue #%d (%s) stamina cost %s -> %s",
+                tostring(tlInst.spellName), tonumber(cue.index) or 0, tostring(cType),
+                tostring(staminaCost), okSt and tostring(how) or ("failed: " .. tostring(how))))
+        end
+    end
+
+    if cType == "stamina" then
+        cueState.expectedDur = 0.0
+
+    elseif cType == "anim" then
         local effectiveAsset = cue.asset
         if type(cue.directional) == "table" then
             local pc = nil

@@ -523,4 +523,32 @@ T.Suite("input_blocker", function()
         T.AssertTrue(keySetBlocking["MiddleMouseButton"])
         T.AssertTrue(keySetBlocking["Gamepad_RightShoulder"])
     end)
-end)
+    T.Test("shared action RUN resolves to Shift + L3 and is recognized case-insensitively", function()
+        T.AssertEq(InputBlocker.GetSharedActionName("run"), "RUN")
+        T.AssertEq(InputBlocker.GetSharedActionName("  Sprint "), "RUN")
+        T.AssertEq(InputBlocker.GetSharedActionName("special_action"), "SPECIAL")
+        T.AssertNil(InputBlocker.GetSharedActionName("Shift"))
+        T.AssertNil(InputBlocker.GetSharedActionName(nil))
+        T.AssertNil(InputBlocker.ResolveSharedAction({}, "1"))
+        local keys = InputBlocker.ResolveSharedAction({}, "RUN")
+        T.AssertEq(#keys, 3)
+        T.AssertEq(keys[1], "LeftShift")
+        T.AssertEq(keys[2], "RightShift")
+        T.AssertEq(keys[3], "Gamepad_LeftThumbstick")
+        -- returned list is a copy (mutating it must not corrupt defaults)
+        keys[1] = "X"
+        T.AssertEq(InputBlocker.DEFAULT_RUN_KEYS[1], "LeftShift")
+    end)
+
+    T.Test("RUN modifier excludes shift and thumbstick keys from suppression", function()
+        local env = SetupEnhancedInputEnvironment()
+        local config = ConfigManager.CreateDefaultConfig()
+        local bindings = {
+            { modifier = "RUN", keysRaw = "1, Gamepad_LeftThumbstick, LeftShift", target = "AirBlast" }
+        }
+        local suppressed = InputBlocker.CollectActiveSuppressedKeys(
+            config, env.pc, bindings, ParseKeyList,
+            function(_, m) return m == "RUN" end, NormalizeKey, {})
+        T.AssertEq(#suppressed, 1)
+        T.AssertEq(suppressed[1], "One")
+    end)end)
