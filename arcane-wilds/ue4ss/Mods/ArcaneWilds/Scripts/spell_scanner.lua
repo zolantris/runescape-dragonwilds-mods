@@ -960,22 +960,38 @@ function SpellScanner.ScanAndPatchSpells(cfg, modVersion, detectedPath, nameMapB
                         end
                     end)
                 end
-                if uShort ~= "" and not spellRegistry[uShort:lower()] then
-                    spellRegistry[uShort:lower()] = {
-                        spellObj = usp,
-                        montageObj = montageObj,
-                        costItems = costItems,
-                        prevSpellObj = nil,
-                        categoryTag = "Utility",
-                        stepIndex = 0,
-                        shortName = uShort,
-                        fullName = uFull,
-                        montageName = montageName,
-                        isSmash = false,
-                        isSpecialSpell = false,
-                        isUtilitySpell = true
-                    }
-                    discoveredLookup[uShort:lower()] = uShort
+                if uShort ~= "" then
+                    local key = uShort:lower()
+                    local existing = spellRegistry[key]
+                    if existing then
+                        -- UUtilitySpellData inherits from UDominionSpellData, so FindAllOf("DominionSpellData")
+                        -- may have already registered it under "Spell"; upgrade it to a proper Utility entry.
+                        existing.categoryTag = "Utility"
+                        existing.isUtilitySpell = true
+                        if montageObj and (not existing.montageObj or not existing.montageObj:IsValid()) then
+                            existing.montageObj = montageObj
+                            existing.montageName = montageName
+                        end
+                        if costItems and (not existing.costItems or #existing.costItems == 0) then
+                            existing.costItems = costItems
+                        end
+                    else
+                        spellRegistry[key] = {
+                            spellObj = usp,
+                            montageObj = montageObj,
+                            costItems = costItems,
+                            prevSpellObj = nil,
+                            categoryTag = "Utility",
+                            stepIndex = 0,
+                            shortName = uShort,
+                            fullName = uFull,
+                            montageName = montageName,
+                            isSmash = false,
+                            isSpecialSpell = false,
+                            isUtilitySpell = true
+                        }
+                    end
+                    discoveredLookup[key] = uShort
                     if montageName and montageName ~= "" and not discoveredLookup[montageName:lower()] then
                         discoveredLookup[montageName:lower()] = uShort
                     end

@@ -443,6 +443,26 @@ T.Suite("custom_spells + timeline_parser", function()
         T.AssertEq(#prepared, 1)
     end)
 
+    T.Test("regression: UtilitySpellData already returned by FindAllOf(DominionSpellData) is upgraded to isUtilitySpell=true", function()
+        Mock.Reset()
+        local SpellScanner = require("spell_scanner")
+        SpellScanner.ClearSnapshots()
+        local mont = Mock.MakeUObject("AnimMontage /Game/Art/AM_PlayerM_Sorcery_Spellcast_Rocksplosion.AM_PlayerM_Sorcery_Spellcast_Rocksplosion")
+        local usp = Mock.MakeUObject("UtilitySpellData /Game/Gameplay/UtilityMagic/USD_Rocksplosion.USD_Rocksplosion", {
+            SpellPlacementMontage = mont,
+        })
+        -- In UE4SS, FindAllOf("DominionSpellData") includes subclasses like UtilitySpellData
+        Mock.RegisterClassInstance("DominionSpellData", usp)
+        Mock.RegisterClassInstance("UtilitySpellData", usp)
+
+        local _, _, reg = SpellScanner.ScanAndPatchSpells({ Enabled = true, UnlockUtilitySpells = false, MaxMoveSpeed = 600.0 }, "test", nil, {}, {}, nil)
+        local entry = reg["usd_rocksplosion"]
+        T.AssertNotNil(entry, "USD_Rocksplosion should be registered")
+        T.AssertTrue(entry.isUtilitySpell, "entry must be upgraded to isUtilitySpell=true")
+        T.AssertEq(entry.categoryTag, "Utility")
+        T.AssertEq(entry.montageObj, mont, "SpellPlacementMontage should be populated")
+    end)
+
     T.Test("BuildTimeline parses requireImpact=true on cues", function()
         local fixture = [[{
             "schemaVersion": 1,
