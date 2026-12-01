@@ -1091,7 +1091,7 @@ export class SpellsTab {
     const rawAt = String(cue.at ?? "@0.00").trim();
     let atMode = "time";
     let atTimeSec = 0;
-    let atCueId = earlierIds[0]?.id || "";
+    let selectedCueIds = [];
     let atOffsetSec = 0;
 
     if (rawAt === "&" || rawAt.startsWith("&+")) {
@@ -1102,9 +1102,9 @@ export class SpellsTab {
       atOffsetSec = rawAt.startsWith(">+") ? (parseFloat(rawAt.slice(2)) || 0) : 0;
     } else if (rawAt.startsWith(">")) {
       atMode = "after_cue";
-      const m = rawAt.match(/^>([A-Za-z0-9_-]+)(?:\+([0-9.]+))?$/);
+      const m = rawAt.match(/^>([A-Za-z0-9_,-]+)(?:\+([0-9.]+))?$/);
       if (m) {
-        atCueId = m[1];
+        selectedCueIds = m[1].split(",").map((s) => s.trim()).filter(Boolean);
         atOffsetSec = m[2] ? (parseFloat(m[2]) || 0) : 0;
       }
     } else {
@@ -1120,9 +1120,10 @@ export class SpellsTab {
       } else if (atMode === "after_prev") {
         cue.at = atOffsetSec > 0 ? `>+${Number(atOffsetSec).toFixed(2)}` : ">";
       } else if (atMode === "after_cue") {
-        const refId = atCueId || earlierIds[0]?.id || "";
-        if (refId) {
-          cue.at = atOffsetSec > 0 ? `>${refId}+${Number(atOffsetSec).toFixed(2)}` : `>${refId}`;
+        const refs = selectedCueIds.length > 0 ? selectedCueIds : (earlierIds[0] ? [earlierIds[0].id] : []);
+        if (refs.length > 0) {
+          const joined = refs.join(",");
+          cue.at = atOffsetSec > 0 ? `>${joined}+${Number(atOffsetSec).toFixed(2)}` : `>${joined}`;
         } else {
           cue.at = ">";
         }
@@ -1142,6 +1143,7 @@ export class SpellsTab {
     timingRow.style.alignItems = "center";
 
     const modeSel = document.createElement("select");
+    modeSel.className = "select";
     modeSel.disabled = readOnly;
     modeSel.style.flex = "1 1 auto";
     const modeOpts = [
@@ -1159,8 +1161,11 @@ export class SpellsTab {
     }
     modeSel.addEventListener("change", () => {
       atMode = modeSel.value;
-      if (atMode === "after_cue" && !earlierIds.some((e) => e.id === atCueId)) {
-        atCueId = earlierIds[0]?.id || "";
+      if (atMode === "after_cue") {
+        selectedCueIds = selectedCueIds.filter((id) => earlierIds.some((e) => e.id === id));
+        if (selectedCueIds.length === 0 && earlierIds[0]) {
+          selectedCueIds = [earlierIds[0].id];
+        }
       }
       rebuildAtString();
       this.render();
@@ -1169,12 +1174,14 @@ export class SpellsTab {
 
     if (atMode === "time") {
       const secInput = document.createElement("input");
+      secInput.className = "input";
       secInput.type = "number";
       secInput.step = "0.05";
       secInput.min = "0";
       secInput.value = String(atTimeSec);
       secInput.disabled = readOnly;
       secInput.style.width = "76px";
+      secInput.style.flexShrink = "0";
       secInput.title = "Seconds after cast start";
       secInput.addEventListener("input", () => {
         atTimeSec = Math.max(0, parseFloat(secInput.value) || 0);
@@ -1182,45 +1189,16 @@ export class SpellsTab {
       });
       timingRow.appendChild(secInput);
     } else if (atMode === "after_cue") {
-      const cueSel = document.createElement("select");
-      cueSel.disabled = readOnly || earlierIds.length === 0;
-      cueSel.style.flex = "1 1 auto";
-      if (earlierIds.length === 0) {
-        const opt = document.createElement("option");
-        opt.value = "";
-        opt.textContent = "(Add a Cue ID above first)";
-        cueSel.appendChild(opt);
-      } else {
-        const hasCurrent = earlierIds.some((e) => e.id === atCueId);
-        if (!hasCurrent && atCueId) {
-          const warnOpt = document.createElement("option");
-          warnOpt.value = atCueId;
-          warnOpt.textContent = `⚠ Missing: ${atCueId}`;
-          warnOpt.selected = true;
-          cueSel.appendChild(warnOpt);
-        }
-        for (const e of earlierIds) {
-          const opt = document.createElement("option");
-          opt.value = e.id;
-          opt.textContent = e.label;
-          if (e.id === atCueId) opt.selected = true;
-          cueSel.appendChild(opt);
-        }
-      }
-      cueSel.addEventListener("change", () => {
-        atCueId = cueSel.value;
-        rebuildAtString();
-      });
-      timingRow.appendChild(cueSel);
-
       const offInput = document.createElement("input");
+      offInput.className = "input";
       offInput.type = "number";
       offInput.step = "0.05";
       offInput.min = "0";
       offInput.value = String(atOffsetSec);
       offInput.disabled = readOnly;
       offInput.style.width = "68px";
-      offInput.title = "Optional extra delay (sec) after the referenced cue finishes";
+      offInput.style.flexShrink = "0";
+      offInput.title = "Optional extra delay (sec) after each selected cue finishes";
       offInput.placeholder = "+0s";
       offInput.addEventListener("input", () => {
         atOffsetSec = Math.max(0, parseFloat(offInput.value) || 0);
@@ -1229,12 +1207,14 @@ export class SpellsTab {
       timingRow.appendChild(offInput);
     } else {
       const offInput = document.createElement("input");
+      offInput.className = "input";
       offInput.type = "number";
       offInput.step = "0.05";
       offInput.min = "0";
       offInput.value = String(atOffsetSec);
       offInput.disabled = readOnly;
       offInput.style.width = "68px";
+      offInput.style.flexShrink = "0";
       offInput.title = "Optional extra delay (sec)";
       offInput.placeholder = "+0s";
       offInput.addEventListener("input", () => {
@@ -1246,6 +1226,53 @@ export class SpellsTab {
 
     timingWrap.appendChild(timingRow);
 
+    if (atMode === "after_cue") {
+      const multiBox = document.createElement("div");
+      multiBox.style.display = "flex";
+      multiBox.style.flexWrap = "wrap";
+      multiBox.style.gap = "6px";
+      multiBox.style.marginTop = "5px";
+
+      if (earlierIds.length === 0) {
+        const hint = document.createElement("span");
+        hint.style.fontSize = "11px";
+        hint.style.color = "var(--text-muted)";
+        hint.textContent = "Add a Cue ID to an earlier cue above to select it here.";
+        multiBox.appendChild(hint);
+      } else {
+        const selectedSet = new Set(selectedCueIds);
+        for (const e of earlierIds) {
+          const pill = document.createElement("label");
+          pill.style.display = "inline-flex";
+          pill.style.alignItems = "center";
+          pill.style.gap = "4px";
+          pill.style.padding = "2px 8px";
+          pill.style.borderRadius = "99px";
+          pill.style.fontSize = "12px";
+          pill.style.textTransform = "none";
+          pill.style.letterSpacing = "normal";
+          pill.style.color = "var(--text)";
+          pill.style.border = "1px solid var(--border)";
+          pill.style.background = selectedSet.has(e.id) ? "var(--surface-3)" : "var(--surface-2)";
+          pill.style.cursor = readOnly ? "default" : "pointer";
+          const cb = document.createElement("input");
+          cb.type = "checkbox";
+          cb.checked = selectedSet.has(e.id);
+          cb.disabled = readOnly;
+          cb.addEventListener("change", () => {
+            if (cb.checked) selectedSet.add(e.id);
+            else selectedSet.delete(e.id);
+            selectedCueIds = earlierIds.map((x) => x.id).filter((id) => selectedSet.has(id));
+            rebuildAtString();
+            this.render();
+          });
+          pill.append(cb, document.createTextNode(e.label));
+          multiBox.appendChild(pill);
+        }
+      }
+      timingWrap.appendChild(multiBox);
+    }
+
     if (atMode === "after_cue" || cue.target === "impact" || cue.requireImpact === true) {
       const reqWrap = document.createElement("label");
       reqWrap.style.display = "inline-flex";
@@ -1253,6 +1280,9 @@ export class SpellsTab {
       reqWrap.style.gap = "6px";
       reqWrap.style.marginTop = "4px";
       reqWrap.style.fontSize = "12px";
+      reqWrap.style.textTransform = "none";
+      reqWrap.style.letterSpacing = "normal";
+      reqWrap.style.color = "var(--text)";
       reqWrap.style.cursor = "pointer";
       reqWrap.title = "Cancel/skip this cue if the tracked projectile times out without an actual impact";
       const reqCb = document.createElement("input");

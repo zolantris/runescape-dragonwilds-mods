@@ -990,10 +990,36 @@ function TimelineParser.BuildTimeline(def)
     if def and def.jsonCues and #def.jsonCues > 0 then
         for _, jc in ipairs(def.jsonCues) do
             if not (type(jc) == "table" and jc.enabled == false) then
-                local cue, warn = TimelineParser.ParseJsonCue(jc)
-                if warn then table.insert(warnings, warn) end
-                if cue then
-                    table.insert(cues, cue)
+                local rawAt = type(jc) == "table" and type(jc.at) == "string" and Trim(jc.at) or nil
+                local multiIds, multiSuffix = nil, ""
+                if rawAt and rawAt:sub(1, 1) == ">" and rawAt:find(",", 2, true) then
+                    local body, off = rawAt:sub(2):match("^([^+]+)(%+.*)$")
+                    if not body then body = rawAt:sub(2); off = "" end
+                    multiIds = {}
+                    for tok in body:gmatch("[^,]+") do
+                        local tid = Trim(tok)
+                        if tid ~= "" then table.insert(multiIds, tid) end
+                    end
+                    multiSuffix = off or ""
+                end
+
+                if multiIds and #multiIds > 1 then
+                    for _, refId in ipairs(multiIds) do
+                        local clone = {}
+                        for k, v in pairs(jc) do clone[k] = v end
+                        clone.at = ">" .. refId .. multiSuffix
+                        local cue, warn = TimelineParser.ParseJsonCue(clone)
+                        if warn then table.insert(warnings, warn) end
+                        if cue then
+                            table.insert(cues, cue)
+                        end
+                    end
+                else
+                    local cue, warn = TimelineParser.ParseJsonCue(jc)
+                    if warn then table.insert(warnings, warn) end
+                    if cue then
+                        table.insert(cues, cue)
+                    end
                 end
             end
         end

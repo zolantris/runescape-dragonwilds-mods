@@ -482,6 +482,75 @@
           "rate": 1.0
         }
       ]
+    },
+    "DemoDoubleFireImpactEffect": {
+      "enabled": true,
+      "displayName": "Demo Double Fire Impact Effect",
+      "description": "Two-stage Fire projectile demo with multi-ID impact explosion VFX, SFX, AoE damage, knockback, and stun.",
+      "category": "Fire",
+      "baseSpell": null,
+      "speed": 1.5,
+      "clamp": true,
+      "requiredMagicLevel": 0,
+      "scaleWithStaff": true,
+      "damageScaling": "full",
+      "runeCost": {
+        "type": "fire",
+        "count": 1
+      },
+      "timelineDuration": "auto",
+      "overlapPolicy": "parallel",
+      "cues": [
+        {
+          "type": "spell",
+          "id": "proj1",
+          "at": "@0.00",
+          "asset": "DA_Spell_Primary_Fire_01",
+          "trackImpact": true,
+          "impactTimeout": 1.8
+        },
+        {
+          "type": "spell",
+          "id": "proj2",
+          "at": ">proj1",
+          "asset": "DA_Spell_Primary_Fire_02",
+          "trackImpact": true,
+          "impactTimeout": 1.8
+        },
+        {
+          "type": "vfx",
+          "at": ">proj1,proj2",
+          "asset": "/UmbralSands/Art/VFX/AI/Kothaar/TokXil/Projectiles/NS_TokXil_Fireball_AoE.NS_TokXil_Fireball_AoE",
+          "target": "impact",
+          "requireImpact": true,
+          "scale": 1,
+          "duration": 0.8
+        },
+        {
+          "type": "sfx",
+          "at": ">proj1,proj2",
+          "asset": "/Game/Audio/SoundWaves/SFX/Player/Local/Pl_Combat/Magic/FireMagic/AW_Co_Magic_Fireball_Impact_04.AW_Co_Magic_Fireball_Impact_04",
+          "target": "impact",
+          "requireImpact": true,
+          "volume": 1,
+          "pitch": 1
+        },
+        {
+          "type": "hit",
+          "at": ">proj1,proj2",
+          "target": "impact",
+          "requireImpact": true,
+          "radius": 300,
+          "damage": [
+            45,
+            85
+          ],
+          "class": "Magical",
+          "force": 220,
+          "stun": 0.5,
+          "ge": "GE_AddBurning"
+        }
+      ]
     }
   }
 }

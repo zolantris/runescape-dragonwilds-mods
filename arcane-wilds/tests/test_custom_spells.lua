@@ -351,6 +351,37 @@ T.Suite("custom_spells + timeline_parser", function()
         T.AssertTrue(tl.cues[2].params.requireImpact)
     end)
 
+    T.Test("BuildTimeline expands multi-ID cue triggers (>proj1,proj2+0.05) into one cue per ID", function()
+        local fixture = [[{
+            "schemaVersion": 1,
+            "spells": {
+                "MultiImpactTest": {
+                    "enabled": true,
+                    "category": "Air",
+                    "cues": [
+                        { "type": "spell", "id": "proj1", "at": "@0.00", "asset": "DA_Spell_Primary_Air_01", "trackImpact": true },
+                        { "type": "spell", "id": "proj2", "at": "@0.20", "asset": "DA_Spell_Primary_Fire_02", "trackImpact": true },
+                        { "type": "vfx",   "at": ">proj1,proj2+0.05", "asset": "lightning", "target": "impact", "requireImpact": true }
+                    ]
+                }
+            }
+        }]]
+        local defs, err = CustomSpells.ParseDefinitions(fixture)
+        T.AssertNil(err)
+        local tl, warnings = TimelineParser.BuildTimeline(defs["multiimpacttest"])
+        T.AssertNotNil(tl)
+        T.AssertEq(#warnings, 0)
+        T.AssertEq(#tl.cues, 4)
+        T.AssertEq(tl.cues[3].type, "vfx")
+        T.AssertEq(tl.cues[3].timing.anchorId, "proj1")
+        T.AssertEq(tl.cues[3].anchorIndex, 1)
+        T.AssertNear(tl.cues[3].timing.offset, 0.05)
+        T.AssertEq(tl.cues[4].type, "vfx")
+        T.AssertEq(tl.cues[4].timing.anchorId, "proj2")
+        T.AssertEq(tl.cues[4].anchorIndex, 2)
+        T.AssertNear(tl.cues[4].timing.offset, 0.05)
+    end)
+
     T.Test("regression: DominionSpellData asset in montage/anim cue is rejected safely without AnimSequence scan", function()
         Mock.Reset()
         CustomSpells.ClearCache()
