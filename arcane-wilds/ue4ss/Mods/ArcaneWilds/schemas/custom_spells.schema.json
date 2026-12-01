@@ -229,6 +229,8 @@
           ]
         },
         "rate": { "type": "number", "minimum": 0.1, "default": 1.0, "description": "Animation playback rate multiplier (defaults to 1.0)." },
+        "staffRate": { "type": "number", "minimum": 0.1, "description": "Optional playback rate override for this cue when holding a Staff (falls back to rate)." },
+        "wandRate": { "type": "number", "minimum": 0.1, "description": "Optional playback rate override for this cue when holding a Wand (falls back to rate)." },
         "start": { "type": "number", "minimum": 0, "description": "Start time offset in seconds for Anim/SFX." },
         "slot": {
           "type": "string",

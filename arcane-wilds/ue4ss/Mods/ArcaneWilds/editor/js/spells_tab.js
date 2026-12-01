@@ -1413,11 +1413,21 @@ export class SpellsTab {
       }, true));
     }
 
-    if (t === "spell") {
+    if (t === "spell" || t === "custom_spell") {
       grid.appendChild(makeNumberField("Cast Speed (Rate)", cue.rate ?? 1.0, 0.1, 0.1, (v) => {
         cue.rate = v;
         this.onDirty();
       }));
+      grid.appendChild(makeNumberField("Staff Rate (optional)", cue.staffRate ?? "", 0.1, 0.1, (v) => {
+        if (v === null) delete cue.staffRate;
+        else cue.staffRate = v;
+        this.onDirty();
+      }, true));
+      grid.appendChild(makeNumberField("Wand Rate (optional)", cue.wandRate ?? "", 0.1, 0.1, (v) => {
+        if (v === null) delete cue.wandRate;
+        else cue.wandRate = v;
+        this.onDirty();
+      }, true));
     }
 
     if (t === "anim" || t === "weaponAnim" || t === "targetAnim") {
@@ -1425,6 +1435,16 @@ export class SpellsTab {
         cue.rate = v;
         this.onDirty();
       }));
+      grid.appendChild(makeNumberField("Staff Rate (optional)", cue.staffRate ?? "", 0.1, 0.1, (v) => {
+        if (v === null) delete cue.staffRate;
+        else cue.staffRate = v;
+        this.onDirty();
+      }, true));
+      grid.appendChild(makeNumberField("Wand Rate (optional)", cue.wandRate ?? "", 0.1, 0.1, (v) => {
+        if (v === null) delete cue.wandRate;
+        else cue.wandRate = v;
+        this.onDirty();
+      }, true));
       grid.appendChild(makeSelectField("Anim Slot", cue.slot || "auto", ANIM_SLOTS, (v) => {
         cue.slot = v;
         this.onDirty();

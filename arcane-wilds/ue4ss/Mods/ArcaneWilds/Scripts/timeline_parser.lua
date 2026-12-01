@@ -340,6 +340,12 @@ function TimelineParser.ParseCueLine(cueType, rawVal, defaultTarget)
                 params.idLower = val:lower()
             elseif kl == "rate" or kl == "speed" or kl == "playrate" then
                 params.rate = tonumber(val) or 1.0
+            elseif kl == "staffrate" or kl == "staffspeed" then
+                local n = tonumber(val)
+                if n and n > 0 then params.staffRate = n end
+            elseif kl == "wandrate" or kl == "wandspeed" then
+                local n = tonumber(val)
+                if n and n > 0 then params.wandRate = n end
             elseif kl == "stamina" or kl == "staminacost" or kl == "cost" then
                 params.staminaCost = math.max(0.0, tonumber(val) or 0.0)
             elseif kl == "start" or kl == "starttime" then
@@ -698,6 +704,14 @@ function TimelineParser.ParseJsonCue(cueObj)
     end
     if cueObj.rate ~= nil or cueObj.speed ~= nil then
         params.rate = tonumber(cueObj.rate or cueObj.speed) or 1.0
+    end
+    if cueObj.staffRate ~= nil then
+        local n = tonumber(cueObj.staffRate)
+        if n and n > 0 then params.staffRate = n end
+    end
+    if cueObj.wandRate ~= nil then
+        local n = tonumber(cueObj.wandRate)
+        if n and n > 0 then params.wandRate = n end
     end
     if cueObj.start ~= nil then
         params.start = tonumber(cueObj.start) or 0.0
@@ -1247,6 +1261,8 @@ function TimelineParser.SerializeCue(cue)
     if p.slot and p.slot ~= "auto" then table.insert(parts, "slot=" .. tostring(p.slot)) end
     if p.section and p.section ~= "" then table.insert(parts, "section=" .. tostring(p.section)) end
     if p.rate and math.abs(p.rate - 1.0) > 1e-4 then table.insert(parts, "rate=" .. FormatNumber(p.rate)) end
+    if p.staffRate and p.staffRate > 0 then table.insert(parts, "staffRate=" .. FormatNumber(p.staffRate)) end
+    if p.wandRate and p.wandRate > 0 then table.insert(parts, "wandRate=" .. FormatNumber(p.wandRate)) end
     if p.staminaCost ~= nil and p.staminaCost > 0 then table.insert(parts, "stamina=" .. FormatNumber(p.staminaCost)) end
     if p.start and math.abs(p.start) > 1e-4 then table.insert(parts, "start=" .. FormatNumber(p.start)) end
     if p.dur ~= nil then table.insert(parts, "dur=" .. FormatNumber(p.dur)) end

@@ -1545,6 +1545,30 @@ local function ApplySpellCueMontageRate(pawn, effectiveRate)
     return applied
 end
 
+-- Resolve per-cue playback rate, preferring optional staffRate / wandRate for the equipped weapon.
+function TimelineRunner.ResolveCueRate(p, state, defaultRate)
+    local fallback = tonumber(p and p.rate) or tonumber(defaultRate) or 1.0
+    if not p or not state or state.HasMagicWeaponEquipped ~= true then
+        return fallback
+    end
+    local suffix = (state.LastKnownWeaponSuffix or ""):lower()
+    local name = (state.LastKnownWeaponName or ""):lower()
+    local equipped = (state.LastKnownEquippedElement or ""):lower()
+    local isWand = suffix:find("wand", 1, true) ~= nil
+        or name:find("wand", 1, true) ~= nil
+        or equipped:find("_wand$", 1) ~= nil
+    local override = nil
+    if isWand then
+        override = tonumber(p.wandRate)
+    else
+        override = tonumber(p.staffRate)
+    end
+    if override and override > 0 then
+        return override
+    end
+    return fallback
+end
+
 -- Execute a single cue on the Game Thread and populate cueState handles for duration/cleanup.
 local function ExecuteCueOnGameThread(tlInst, cue, cueState, config, state, pawn, combatMagic, customSpells, safeGetNameFn, debugLogFn)
     local p = cue.params or {}
@@ -1615,7 +1639,7 @@ local function ExecuteCueOnGameThread(tlInst, cue, cueState, config, state, pawn
         end
         isMontage = ObjectIsClass(animObj, "/Script/Engine.AnimMontage")
 
-        local baseRate = tonumber(p.rate) or 1.0
+        local baseRate = TimelineRunner.ResolveCueRate(p, state, 1.0)
         local effectiveRate = scaleSpeed and (baseRate * stageSpeed) or baseRate
         local assetLow = tostring(effectiveAsset or ""):lower()
         local isHeavyWeaponMont = assetLow:find("greatsword", 1, true) ~= nil or assetLow:find("godsword", 1, true) ~= nil or assetLow:find("special", 1, true) ~= nil
@@ -2002,7 +2026,7 @@ local function ExecuteCueOnGameThread(tlInst, cue, cueState, config, state, pawn
         end)
 
         if IsValidUObject(spObj) and ValidateCueAssetType(spObj, "spell", tlInst.spellName, cue.index, cue.asset) then
-            local baseRate = tonumber(p.rate) or 1.0
+            local baseRate = TimelineRunner.ResolveCueRate(p, state, 1.0)
             local effectiveRate = scaleSpeed and (baseRate * stageSpeed) or baseRate
             if tlInst.entry and (tlInst.entry.isClamped or tlInst.entry.isSmash) and (config and config.EnableFinisherSpeedClamp ~= false) then
                 local clampMax = math.max(1.0, tonumber(config.MaxFinisherSpeedClamp) or 5.0)
@@ -2102,7 +2126,7 @@ local function ExecuteCueOnGameThread(tlInst, cue, cueState, config, state, pawn
             return
         end
 
-        local baseRate = tonumber(p.rate) or tonumber(targetEntry.customOverrideSpeed) or 1.0
+        local baseRate = TimelineRunner.ResolveCueRate(p, state, targetEntry.customOverrideSpeed or 1.0)
         local effectiveRate = math.max(0.25, scaleSpeed and (baseRate * stageSpeed) or baseRate)
 
         -- Trigger base spell if the referenced custom spell has one (sub-spell bypasses rune cost / level gate)

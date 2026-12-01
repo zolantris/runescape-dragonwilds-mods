@@ -351,6 +351,63 @@ T.Suite("custom_spells + timeline_parser", function()
         T.AssertContains(text, "rate=2.5")
     end)
 
+    T.Test("per-cue staffRate and wandRate parse, serialize, and resolve by equipped weapon", function()
+        local fixture = [[{
+            "schemaVersion": 1,
+            "spells": {
+                "WeaponCueRates": {
+                    "enabled": true,
+                    "category": "Fire",
+                    "cues": [
+                        { "type": "spell", "id": "a", "at": "@0.00", "asset": "DA_Spell_Primary_Fire_01", "rate": 1.2, "staffRate": 1.6, "wandRate": 2.4 },
+                        { "type": "anim", "at": "@0.00", "asset": "AM_Test", "rate": 1.1, "staffRate": 0, "wandRate": -1 }
+                    ]
+                }
+            }
+        }]]
+        local defs, err = CustomSpells.ParseDefinitions(fixture)
+        T.AssertNil(err)
+        local tl = TimelineParser.BuildTimeline(defs["weaponcuerates"])
+        T.AssertNotNil(tl)
+        local p1 = tl.cues[1].params
+        T.AssertNear(p1.staffRate, 1.6, 1e-6)
+        T.AssertNear(p1.wandRate, 2.4, 1e-6)
+        T.AssertNil(tl.cues[2].params.staffRate, "zero staffRate is ignored")
+        T.AssertNil(tl.cues[2].params.wandRate, "negative wandRate is ignored")
+
+        local ser = TimelineParser.SerializeCue(tl.cues[1])
+        T.AssertContains(ser, "staffRate=1.6")
+        T.AssertContains(ser, "wandRate=2.4")
+
+        -- Text format round-trip
+        local textDefs, textErr = CustomSpells.ParseDefinitions("[TextRates]\nCategory = Fire\nSpell = @0.00 | DA_Spell_Primary_Fire_01 | rate=1.2 | staffRate=1.8 | wandRate=2.2\n")
+        T.AssertNil(textErr)
+        local textTl = TimelineParser.BuildTimeline(textDefs["textrates"])
+        T.AssertNear(textTl.cues[1].params.staffRate, 1.8, 1e-6)
+        T.AssertNear(textTl.cues[1].params.wandRate, 2.2, 1e-6)
+
+        -- Runtime resolution
+        local TimelineRunner = require("timeline_runner")
+        local staffState = { HasMagicWeaponEquipped = true, LastKnownWeaponSuffix = "Staff", LastKnownEquippedElement = "fire" }
+        local wandState = { HasMagicWeaponEquipped = true, LastKnownWeaponSuffix = "Wand", LastKnownEquippedElement = "fire_wand" }
+        local noWeapon = { HasMagicWeaponEquipped = false }
+
+        T.AssertNear(TimelineRunner.ResolveCueRate(p1, staffState, 1.0), 1.6, 1e-6)
+        T.AssertNear(TimelineRunner.ResolveCueRate(p1, wandState, 1.0), 2.4, 1e-6)
+        T.AssertNear(TimelineRunner.ResolveCueRate(p1, noWeapon, 1.0), 1.2, 1e-6)
+        -- Fallback when only one weapon rate is set
+        T.AssertNear(TimelineRunner.ResolveCueRate({ rate = 1.3, wandRate = 2.0 }, staffState, 1.0), 1.3, 1e-6)
+        T.AssertNear(TimelineRunner.ResolveCueRate({ staffRate = 1.7 }, wandState, 1.5), 1.5, 1e-6)
+
+        -- Schema and editor expose per-cue staffRate / wandRate
+        local schemaRaw = ReadFile(MOD_ROOT .. "/schemas/custom_spells.schema.json")
+        T.AssertContains(schemaRaw, '"staffRate"')
+        T.AssertContains(schemaRaw, '"wandRate"')
+        local editorRaw = ReadFile(MOD_ROOT .. "/editor/js/spells_tab.js")
+        T.AssertContains(editorRaw, "Staff Rate (optional)")
+        T.AssertContains(editorRaw, "Wand Rate (optional)")
+    end)
+
     T.Test("BuildTimeline parses requireImpact=true on cues", function()
         local fixture = [[{
             "schemaVersion": 1,
