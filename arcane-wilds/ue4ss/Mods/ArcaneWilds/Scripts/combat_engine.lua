@@ -816,6 +816,34 @@ local function TryTriggerSpecialAbility(pawn, spellObj, debugLogFn)
     return triggered
 end
 
+function CombatEngine.PrepareUtilitySpellForPlayer(pawn, entry, debugLogFn)
+    if not pawn or not pawn:IsValid() or not entry or not entry.isUtilitySpell then
+        return false
+    end
+    if not entry.spellObj or not entry.spellObj:IsValid() then
+        return false
+    end
+    local utilComp = nil
+    pcall(function()
+        if pawn.GetPlayerUtilityMagicComponent then
+            utilComp = pawn:GetPlayerUtilityMagicComponent()
+        end
+    end)
+    if not utilComp or not utilComp:IsValid() then
+        pcall(function() utilComp = pawn.PlayerUtilityMagicComponent end)
+    end
+    if utilComp and utilComp:IsValid() and utilComp.Server_NotifyPreparingSpell then
+        local ok = pcall(function()
+            utilComp:Server_NotifyPreparingSpell(entry.spellObj)
+        end)
+        if ok and debugLogFn then
+            debugLogFn("Prepared utility spell via PlayerUtilityMagicComponent: " .. tostring(entry.shortName))
+        end
+        return ok
+    end
+    return false
+end
+
 function CombatEngine.TriggerSpellEntryForPlayer(config, state, pawn, entry, debugLogFn, combatMagic, notifyIfLocked)
     if not pawn or not pawn:IsValid() or not entry then
         return false
@@ -933,6 +961,9 @@ function CombatEngine.TriggerSpellEntryForPlayer(config, state, pawn, entry, deb
         local function fireAbility()
             pcall(function()
                 if pawn and pawn:IsValid() and bpLib and bpLib:IsValid() and entry.spellObj and entry.spellObj:IsValid() then
+                    if entry.isUtilitySpell then
+                        CombatEngine.PrepareUtilitySpellForPlayer(pawn, entry, debugLogFn)
+                    end
                     bpLib:TriggerModularAbilityForPlayer(pawn, entry.spellObj)
                 end
             end)

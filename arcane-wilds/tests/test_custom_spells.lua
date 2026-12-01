@@ -417,6 +417,28 @@ T.Suite("custom_spells + timeline_parser", function()
         T.AssertContains(editorRaw, "Wand Rate Mult (optional)")
     end)
 
+    T.Test("utility spells prepare via PlayerUtilityMagicComponent::Server_NotifyPreparingSpell", function()
+        Mock.Reset()
+        local CombatEngine = require("combat_engine")
+        local prepared = {}
+        local utilComp = Mock.MakeUObject("PlayerUtilityMagicComponent /Game/Test.UtilMagic", {
+            Server_NotifyPreparingSpell = function(_, sp) table.insert(prepared, sp) end,
+        })
+        local pawn = Mock.MakeUObject("DominionPlayerCharacter /Game/Test.PlayerPawn", {
+            GetPlayerUtilityMagicComponent = function() return utilComp end,
+        })
+        local utilSpell = Mock.MakeUObject("UtilitySpellData /Game/Spells/USD_Rocksplosion.USD_Rocksplosion")
+        local combatSpell = Mock.MakeUObject("DominionSpellData /Game/Spells/DA_Spell_Primary_Fire_01.DA_Spell_Primary_Fire_01")
+
+        T.AssertTrue(CombatEngine.PrepareUtilitySpellForPlayer(pawn, { shortName = "USD_Rocksplosion", spellObj = utilSpell, isUtilitySpell = true }))
+        T.AssertEq(#prepared, 1)
+        T.AssertEq(prepared[1], utilSpell)
+
+        -- Non-utility spells must not trigger utility preparation
+        T.AssertFalse(CombatEngine.PrepareUtilitySpellForPlayer(pawn, { shortName = "DA_Spell_Primary_Fire_01", spellObj = combatSpell, isUtilitySpell = false }))
+        T.AssertEq(#prepared, 1)
+    end)
+
     T.Test("BuildTimeline parses requireImpact=true on cues", function()
         local fixture = [[{
             "schemaVersion": 1,

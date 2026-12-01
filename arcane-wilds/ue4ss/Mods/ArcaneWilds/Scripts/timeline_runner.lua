@@ -2049,6 +2049,16 @@ local function ExecuteCueOnGameThread(tlInst, cue, cueState, config, state, pawn
             effectiveRate = ClampCueRate(effectiveRate, 1.0)
 
             pcall(function()
+                if reg and reg.isUtilitySpell then
+                    local utilComp = nil
+                    if HasUFunc(pawn, "GetPlayerUtilityMagicComponent") then
+                        utilComp = pawn:GetPlayerUtilityMagicComponent()
+                    end
+                    if not IsValidUObject(utilComp) then utilComp = pawn.PlayerUtilityMagicComponent end
+                    if IsValidUObject(utilComp) and HasUFunc(utilComp, "Server_NotifyPreparingSpell") then
+                        utilComp:Server_NotifyPreparingSpell(spObj)
+                    end
+                end
                 local bpLib = StaticFindObject("/Script/Dominion.Default__DominionRuntimeBlueprintLibrary")
                 if IsValidUObject(bpLib) and HasUFunc(bpLib, "TriggerModularAbilityForPlayer") then
                     bpLib:TriggerModularAbilityForPlayer(pawn, spObj)

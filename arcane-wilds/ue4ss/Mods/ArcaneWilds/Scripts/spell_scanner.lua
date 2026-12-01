@@ -951,6 +951,14 @@ function SpellScanner.ScanAndPatchSpells(cfg, modVersion, detectedPath, nameMapB
                 local montageObj, montageName, costItems = nil, nil, nil
                 if cfg.UnlockUtilitySpells then
                     montageObj, montageName, costItems = PatchSpellModules(usp, cfg, nil, 0, uFull:lower())
+                else
+                    pcall(function()
+                        local pm = usp.SpellPlacementMontage
+                        if pm and pm:IsValid() then
+                            montageObj = pm
+                            montageName = SpellScanner.ExtractShortObjectName(SpellScanner.SafeGetName(pm))
+                        end
+                    end)
                 end
                 if uShort ~= "" and not spellRegistry[uShort:lower()] then
                     spellRegistry[uShort:lower()] = {
