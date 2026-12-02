@@ -257,21 +257,29 @@ T.Suite("Persistent User Layer vs Immutable Mod Defaults", function()
             T.AssertEq(st.QuickCastBindings[1].target, "SaradominGodsword")
             T.AssertContains(cfg.ActiveQuickCastCount, "quick_cast.json")
 
-            -- 2. User quick_cast.json with overrideDefaults=true -> overrides defaults
+            -- 2. User quick_cast.json with overrideDefaults=true -> overrides defaults (including RUN / GP_L3)
             WriteText(paths.USER_QUICK_CAST_PATH, [[{
                 "schemaVersion": 1,
                 "overrideDefaults": true,
                 "bindings": [
                     { "enabled": true, "modifier": "SHIFT", "controllerModifier": "GP_LB", "keys": ["F", "GP_Y"], "target": "MyCustomSpell" },
+                    { "enabled": true, "modifier": "RUN", "keys": ["1", "GP_L3"], "target": "AirBlast" },
+                    { "enabled": true, "modifier": "BLOCK", "controllerModifier": "GP_R3", "keys": ["RUN"], "target": "FlamesOfZamorak" },
                     { "enabled": false, "modifier": "BLOCK", "keys": ["2"], "target": "DisabledSlot" }
                 ]
             }]])
             ConfigManager.LoadQuickCastFile(paths, cfg, st, function() end, false, false)
-            T.AssertEq(#st.QuickCastBindings, 1)
+            T.AssertEq(#st.QuickCastBindings, 3)
             T.AssertEq(st.QuickCastBindings[1].modifier, "SHIFT")
             T.AssertEq(st.QuickCastBindings[1].controllerModifier, "GP_LB")
             T.AssertEq(st.QuickCastBindings[1].target, "MyCustomSpell")
             T.AssertEq(st.QuickCastBindings[1].keysRaw, "F, GP_Y")
+            T.AssertEq(st.QuickCastBindings[2].modifier, "RUN")
+            T.AssertNil(st.QuickCastBindings[2].controllerModifier)
+            T.AssertEq(st.QuickCastBindings[2].keysRaw, "1, GP_L3")
+            T.AssertEq(st.QuickCastBindings[3].modifier, "BLOCK")
+            T.AssertEq(st.QuickCastBindings[3].controllerModifier, "GP_R3")
+            T.AssertEq(st.QuickCastBindings[3].keysRaw, "RUN")
 
             -- 3. Malformed user_quick_cast.json -> falls back cleanly to quick_cast.json
             WriteText(paths.USER_QUICK_CAST_PATH, "{ broken json")

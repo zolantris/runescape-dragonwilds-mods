@@ -53,6 +53,7 @@ function ConfigManager.BuildUserPaths(userDir)
         USER_SPELLS_PATH     = norm .. "user_spells.json",
         USER_COMBOS_PATH     = norm .. "user_combos.json",
         USER_QUICK_CAST_PATH = norm .. "user_quick_cast.json",
+        USER_UTILITY_SPEEDS_PATH = norm .. "user_utility_speeds.json",
     }
 end
 
@@ -179,8 +180,8 @@ local DEFAULT_QUICK_CAST_JSON_CONTENT = table.concat({
 local DEFAULT_QUICK_CAST_CONTENT = table.concat({
     "# ArcaneWilds Quick-Cast Hotkeys (Hot-Reloaded Automatically on Save!)",
     "# Syntax: [Modifier +] Key1, Key2 = SpellName (or Category@spell:speed -> ...)",
-    "# Modifiers: Block (RMB / LT / RB), Shift, Alt, Ctrl, None",
-    "# Controller Aliases: GP_X, GP_Y, GP_B, GP_A, GP_LB, GP_RB, GP_LT, GP_RT",
+    "# Modifiers: Block (RMB / LT / RB), Run (Shift / L3), Special (MMB / RB / RT), Shift, Alt, Ctrl, None",
+    "# Controller Aliases: GP_X, GP_Y, GP_B, GP_A, GP_LB, GP_RB, GP_LT, GP_RT, GP_L3, GP_R3, GP_UP/DOWN/LEFT/RIGHT",
     "Block + 1, GP_X = AirBlast",
     "Block + 2, GP_Y = FlamesOfZamorak",
     "Block + 3, GP_B = StormOfArmadyl",
@@ -200,9 +201,9 @@ local ORDERED_CONFIG_KEYS = {
     "TriggerComboOnModifierHold", "EnableAutoAttackHold", "AutoAttackAllCombos", "AutoAttackIntervalMs",
     "DefaultComboCutoff", "BonusSpeedVariancePct",
     "UnlockAir", "UnlockFire", "UnlockWater", "UnlockEarth",
-    "UnlockModdedCombat", "UnlockUtilitySpells", "KeepGroundSmashAnchored", "EnableFinisherSpeedClamp", "FixAir4thVerticalAim", "MaxFinisherSpeedClamp", "InjectSpecialBarOnSpecials", "SpecialBarInjectAmount", "RequireSpecialEnergyForSpecials", "MinSpecialEnergyCost", "AllowFastSpecialCast", "MaxSpecialCastRate", "PostSpecialPauseSec", "AnimRepeatPadSec",
+    "UnlockModdedCombat", "UnlockUtilitySpells", "UtilitySpellSpeedMultiplier", "KeepGroundSmashAnchored", "EnableFinisherSpeedClamp", "FixAir4thVerticalAim", "MaxFinisherSpeedClamp", "InjectSpecialBarOnSpecials", "SpecialBarInjectAmount", "RequireSpecialEnergyForSpecials", "MinSpecialEnergyCost", "AllowFastSpecialCast", "MaxSpecialCastRate", "PostSpecialPauseSec", "AnimRepeatPadSec",
     "AutoTargetMaxDistance", "AutoTargetConeDeg", "RequireLockOnForChainSpells",
-    "EnableStaffDamageScaling", "StaffBaselineTier", "StaffTierStep", "StaffMasterworkBonus", "NoStaffDamageMultiplier",
+    "EnableStaffDamageScaling", "StaffBaselineTier", "StaffTierStep", "StaffMasterworkBonus", "NoStaffDamageMultiplier", "WandDamageMultiplier",
     "EnforceSpellLevelRequirements", "DefaultCustomSpellRequiredMagicLevel", "NotifyOnLockedSpellCast", "LockedSpellNotifyStyle", "LockedSpellNotifyCooldownSec",
     "MaxMoveSpeed", "ActiveComboRulesCount", "DetectedSpellsSummary"
 }
@@ -256,7 +257,8 @@ function ConfigManager.CreateDefaultConfig()
         UnlockWater = true,
         UnlockEarth = true,
         UnlockModdedCombat = true,
-        UnlockUtilitySpells = false,
+        UnlockUtilitySpells = true,
+    UtilitySpellSpeedMultiplier = 1.0,
         KeepGroundSmashAnchored = false,
         EnableFinisherSpeedClamp = true,
         FixAir4thVerticalAim = true,
@@ -269,6 +271,7 @@ function ConfigManager.CreateDefaultConfig()
         MaxSpecialCastRate = 1.8,
         PostSpecialPauseSec = 0.65,
         AnimRepeatPadSec = 0.45,
+        SfxAutoPitchVariance = 0.08,
         AutoTargetMaxDistance = 2500.0,
         AutoTargetConeDeg = 45.0,
         RequireLockOnForChainSpells = true,
@@ -277,6 +280,7 @@ function ConfigManager.CreateDefaultConfig()
         StaffTierStep = 0.30,
         StaffMasterworkBonus = 0.15,
         NoStaffDamageMultiplier = 0.50,
+        WandDamageMultiplier = 0.75,
         EnforceSpellLevelRequirements = true,
         DefaultCustomSpellRequiredMagicLevel = 0,
         NotifyOnLockedSpellCast = true,
@@ -958,8 +962,8 @@ local function SerializeQuickCastFromConfig(config)
     local lines = {
         "# ArcaneWilds Quick-Cast Hotkeys (Hot-Reloaded Automatically on Save!)",
         "# Syntax: [Modifier +] Key1, Key2 = SpellName (or Category@spell:speed -> ...)",
-        "# Modifiers: Block (RMB / LT / RB), Shift, Alt, Ctrl, None",
-        "# Controller Aliases: GP_X, GP_Y, GP_B, GP_A, GP_LB, GP_RB, GP_LT, GP_RT"
+        "# Modifiers: Block (RMB / LT / RB), Run (Shift / L3), Special (MMB / RB / RT), Shift, Alt, Ctrl, None",
+        "# Controller Aliases: GP_X, GP_Y, GP_B, GP_A, GP_LB, GP_RB, GP_LT, GP_RT, GP_L3, GP_R3, GP_UP/DOWN/LEFT/RIGHT"
     }
     for i = 1, 4 do
         local k = ConfigManager.Trim(config["QuickCastHotkey" .. i] or "")
@@ -1051,6 +1055,54 @@ local function SerializeQuickCastJsonFromConfig(config)
     }
     local encoded = Json.Encode(doc, { pretty = true, indent = 2 })
     return (encoded or DEFAULT_QUICK_CAST_JSON_CONTENT) .. "\n"
+end
+
+local DEFAULT_UTILITY_SPELL_SPEEDS = {
+    usd_splinter = 3.0,
+    usd_axtralprojection = 3.0,
+    usd_rocksplosion = 3.0,
+}
+
+function ConfigManager.LoadUtilitySpeedsFile(paths, state, logFn, forceReload)
+    if not paths or not paths.USER_UTILITY_SPEEDS_PATH or not state then return end
+    local raw = ReadExistingFile(paths.USER_UTILITY_SPEEDS_PATH)
+    local key = raw or "__MISSING__"
+    if not forceReload and state.LastUtilitySpeedsRaw == key then return end
+    state.LastUtilitySpeedsRaw = key
+    if not raw or ConfigManager.Trim(raw) == "" then
+        local defaults = {}
+        for k, v in pairs(DEFAULT_UTILITY_SPELL_SPEEDS) do defaults[k] = v end
+        state.UtilityGlobalSpeed = nil
+        state.UtilitySpellSpeeds = defaults
+        return
+    end
+    local doc, err = Json.Decode(raw)
+    if type(doc) ~= "table" then
+        if logFn then logFn("[ERROR] Failed to parse user_utility_speeds.json (" .. tostring(err) .. ")") end
+        return
+    end
+    local g = tonumber(doc.globalSpeed)
+    if g and g > 0 then
+        state.UtilityGlobalSpeed = math.max(0.1, math.min(10.0, g))
+    else
+        state.UtilityGlobalSpeed = nil
+    end
+    local map = {}
+    local count = 0
+    if type(doc.speeds) == "table" then
+        for k, v in pairs(doc.speeds) do
+            local n = tonumber(v)
+            if type(k) == "string" and k ~= "" and n and n > 0 then
+                map[k:lower()] = math.max(0.1, math.min(10.0, n))
+                count = count + 1
+            end
+        end
+    end
+    state.UtilitySpellSpeeds = map
+    if logFn then
+        logFn(string.format("Loaded user_utility_speeds.json (global=%.2fx, %d per-spell override(s))",
+            tonumber(state.UtilityGlobalSpeed) or 1.0, count))
+    end
 end
 
 function ConfigManager.LoadQuickCastFile(paths, config, state, logFn, forceReload, modMenuSlotsChanged)
@@ -1232,7 +1284,8 @@ function ConfigManager.LoadConfigFile(paths, config, state, logFn, forceRebuildM
                 elseif k == "UnlockWater" then config.UnlockWater = ConfigManager.ParseBool(v, true)
                 elseif k == "UnlockEarth" then config.UnlockEarth = ConfigManager.ParseBool(v, true)
                 elseif k == "UnlockModdedCombat" then config.UnlockModdedCombat = ConfigManager.ParseBool(v, true)
-                elseif k == "UnlockUtilitySpells" then config.UnlockUtilitySpells = ConfigManager.ParseBool(v, false)
+                elseif k == "UnlockUtilitySpells" then config.UnlockUtilitySpells = ConfigManager.ParseBool(v, true)
+        elseif k == "UtilitySpellSpeedMultiplier" then config.UtilitySpellSpeedMultiplier = math.max(0.1, math.min(10.0, tonumber(v) or 1.0))
                 elseif k == "KeepGroundSmashAnchored" then config.KeepGroundSmashAnchored = ConfigManager.ParseBool(v, false)
                 elseif k == "EnableFinisherSpeedClamp" then config.EnableFinisherSpeedClamp = ConfigManager.ParseBool(v, true)
                 elseif k == "FixAir4thVerticalAim" then config.FixAir4thVerticalAim = ConfigManager.ParseBool(v, true)
@@ -1254,6 +1307,7 @@ function ConfigManager.LoadConfigFile(paths, config, state, logFn, forceRebuildM
                 elseif k == "StaffTierStep" then config.StaffTierStep = math.max(0.0, tonumber(v) or 0.30)
                 elseif k == "StaffMasterworkBonus" then config.StaffMasterworkBonus = math.max(0.0, tonumber(v) or 0.15)
                 elseif k == "NoStaffDamageMultiplier" then config.NoStaffDamageMultiplier = math.max(0.1, tonumber(v) or 0.50)
+                elseif k == "WandDamageMultiplier" then config.WandDamageMultiplier = math.max(0.1, tonumber(v) or 0.75)
                 elseif k == "EnforceSpellLevelRequirements" then config.EnforceSpellLevelRequirements = ConfigManager.ParseBool(v, true)
                 elseif k == "DefaultCustomSpellRequiredMagicLevel" then config.DefaultCustomSpellRequiredMagicLevel = math.max(0, math.floor(tonumber(v) or 0))
                 elseif k == "NotifyOnLockedSpellCast" then config.NotifyOnLockedSpellCast = ConfigManager.ParseBool(v, true)
@@ -1286,6 +1340,7 @@ function ConfigManager.LoadConfigFile(paths, config, state, logFn, forceRebuildM
 
     ConfigManager.LoadComboRulesFile(paths, config, state, logFn, forceRebuildMacros, legacyWeightedRules)
     ConfigManager.LoadQuickCastFile(paths, config, state, logFn, forceRebuildMacros, modMenuQuickCastChanged)
+    ConfigManager.LoadUtilitySpeedsFile(paths, state, logFn, forceRebuildMacros)
 end
 
 return ConfigManager

@@ -119,9 +119,19 @@ T.Suite("spell_scanner coverage", function()
         local c1 = SpellScanner.ClassifySpellAsset("/Game/Spells/Fishing/DA_Fish_01.DA_Fish_01", "DA_Fish_01")
         T.AssertNil(c1)
         T.AssertNil(SpellScanner.ClassifySpellAsset("/Game/Spells/Farming/DA_Farm_01.DA_Farm_01", "DA_Farm_01"))
-        T.AssertNil(SpellScanner.ClassifySpellAsset("/Game/Spells/Weapons/DA_Wep_01.DA_Wep_01", "DA_Wep_01"))
         T.AssertNil(SpellScanner.ClassifySpellAsset("", ""))
         T.AssertNil(SpellScanner.ClassifySpellAsset("/Game/Random/OtherAsset", "OtherAsset"))
+
+        -- Weapon and weapon-special paths are now classified instead of excluded
+        local wCat, wIdx, wMod = SpellScanner.ClassifySpellAsset("/Game/Spells/Weapons/DA_Wep_01.DA_Wep_01", "DA_Wep_01")
+        T.AssertEq(wCat, "Weapon_Wep")
+        T.AssertEq(wIdx, 0)
+        T.AssertFalse(wMod)
+
+        local wsCat, wsIdx, wsMod = SpellScanner.ClassifySpellAsset("/Game/Spells/Weapons/DA_Bow_Special.DA_Bow_Special", "DA_Bow_Special")
+        T.AssertEq(wsCat, "Special_Bow")
+        T.AssertEq(wsIdx, 0)
+        T.AssertTrue(wsMod)
 
         -- Base elements, Hold, Wand
         local cat, idx, modded = SpellScanner.ClassifySpellAsset("/Game/Spells/Combat/Fire/DA_Spell_Primary_Fire_02.DA_Spell_Primary_Fire_02", "DA_Spell_Primary_Fire_02")
@@ -179,6 +189,62 @@ T.Suite("spell_scanner coverage", function()
         T.AssertEq(SpellScanner.ClassifyEquippedName("ITEM_Wind_Rune"), "Air")
         T.AssertEq(SpellScanner.ClassifyEquippedName("ITEM_Earth_Rune"), "Earth")
         T.AssertNil(SpellScanner.ClassifyEquippedName("ITEM_Iron_Sword"))
+    end)
+
+    T.Test("ScanAndPatchSpells marks Secondary HOLD and CostSpecialCharge spells as isSpecialSpell", function()
+        Mock.Reset()
+        SpellScanner.ClearSnapshots()
+
+        local function makeForEachArray(items)
+            return {
+                ForEach = function(_, cb)
+                    for i, v in ipairs(items) do
+                        cb(i, { get = function() return v end })
+                    end
+                end
+            }
+        end
+
+        local specialCostMod = Mock.MakeUObject("SpellModule_CostSpecialCharge /Game/Spells/Combat/Fire/DA_Spell_Secondary_Fire_HOLD.DA_Spell_Secondary_Fire_HOLD:SpellModule_CostSpecialCharge_0", {})
+        local chargeUpMod = Mock.MakeUObject("SpellModule_ChargeUpTracker /Game/Spells/Combat/Fire/DA_Spell_Secondary_Fire_HOLD.DA_Spell_Secondary_Fire_HOLD:SpellModule_ChargeUpTracker_0", {
+            MaxChargeUpTime = 2.0
+        })
+        local fireHold = Mock.MakeUObject("DominionSpellData /Game/Gameplay/Character/Player/Spells/Combat/Fire/DA_Spell_Secondary_Fire_HOLD.DA_Spell_Secondary_Fire_HOLD", {
+            Modules = { Modules = makeForEachArray({ { Module = specialCostMod }, { Module = chargeUpMod } }) }
+        })
+        local genericSpecialCost = Mock.MakeUObject("SpellModule_CostSpecialCharge /Game/Spells/AI/DA_AI_BossSpecial.DA_AI_BossSpecial:SpellModule_CostSpecialCharge_0", {})
+        local aiSpecial = Mock.MakeUObject("DominionSpellData /Game/Spells/AI/DA_AI_BossSpecial.DA_AI_BossSpecial", {
+            Modules = { Modules = makeForEachArray({ { Module = genericSpecialCost } }) }
+        })
+        local firePrimary = Mock.MakeUObject("DominionSpellData /Game/Gameplay/Character/Player/Spells/Combat/Fire/DA_Spell_Primary_Fire_01.DA_Spell_Primary_Fire_01", {
+            Modules = { Modules = makeForEachArray({}) }
+        })
+
+        Mock.RegisterClassInstance("DominionSpellData", fireHold)
+        Mock.RegisterClassInstance("DominionSpellData", aiSpecial)
+        Mock.RegisterClassInstance("DominionSpellData", firePrimary)
+
+        local cfg = { Enabled = true, UnlockFire = true, UnlockModdedCombat = true, MaxMoveSpeed = 600.0 }
+        local _, _, registry = SpellScanner.ScanAndPatchSpells(cfg, "1.2.0", nil, {}, {}, function() end)
+
+        local holdEntry = registry["da_spell_secondary_fire_hold"]
+        T.AssertNotNil(holdEntry)
+        T.AssertEq(holdEntry.categoryTag, "Fire_Hold")
+        T.AssertTrue(holdEntry.isSpecialSpell)
+        T.AssertNear(chargeUpMod.MaxChargeUpTime, 0.01)
+
+        -- Toggle off InstantSecondarySpecials -> restores original MaxChargeUpTime snapshot
+        cfg.InstantSecondarySpecials = false
+        SpellScanner.ScanAndPatchSpells(cfg, "1.2.0", nil, {}, {}, function() end)
+        T.AssertNear(chargeUpMod.MaxChargeUpTime, 2.0)
+
+        local aiEntry = registry["da_ai_bossspecial"]
+        T.AssertNotNil(aiEntry)
+        T.AssertTrue(aiEntry.isSpecialSpell)
+
+        local primaryEntry = registry["da_spell_primary_fire_01"]
+        T.AssertNotNil(primaryEntry)
+        T.AssertFalse(primaryEntry.isSpecialSpell)
     end)
 
     T.Test("DumpSpellModules logs nil, invalid, empty, and full module details", function()
@@ -723,7 +789,90 @@ T.Suite("equipment_runes coverage", function()
         Mock.RegisterClassInstance("MagicAmmoData", rune)
         local entryByCat = { shortName = "FireBolt", categoryTag = "Fire_Wand" }
         T.AssertTrue(EquipmentRunes.ConsumeRunesForSpellEntry({ ConsumeRunesOnSwappedCasts = true }, state, pawn, entryByCat, logFn))
-        T.AssertContains(logs[#logs], "Swapped element rune consume")
+        T.AssertContains(logs[#logs], "Rune/Cost consume [FireBolt]: ITEM_Rune_Fire x1 -> true")
+    end)
+
+    T.Test("Native RemoveItemByData, GetNumItemsByData, loadout+inventory split, lazy runeCost, and pre-cast guard", function()
+        Mock.Reset()
+        local fireRune = Mock.MakeUObject("MagicAmmoData /Game/ITEM_Rune_Fire.ITEM_Rune_Fire")
+        Mock.RegisterClassInstance("MagicAmmoData", fireRune)
+
+        -- Player has 1 Fire Rune in Loadout (MagicAmmo1) and 2 in main Inventory
+        local loadoutCount = 1
+        local invCount = 2
+        local loadoutRemoved = 0
+        local invRemoved = 0
+
+        local loadout = Mock.MakeUObject("LoadoutComponent /Game/Loadout.Loadout", {
+            GetNumItemsByData = function(_, item)
+                return (item == fireRune) and loadoutCount or 0
+            end,
+            RemoveItemByData = function(_, item, qty)
+                if item == fireRune and loadoutCount >= qty then
+                    loadoutCount = loadoutCount - qty
+                    loadoutRemoved = loadoutRemoved + qty
+                    return true
+                end
+                return false
+            end
+        })
+        local mainInv = Mock.MakeUObject("InventoryComponent /Game/Inv.Inv", {
+            GetNumItemsByData = function(_, item)
+                return (item == fireRune) and invCount or 0
+            end,
+            RemoveItemByData = function(_, item, qty)
+                if item == fireRune and invCount >= qty then
+                    invCount = invCount - qty
+                    invRemoved = invRemoved + qty
+                    return true
+                end
+                return false
+            end
+        })
+        local pc = Mock.MakeUObject("DominionPlayerController /Game/PC.PC", {
+            GetLoadout = function() return loadout end,
+            GetInventory = function() return mainInv end
+        })
+        local pawn = Mock.MakeUObject("DominionPlayerCharacter /Game/Pawn.Pawn", {
+            Controller = pc
+        })
+
+        -- Total count across loadout + inventory = 3
+        T.AssertEq(EquipmentRunes.GetItemCountFromInventory(pawn, fireRune), 3)
+
+        -- Custom spell entry with lazy runeCost/runeCount (costItems empty at build time)
+        local state = MakeState()
+        local logs = {}
+        local logFn = function(m) table.insert(logs, m) end
+        local cfg = { ConsumeRunesOnSwappedCasts = true }
+
+        local entryNeed4 = { shortName = "BigFire", runeCost = "fire", runeCount = 4 }
+        T.AssertFalse(EquipmentRunes.HasSufficientRunesForSpellEntry(cfg, state, pawn, entryNeed4, logFn))
+        T.AssertContains(logs[#logs], "Insufficient runes for [BigFire]: need ITEM_Rune_Fire x4, have 3")
+
+        local entryNeed3 = { shortName = "FireTri", runeCost = "fire", runeCount = 3 }
+        T.AssertTrue(EquipmentRunes.HasSufficientRunesForSpellEntry(cfg, state, pawn, entryNeed3, logFn))
+        T.AssertTrue(EquipmentRunes.ConsumeRunesForSpellEntry(cfg, state, pawn, entryNeed3, logFn))
+        T.AssertEq(loadoutRemoved, 1)
+        T.AssertEq(invRemoved, 2)
+        T.AssertEq(EquipmentRunes.GetItemCountFromInventory(pawn, fireRune), 0)
+
+        -- Now 0 runes remain: TriggerSpellEntry must block the cast before firing
+        local fired = false
+        local bpLib = Mock.MakeUObject("BPLib", {
+            TriggerModularAbilityForPlayer = function() fired = true end
+        })
+        Mock.RegisterPath("/Script/Dominion.Default__DominionRuntimeBlueprintLibrary", bpLib)
+        local spellObj = Mock.MakeUObject("DominionSpellData /Game/DA_Fire.DA_Fire")
+        local castEntry = {
+            shortName = "FireTri",
+            spellObj = spellObj,
+            runeCost = "fire",
+            runeCount = 1
+        }
+        local okCast = CombatEngine.TriggerSpellEntryForPlayer(cfg, state, pawn, castEntry, logFn, nil)
+        T.AssertFalse(okCast)
+        T.AssertFalse(fired)
     end)
 
     T.Test("EnsureEquipmentDelegates and InstallEquipmentSwapHooks register and invoke swap callbacks", function()
@@ -1397,5 +1546,72 @@ T.Suite("combat_engine coverage", function()
         state.StageIndex = 99
         CombatEngine.AdvanceLockedMacro({}, state, pawn, cm, logFn)
         T.AssertNil(state.ActiveMacro)
+    end)
+
+    T.Test("WandDamageMultiplier defaults to 0.75 vs Staff 1.0 and supports per-spell overrides", function()
+        Mock.Reset()
+        ProgressionScaling.ClearCache()
+
+        WithUserdataMocks(function()
+            local function makeWeaponPawn(weaponPath, tier)
+                local heldData = MakeUObj(weaponPath, {
+                    AmmoType = 5,
+                    Tier = tier,
+                    DamageMultiplier = 1.0,
+                    AdditionalDamageMultiplier = 0.0
+                })
+                local eqComp = MakeUObj("PlayerEquipmentComponent /Game/Eq.Eq", {
+                    GetHeldEquipmentDataRight = function() return heldData end
+                })
+                return MakeUObj("DominionPlayerCharacter /Game/Pawn.Pawn", {
+                    GetPlayerEquipmentComponent = function() return eqComp end
+                })
+            end
+
+            local staffPawn = makeWeaponPawn("HeldEquipmentData /Game/ITEM_Staff_T3.ITEM_Staff_T3", 3)
+            local wandPawn  = makeWeaponPawn("HeldEquipmentData /Game/ITEM_Wand_T3.ITEM_Wand_T3", 3)
+
+            local entryDefault = { customDef = { damageScaling = "staff", staffBaselineTier = 1, staffTierStep = 0.30 } }
+            local staffMult, staffBd = ProgressionScaling.ComputeDamageMultiplier({}, nil, staffPawn, entryDefault)
+            local wandMult, wandBd   = ProgressionScaling.ComputeDamageMultiplier({}, nil, wandPawn, entryDefault)
+
+            -- T3 staff = 1.0 + (3-1)*0.30 = 1.60; T3 wand = 1.60 * 0.75 = 1.20
+            T.AssertNear(staffMult, 1.60, 0.001)
+            T.AssertNear(wandMult, 1.20, 0.001)
+            T.AssertFalse(staffBd.isWand)
+            T.AssertTrue(wandBd.isWand)
+            T.AssertNear(wandBd.weaponTypeMult, 0.75, 0.001)
+
+            -- Global config.WandDamageMultiplier override
+            local wandCustomGlobal = ProgressionScaling.ComputeDamageMultiplier({ WandDamageMultiplier = 0.60 }, nil, wandPawn, entryDefault)
+            T.AssertNear(wandCustomGlobal, 1.60 * 0.60, 0.001)
+
+            -- Per-spell staffDamageMultiplier & wandDamageMultiplier overrides
+            local entryOverride = {
+                customDef = {
+                    damageScaling = "staff",
+                    staffBaselineTier = 1,
+                    staffTierStep = 0.30,
+                    staffDamageMultiplier = 1.25,
+                    wandDamageMultiplier = 0.50
+                }
+            }
+            T.AssertNear(ProgressionScaling.ComputeDamageMultiplier({}, nil, staffPawn, entryOverride), 1.60 * 1.25, 0.001)
+            T.AssertNear(ProgressionScaling.ComputeDamageMultiplier({}, nil, wandPawn, entryOverride), 1.60 * 0.50, 0.001)
+
+            -- Regression: omitted scaleWithStaff / damageScaling defaults to "full" weapon scaling
+            local multDefault, brkDefault = ProgressionScaling.ComputeDamageMultiplier(
+                { EnableStaffDamageScaling = true, StaffBaselineTier = 1, StaffTierStep = 0.30 },
+                nil, staffPawn, { customDef = {} }, nil)
+            T.AssertEq(brkDefault.mode, "full")
+            T.AssertTrue(multDefault > 1.0)
+
+            -- Explicit opt-out still stays flat 1.0x
+            local multOptOut, brkOptOut = ProgressionScaling.ComputeDamageMultiplier(
+                { EnableStaffDamageScaling = true },
+                nil, staffPawn, { customDef = { scaleWithStaff = false } }, nil)
+            T.AssertEq(brkOptOut.mode, "none")
+            T.AssertNear(multOptOut, 1.0, 0.001)
+        end)
     end)
 end)

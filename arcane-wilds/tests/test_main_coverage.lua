@@ -536,6 +536,8 @@ T.Suite("Main Tick Lifecycle & Hotkeys", function()
             env.loopCb()
             T.AssertFalse(env.Config.LaunchWebEditorNow)
             T.AssertEq(#env.executedCmds, 1)
+            T.AssertContains(env.executedCmds[1], "-WatchPid")
+            T.AssertContains(env.executedCmds[1], "RSDragonwilds*")
 
             -- Debounce within 3s: invoking editor keybind does not re-execute
             env.Config.WebEditorHotkey = "a"
@@ -897,6 +899,62 @@ T.Suite("Main Combat Ticks (Modifier, AnchorReturn, ActiveMacro, AutoAttack)", f
             env.loopCb()
             T.AssertTrue(env.State.StepInFlight)
             T.AssertEq(env.lastTriggeredEntry and env.lastTriggeredEntry.shortName, "Air_01")
+        end)
+    end)
+
+    T.Test("regression: in-flight wand step does not self-pad, applies speed without curActor, and advances past recovery tail", function()
+        WithMainHarness(function(env)
+            local _, _, combatMagic = MakePlayerWorld()
+            local wand1 = Mock.MakeUObject("DominionSpellData /Game/Spells/DA_Spell_Primary_Fire_Wand_01")
+            local mont1 = Mock.MakeUObject("AnimMontage /Game/Anim/Fire_Wand_01")
+            local entry1 = {
+                shortName = "DA_Spell_Primary_Fire_Wand_01",
+                spellObj = wand1,
+                montageObj = mont1,
+                montageName = "Fire_Wand_01",
+                isSpecialSpell = false,
+                suppressBaseSpell = false,
+            }
+            env.State.SpellRegistry = { da_spell_primary_fire_wand_01 = entry1 }
+            env.State.ActiveMacro = {
+                stages = {
+                    {
+                        category = "fire_wand",
+                        steps = {
+                            { assetName = "DA_Spell_Primary_Fire_Wand_01" },
+                            { assetName = "DA_Spell_Primary_Fire_Wand_02" },
+                        },
+                    },
+                },
+            }
+            env.State.StageIndex = 1
+            env.State.StepInStage = 1
+            env.State.ModifierHeld = true
+            env.modifierDown = true
+            env.State.ActiveStageTargetSpeed = 2.8
+            env.State.StepInFlight = true
+            env.State.InFlightSpellObj = wand1
+            env.State.InFlightStartedTime = env.now
+            env.State.AnimPadUntil = 0
+            env.State._AppliedPadForCurrentStep = false
+            env.State.LastScanTime = env.now
+
+            -- Montage is active for the in-flight step, CurrentSpellActor already cleared
+            combatMagic.CurrentSpellActor = nil
+            env.activeMontageObj = mont1
+            env.now = env.now + 0.05
+            env.loopCb()
+
+            -- Must NOT self-pad while StepInFlight is true, and MUST apply 2.8x play rate even with curActor == nil
+            T.AssertEq(env.State.AnimPadUntil, 0)
+            T.AssertNear(env.lastMontageRate, 2.8, 0.001)
+            T.AssertTrue(env.State.StepInFlight)
+
+            -- Once recoveryCancelElapsed (0.28 / 2.8 = 0.10s) elapses with curActor == nil, advance even if montage recovery tail is still playing
+            env.now = env.now + 0.06
+            env.loopCb()
+            T.AssertFalse(env.State.StepInFlight)
+            T.AssertTrue((env.calls.AdvanceLockedMacro or 0) >= 1)
         end)
     end)
 end)

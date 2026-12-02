@@ -132,6 +132,21 @@ local function PatchPlayMontageMovement(modObj, unlock, maxMoveSpeed)
     return m
 end
 
+local function PatchChargeUpTrackerModule(modObj, instantRelease)
+    local key = "chargeup:" .. SpellScanner.SafeGetName(modObj)
+    local snap = _MovementSnapshots[key]
+    if not snap then
+        snap = {}
+        pcall(function() snap.MaxChargeUpTime = modObj.MaxChargeUpTime end)
+        _MovementSnapshots[key] = snap
+    end
+    if instantRelease then
+        pcall(function() modObj.MaxChargeUpTime = 0.01 end)
+    elseif snap.MaxChargeUpTime ~= nil then
+        pcall(function() modObj.MaxChargeUpTime = snap.MaxChargeUpTime end)
+    end
+end
+
 local function PatchStopMovementModule(modObj, unlock)
     local key = "stopmove:" .. SpellScanner.SafeGetName(modObj)
     local snap = _MovementSnapshots[key]
@@ -214,17 +229,17 @@ function SpellScanner.ClassifySpellAsset(fullName, shortName)
     local lowerFull = fullName:lower()
     local lowerShort = (shortName or SpellScanner.ExtractShortObjectName(fullName)):lower()
 
-    if lowerFull:find("/spells/fishing/") or lowerFull:find("/spells/farming/")
-        or lowerFull:find("/spells/weapons/") then
+    if lowerFull:find("/spells/fishing/") or lowerFull:find("/spells/farming/") then
         return nil, nil, false
     end
 
     local isSpecialSpell = lowerFull:find("/spells/specials/") ~= nil or lowerShort:find("_special") ~= nil
+    local isWeaponSpell = lowerFull:find("/spells/weapons/") ~= nil
     local isModded = lowerFull:find("/game/mods/") ~= nil or lowerShort:find("^da_conjurer") ~= nil
         or lowerShort:find("ham_") ~= nil or lowerShort:find("ancientstaff") ~= nil
     local isPlayerCombat = lowerFull:find("/spells/combat/") ~= nil
 
-    if not isPlayerCombat and not isModded and not isSpecialSpell then
+    if not isPlayerCombat and not isModded and not isSpecialSpell and not isWeaponSpell then
         return nil, nil, false
     end
 
@@ -284,6 +299,13 @@ function SpellScanner.ClassifySpellAsset(fullName, shortName)
         local specTag = shortName:match("^[Dd][Aa]_([%w_]+)_Special") or shortName:gsub("^[Dd][Aa]_", ""):gsub("_[Ss]pecial.*$", "")
         if not specTag or specTag == "" then specTag = "Special" end
         return "Special_" .. specTag, 0, true
+    end
+
+    if isWeaponSpell then
+        local wepTag = shortName:gsub("^[Dd][Aa]_[Ss]pell_", ""):gsub("^[Dd][Aa]_", "")
+            :gsub("_%d%d?_[Nn][Ee][Ww]$", ""):gsub("_%d%d?$", "")
+        if not wepTag or wepTag == "" then wepTag = "Weapon" end
+        return "Weapon_" .. wepTag, stepIdx, false
     end
 
     return nil, nil, false
@@ -405,6 +427,7 @@ local function PatchSpellModules(spellObj, cfg, chainEntry, idx, lowerName)
     local foundMontage = nil
     local foundMontageName = nil
     local costItems = {}
+    local hasSpecialChargeCost = false
 
     pcall(function()
         local mods = spellObj.Modules
@@ -414,6 +437,9 @@ local function PatchSpellModules(spellObj, cfg, chainEntry, idx, lowerName)
                 pcall(function() modObj = elemWrapper:get().Module end)
                 if modObj and modObj:IsValid() then
                     local modFull = SpellScanner.SafeGetName(modObj)
+                    if modFull:lower():find("costspecialcharge", 1, true) then
+                        hasSpecialChargeCost = true
+                    end
                     if modFull:find("SpellModule_PlayMontage") or modFull:find("SpellModule_PlayStagedMontage") then
                         local montage = PatchPlayMontageMovement(modObj, effectiveUnlock, cfg.MaxMoveSpeed)
                         if montage and montage:IsValid() then
@@ -426,6 +452,8 @@ local function PatchSpellModules(spellObj, cfg, chainEntry, idx, lowerName)
                         end
                     elseif modFull:find("SpellModule_StopMovementImmediately") then
                         PatchStopMovementModule(modObj, effectiveUnlock)
+                    elseif modFull:find("SpellModule_ChargeUpTracker") then
+                        PatchChargeUpTrackerModule(modObj, effectiveUnlock and cfg.InstantSecondarySpecials ~= false)
                     else
                         ExtractCostItemsFromModule(modObj, costItems)
                     end
@@ -434,7 +462,7 @@ local function PatchSpellModules(spellObj, cfg, chainEntry, idx, lowerName)
         end
     end)
 
-    return foundMontage, foundMontageName, costItems
+    return foundMontage, foundMontageName, costItems, hasSpecialChargeCost
 end
 
 local function CollectAirReferenceAimConfig(chain)
@@ -836,9 +864,10 @@ function SpellScanner.ScanAndPatchSpells(cfg, modVersion, detectedPath, nameMapB
                     end
 
                     local isSpecialCat = key:find("^special_") ~= nil
-                    local montageObj, montageName, costItems = PatchSpellModules(sp, cfg,
+                    local montageObj, montageName, costItems, hasSpecialChargeCost = PatchSpellModules(sp, cfg,
                         (not isSpecialCat and (not isNewVariant or not newChains[key].montages[idx])) and newChains[key] or nil, idx, lower)
 
+                    local isSpecialSpell = isSpecialCat or hasSpecialChargeCost == true or (key:find("_hold$") ~= nil)
                     local isSmash = (idx == 3 and (key:find("^air") or lower:find("slam") or lower:find("smash")))
                     local entry = {
                         spellObj = sp,
@@ -851,7 +880,7 @@ function SpellScanner.ScanAndPatchSpells(cfg, modVersion, detectedPath, nameMapB
                         fullName = full,
                         montageName = montageName,
                         isSmash = isSmash,
-                        isSpecialSpell = isSpecialCat
+                        isSpecialSpell = isSpecialSpell
                     }
                     spellRegistry[shortName:lower()] = entry
                     discoveredLookup[shortName:lower()] = shortName
@@ -867,7 +896,7 @@ function SpellScanner.ScanAndPatchSpells(cfg, modVersion, detectedPath, nameMapB
                 elseif shortName ~= "" and not spellRegistry[shortName:lower()] then
                     -- Register unclassified DominionSpellData assets (e.g. standalone normal/utility abilities)
                     -- so Quick-Cast hotkeys and direct asset references can resolve and trigger them.
-                    local montageObj, montageName, costItems = PatchSpellModules(sp, cfg, nil, 0, lower)
+                    local montageObj, montageName, costItems, hasSpecialChargeCost = PatchSpellModules(sp, cfg, nil, 0, lower)
                     local entry = {
                         spellObj = sp,
                         montageObj = montageObj,
@@ -879,7 +908,7 @@ function SpellScanner.ScanAndPatchSpells(cfg, modVersion, detectedPath, nameMapB
                         fullName = full,
                         montageName = montageName,
                         isSmash = false,
-                        isSpecialSpell = false
+                        isSpecialSpell = hasSpecialChargeCost == true
                     }
                     spellRegistry[shortName:lower()] = entry
                     discoveredLookup[shortName:lower()] = shortName
@@ -922,23 +951,47 @@ function SpellScanner.ScanAndPatchSpells(cfg, modVersion, detectedPath, nameMapB
                 local montageObj, montageName, costItems = nil, nil, nil
                 if cfg.UnlockUtilitySpells then
                     montageObj, montageName, costItems = PatchSpellModules(usp, cfg, nil, 0, uFull:lower())
+                else
+                    pcall(function()
+                        local pm = usp.SpellPlacementMontage
+                        if pm and pm:IsValid() then
+                            montageObj = pm
+                            montageName = SpellScanner.ExtractShortObjectName(SpellScanner.SafeGetName(pm))
+                        end
+                    end)
                 end
-                if uShort ~= "" and not spellRegistry[uShort:lower()] then
-                    spellRegistry[uShort:lower()] = {
-                        spellObj = usp,
-                        montageObj = montageObj,
-                        costItems = costItems,
-                        prevSpellObj = nil,
-                        categoryTag = "Utility",
-                        stepIndex = 0,
-                        shortName = uShort,
-                        fullName = uFull,
-                        montageName = montageName,
-                        isSmash = false,
-                        isSpecialSpell = false,
-                        isUtilitySpell = true
-                    }
-                    discoveredLookup[uShort:lower()] = uShort
+                if uShort ~= "" then
+                    local key = uShort:lower()
+                    local existing = spellRegistry[key]
+                    if existing then
+                        -- UUtilitySpellData inherits from UDominionSpellData, so FindAllOf("DominionSpellData")
+                        -- may have already registered it under "Spell"; upgrade it to a proper Utility entry.
+                        existing.categoryTag = "Utility"
+                        existing.isUtilitySpell = true
+                        if montageObj and (not existing.montageObj or not existing.montageObj:IsValid()) then
+                            existing.montageObj = montageObj
+                            existing.montageName = montageName
+                        end
+                        if costItems and (not existing.costItems or #existing.costItems == 0) then
+                            existing.costItems = costItems
+                        end
+                    else
+                        spellRegistry[key] = {
+                            spellObj = usp,
+                            montageObj = montageObj,
+                            costItems = costItems,
+                            prevSpellObj = nil,
+                            categoryTag = "Utility",
+                            stepIndex = 0,
+                            shortName = uShort,
+                            fullName = uFull,
+                            montageName = montageName,
+                            isSmash = false,
+                            isSpecialSpell = false,
+                            isUtilitySpell = true
+                        }
+                    end
+                    discoveredLookup[key] = uShort
                     if montageName and montageName ~= "" and not discoveredLookup[montageName:lower()] then
                         discoveredLookup[montageName:lower()] = uShort
                     end

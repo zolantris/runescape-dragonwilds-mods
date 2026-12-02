@@ -544,37 +544,116 @@ function EquipmentRunes.DetectEquippedCategory(pawn, combatMagic, state, debugLo
     return state.LastKnownEquippedElement
 end
 
+local function CollectPlayerInventories(pawn)
+    local invTargets = {}
+    local seen = {}
+    local function addInv(inv)
+        if not inv then return end
+        local okV, valid = pcall(function() return inv:IsValid() end)
+        if not okV or not valid then return end
+        local key = tostring(inv)
+        if not seen[key] then
+            seen[key] = true
+            table.insert(invTargets, inv)
+        end
+    end
+
+    local pc = nil
+    pcall(function()
+        if pawn.Controller and pawn.Controller:IsValid() then
+            pc = pawn.Controller
+        end
+    end)
+    if not pc then
+        pcall(function()
+            local found = FindFirstOf("DominionPlayerController")
+            if found and found:IsValid() then pc = found end
+        end)
+    end
+
+    if pc then
+        -- Prefer equipped loadout (MagicAmmo1) first, then main/personal inventory
+        pcall(function() if pc.GetLoadout then addInv(pc:GetLoadout()) end end)
+        pcall(function() addInv(pc.LoadoutComponent) end)
+        pcall(function() if pc.GetInventory then addInv(pc:GetInventory()) end end)
+        pcall(function() addInv(pc.InventoryComponent) end)
+        pcall(function() if pc.GetPersonalInventory then addInv(pc:GetPersonalInventory()) end end)
+        pcall(function() addInv(pc.PersonalInventoryComponent) end)
+    end
+
+    pcall(function() addInv(pawn.InventoryComponent) end)
+    pcall(function() addInv(pawn.PlayerEquipmentComponent) end)
+
+    return invTargets
+end
+
+function EquipmentRunes.GetItemCountFromInventory(pawn, itemData)
+    if not pawn or not pawn:IsValid() or not itemData or not itemData:IsValid() then
+        return nil
+    end
+    local invTargets = CollectPlayerInventories(pawn)
+    local total = 0
+    local checkedAny = false
+    for _, inv in ipairs(invTargets) do
+        if inv.GetNumItemsByData then
+            local ok, num = pcall(function() return inv:GetNumItemsByData(itemData) end)
+            if ok and type(num) == "number" then
+                checkedAny = true
+                if num > 0 then
+                    total = total + num
+                end
+            end
+        end
+    end
+    if not checkedAny then return nil end
+    return total
+end
+
 function EquipmentRunes.ConsumeItemsFromInventory(pawn, itemData, count)
     if not pawn or not pawn:IsValid() or not itemData or not itemData:IsValid() then
         return false
     end
     local qty = math.max(1, math.floor(count or 1))
+    local invTargets = CollectPlayerInventories(pawn)
+
+    -- Primary path: native UInventoryComponent::RemoveItemByData(const UItemData*, int32)
+    local remaining = qty
+    local anyNativeRemoved = false
+    for _, inv in ipairs(invTargets) do
+        if remaining <= 0 then break end
+        if inv.RemoveItemByData then
+            local toTake = remaining
+            if inv.GetNumItemsByData then
+                local okNum, avail = pcall(function() return inv:GetNumItemsByData(itemData) end)
+                if okNum and type(avail) == "number" then
+                    if avail <= 0 then
+                        toTake = 0
+                    else
+                        toTake = math.min(remaining, avail)
+                    end
+                end
+            end
+            if toTake > 0 then
+                local ok, res = pcall(function() return inv:RemoveItemByData(itemData, toTake) end)
+                if ok and (res == true or res == nil) then
+                    anyNativeRemoved = true
+                    remaining = remaining - toTake
+                end
+            end
+        end
+    end
+    if anyNativeRemoved and remaining <= 0 then
+        return true
+    end
+
+    -- Legacy fallback for mocks or older components without RemoveItemByData
     local consumed = false
-
-    local invTargets = {}
-    pcall(function()
-        if pawn.InventoryComponent and pawn.InventoryComponent:IsValid() then
-            table.insert(invTargets, pawn.InventoryComponent)
-        end
-    end)
-    pcall(function()
-        local pc = pawn.Controller
-        if pc and pc:IsValid() and pc.InventoryComponent and pc.InventoryComponent:IsValid() then
-            table.insert(invTargets, pc.InventoryComponent)
-        end
-    end)
-    pcall(function()
-        if pawn.PlayerEquipmentComponent and pawn.PlayerEquipmentComponent:IsValid() then
-            table.insert(invTargets, pawn.PlayerEquipmentComponent)
-        end
-    end)
-
     for _, inv in ipairs(invTargets) do
         local methodNames = { "RemoveItem", "ConsumeItem", "RemoveItemsByData", "Server_RemoveItem" }
         for _, mName in ipairs(methodNames) do
             if not consumed and inv[mName] then
                 local ok, res = pcall(function()
-                    return inv[mName](inv, itemData, qty)
+                    return inv[mName](inv, itemData, remaining)
                 end)
                 if ok and (res == nil or res == true) then
                     consumed = true
@@ -590,17 +669,92 @@ function EquipmentRunes.ConsumeItemsFromInventory(pawn, itemData, count)
             local bpLib = StaticFindObject("/Script/Dominion.Default__DominionRuntimeBlueprintLibrary")
             if bpLib and bpLib:IsValid() then
                 if bpLib.RemoveItemFromPlayer then
-                    local ok, res = pcall(function() return bpLib:RemoveItemFromPlayer(pawn, itemData, qty) end)
+                    local ok, res = pcall(function() return bpLib:RemoveItemFromPlayer(pawn, itemData, remaining) end)
                     if ok and (res == nil or res == true) then consumed = true end
                 elseif bpLib.ConsumeItemForPlayer then
-                    local ok, res = pcall(function() return bpLib:ConsumeItemForPlayer(pawn, itemData, qty) end)
+                    local ok, res = pcall(function() return bpLib:ConsumeItemForPlayer(pawn, itemData, remaining) end)
                     if ok and (res == nil or res == true) then consumed = true end
                 end
             end
         end)
     end
 
-    return consumed
+    return consumed or anyNativeRemoved
+end
+
+function EquipmentRunes.ResolveSpellRuneCosts(state, entry)
+    if not entry then return {} end
+
+    if entry.costItems and #entry.costItems > 0 then
+        local validCosts = {}
+        for _, cost in ipairs(entry.costItems) do
+            if cost.itemData and cost.itemData:IsValid() then
+                table.insert(validCosts, {
+                    itemData = cost.itemData,
+                    itemName = cost.itemName or SpellScanner.ExtractShortObjectName(SpellScanner.SafeGetName(cost.itemData)),
+                    count = math.max(1, math.floor(tonumber(cost.count) or 1))
+                })
+            end
+        end
+        if #validCosts > 0 then return validCosts end
+    end
+
+    -- Lazy lookup for custom spell explicit runeCost / runeCount
+    if entry.runeCost and entry.runeCost ~= "" then
+        local key = tostring(entry.runeCost):lower()
+        local runeItem = state and state.RuneItemDataCache and state.RuneItemDataCache[key] or nil
+        if (not runeItem or not runeItem:IsValid()) and state then
+            EquipmentRunes.DiscoverRuneItemAssets(state)
+            runeItem = state.RuneItemDataCache and state.RuneItemDataCache[key] or nil
+        end
+        if runeItem and runeItem:IsValid() then
+            return {
+                {
+                    itemData = runeItem,
+                    itemName = SpellScanner.ExtractShortObjectName(SpellScanner.SafeGetName(runeItem)),
+                    count = math.max(1, math.floor(tonumber(entry.runeCount) or 1))
+                }
+            }
+        end
+    end
+
+    local catLower = (entry.categoryTag or ""):lower():gsub("_wand$", ""):gsub("_hold$", "")
+    local runeItem = state and state.RuneItemDataCache and state.RuneItemDataCache[catLower] or nil
+    if (not runeItem or not runeItem:IsValid()) and state then
+        EquipmentRunes.DiscoverRuneItemAssets(state)
+        runeItem = state.RuneItemDataCache and state.RuneItemDataCache[catLower] or nil
+    end
+
+    if runeItem and runeItem:IsValid() then
+        return {
+            {
+                itemData = runeItem,
+                itemName = SpellScanner.ExtractShortObjectName(SpellScanner.SafeGetName(runeItem)),
+                count = 1
+            }
+        }
+    end
+
+    return {}
+end
+
+function EquipmentRunes.HasSufficientRunesForSpellEntry(config, state, pawn, entry, debugLogFn)
+    if not config or not config.ConsumeRunesOnSwappedCasts or not pawn or not pawn:IsValid() or not entry then
+        return true
+    end
+
+    local costs = EquipmentRunes.ResolveSpellRuneCosts(state, entry)
+    for _, cost in ipairs(costs) do
+        local avail = EquipmentRunes.GetItemCountFromInventory(pawn, cost.itemData)
+        if avail ~= nil and avail < cost.count then
+            if debugLogFn then
+                debugLogFn(string.format("Insufficient runes for [%s]: need %s x%d, have %d",
+                    tostring(entry.shortName), tostring(cost.itemName), cost.count, avail))
+            end
+            return false
+        end
+    end
+    return true
 end
 
 function EquipmentRunes.ConsumeRunesForSpellEntry(config, state, pawn, entry, debugLogFn)
@@ -608,28 +762,13 @@ function EquipmentRunes.ConsumeRunesForSpellEntry(config, state, pawn, entry, de
         return true
     end
 
-    if entry.costItems and #entry.costItems > 0 then
-        for _, cost in ipairs(entry.costItems) do
-            if cost.itemData and cost.itemData:IsValid() then
-                local ok = EquipmentRunes.ConsumeItemsFromInventory(pawn, cost.itemData, cost.count)
-                debugLogFn(string.format("Rune/Cost consume [%s]: %s x%d -> %s",
-                    tostring(entry.shortName), tostring(cost.itemName), cost.count, tostring(ok)))
-            end
+    local costs = EquipmentRunes.ResolveSpellRuneCosts(state, entry)
+    for _, cost in ipairs(costs) do
+        local ok = EquipmentRunes.ConsumeItemsFromInventory(pawn, cost.itemData, cost.count)
+        if debugLogFn then
+            debugLogFn(string.format("Rune/Cost consume [%s]: %s x%d -> %s",
+                tostring(entry.shortName), tostring(cost.itemName), cost.count, tostring(ok)))
         end
-        return true
-    end
-
-    local catLower = (entry.categoryTag or ""):lower():gsub("_wand$", ""):gsub("_hold$", "")
-    local runeItem = state.RuneItemDataCache[catLower]
-    if not runeItem or not runeItem:IsValid() then
-        EquipmentRunes.DiscoverRuneItemAssets(state)
-        runeItem = state.RuneItemDataCache[catLower]
-    end
-
-    if runeItem and runeItem:IsValid() then
-        local ok = EquipmentRunes.ConsumeItemsFromInventory(pawn, runeItem, 1)
-        debugLogFn(string.format("Swapped element rune consume [%s]: %s x1 -> %s",
-            tostring(entry.shortName), SpellScanner.ExtractShortObjectName(SpellScanner.SafeGetName(runeItem)), tostring(ok)))
     end
     return true
 end
