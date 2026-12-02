@@ -226,6 +226,23 @@
           "speed": 1.5
         }
       ]
+    },
+    {
+      "id": "default.air_secondary_knockdown",
+      "name": "Air Opener -> Secondary Knockdown",
+      "enabled": false,
+      "weight": 5,
+      "stages": [
+        {
+          "category": "Air",
+          "spells": [
+            "bolt",
+            "gust",
+            "hold"
+          ],
+          "speed": 1.8
+        }
+      ]
     }
   ]
 }

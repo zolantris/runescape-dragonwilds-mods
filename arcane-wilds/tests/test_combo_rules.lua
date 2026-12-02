@@ -5,7 +5,7 @@ local Mock = require("ue4ss_mock")
 local RuleParser = require("rule_parser")
 local ConfigManager = require("config_manager")
 local CombatEngine = require("combat_engine")
-
+local CustomSpells = require("custom_spells")
 local function ReadFile(path)
     local f, err = io.open(path, "r")
     T.AssertNotNil(f, "failed to open " .. tostring(path) .. ": " .. tostring(err))
@@ -173,6 +173,76 @@ T.Suite("combo_rules + rule_parser + combat_engine", function()
         -- Water has no matching rule -> must NEVER cross-pick Air or Fire!
         local pickedWater = CombatEngine.PickWeightedMacroForElement(state, "Water", nil)
         T.AssertNil(pickedWater)
+    end)
+
+    T.Test("regression: CombatEngine.PickWeightedMacroForElement matches same-element wand rule when holding a staff", function()
+        Mock.Reset()
+        local byCat, globalMap = LoadDefaultNameMaps()
+        local jsonRules = [[{
+            "rules": [
+                { "name": "Fire Wand Chain", "weight": 5, "stages": [{ "category": "Fire_Wand", "spells": ["bolt_1", "bolt_2", "burst", "explosion"], "speed": 2.5 }] }
+            ]
+        }]]
+        local macros = RuleParser.ParseWeightedMacros(jsonRules, byCat, globalMap, {})
+        local state = { ParsedMacros = macros, SpellRegistry = {}, SpellChains = {} }
+
+        local pickedForStaff = CombatEngine.PickWeightedMacroForElement(state, "Fire", nil)
+        T.AssertNotNil(pickedForStaff)
+        T.AssertEq(pickedForStaff.name, "Fire Wand Chain")
+
+        local pickedForWaterStaff = CombatEngine.PickWeightedMacroForElement(state, "Water", nil)
+        T.AssertNil(pickedForWaterStaff)
+    end)
+
+    T.Test("regression: wand spells cast with a staff receive automatic speed boost", function()
+        Mock.Reset()
+        local wandEntry = { shortName = "DA_Spell_Primary_Fire_Wand_01", categoryTag = "Fire_Wand" }
+        local staffEntry = { shortName = "DA_Spell_Primary_Fire_01", categoryTag = "Fire" }
+        local staffState = {
+            HasMagicWeaponEquipped = true,
+            LastKnownWeaponName = "DA_Item_Staff_Fire",
+            LastKnownWeaponSuffix = "Staff",
+            LastKnownEquippedElement = "fire",
+        }
+        local wandState = {
+            HasMagicWeaponEquipped = true,
+            LastKnownWeaponName = "DA_Item_Wand_Fire",
+            LastKnownWeaponSuffix = "Wand",
+            LastKnownEquippedElement = "fire_wand",
+        }
+
+        -- Wand spell on a staff at 1.0x is boosted to at least 1.5x; at 2.0x is boosted to 2.7x
+        T.AssertNear(CombatEngine.ComputeEffectiveStepSpeed(staffState, { speed = 1.0 }, wandEntry), 1.50, 0.001)
+        T.AssertNear(CombatEngine.ComputeEffectiveStepSpeed(staffState, { speed = 2.0 }, wandEntry), 2.70, 0.001)
+        -- Staff spell on a staff and wand spell on a wand keep their configured speed
+        T.AssertNear(CombatEngine.ComputeEffectiveStepSpeed(staffState, { speed = 1.0 }, staffEntry), 1.0, 0.001)
+    end)
+
+    T.Test("regression: staff/wand speed multiplier fields are no longer supported and never change cast speed", function()
+        local defs = CustomSpells.ParseDefinitions([[{"schemaVersion":1,"spells":{"OldMult":{"enabled":true,"category":"Fire","speed":1.5,"staffSpeedMultiplier":0.5,"wandSpeedMultiplier":3.0}}}]])
+        T.AssertNil(defs["oldmult"].staffSpeedMultiplier)
+        T.AssertNil(defs["oldmult"].wandSpeedMultiplier)
+        T.AssertNil(CombatEngine.GetWeaponSpeedMultiplier)
+        T.AssertNil(CombatEngine.ResolveCastRate)
+
+        local wandState = { HasMagicWeaponEquipped = true, LastKnownWeaponSuffix = "Wand", LastKnownEquippedElement = "fire_wand" }
+        local staffState = { HasMagicWeaponEquipped = true, LastKnownWeaponSuffix = "Staff", LastKnownEquippedElement = "fire" }
+        local entry = { shortName = "OldMult", categoryTag = "Fire", customOverrideSpeed = 1.5,
+            staffSpeedMultiplier = 0.5, wandSpeedMultiplier = 3.0 }
+        T.AssertNear(CombatEngine.ComputeEffectiveStepSpeed(wandState, { speed = 1.0 }, entry), 1.5, 0.001)
+        T.AssertNear(CombatEngine.ComputeEffectiveStepSpeed(staffState, { speed = 1.0 }, entry), 1.5, 0.001)
+    end)
+
+    T.Test("shipped schema and editor no longer expose staff/wand speed multipliers", function()
+        local function read(path)
+            local f = io.open(path, "rb"); T.AssertNotNil(f, path); local r = f:read("*a"); f:close(); return r
+        end
+        local schema = read(MOD_ROOT .. "/schemas/custom_spells.schema.json")
+        T.AssertFalse(schema:find("staffSpeedMultiplier", 1, true) ~= nil)
+        T.AssertFalse(schema:find("wandSpeedMultiplier", 1, true) ~= nil)
+        local ed = read(MOD_ROOT .. "/editor/js/spells_tab.js")
+        T.AssertFalse(ed:find("Staff Speed Mult", 1, true) ~= nil)
+        T.AssertFalse(ed:find("Wand Speed Mult", 1, true) ~= nil)
     end)
 
     T.Test("ConfigManager.ResolveStepEntry resolves custom spell stages without category duplication", function()
@@ -348,6 +418,58 @@ T.Suite("combo_rules + rule_parser + combat_engine", function()
         T.AssertEq(removedTag, castingTag, "CastingTag must be removed from player character")
         T.AssertEq(clearedLocalTag, castingTag, "Local CastingTag must be cleared on GameplayTagsComponent")
         T.AssertNil(state.ActiveMacro)
+    end)
+
+    T.Test("ReleaseModifierAndRevert preserves active non-cancelable QuickCast timelines like ElementalCataclysm", function()
+        Mock.Reset()
+        local removedTag = nil
+        local cancelledSpell = false
+
+        local bpLib = Mock.MakeUObject("/Script/Dominion.Default__DominionRuntimeBlueprintLibrary", {
+            RemoveTagFromPlayerCharacter = function(_, _, tag)
+                removedTag = tag
+            end,
+        })
+        Mock.RegisterPath("/Script/Dominion.Default__DominionRuntimeBlueprintLibrary", bpLib)
+
+        local spellActor = Mock.MakeUObject("BP_SpellActor_Air_1")
+        local castingTag = { TagName = "Status.Casting" }
+        local combatMagic = Mock.MakeUObject("CombatMagicComponent_1", {
+            CurrentSpellActor = spellActor,
+            CastingTag = castingTag,
+            Server_CancelSpell = function()
+                cancelledSpell = true
+            end,
+        })
+        local pawn = Mock.MakeUObject("BP_PlayerCharacter_C_1")
+        local activeTimeline = {
+            instanceId = 1,
+            spellName = "ElementalCataclysm",
+            spellKey = "elementalcataclysm",
+            cancelOnRelease = false,
+            finished = false,
+            timeline = { cues = {} },
+            cueStates = {},
+        }
+        local state = {
+            ActiveMacro = nil,
+            ModifierHeld = false,
+            ActiveTimelines = { activeTimeline },
+            SpellRegistry = {},
+            SpellChains = {},
+        }
+        local cfg = ConfigManager.CreateDefaultConfig()
+        local debugLogs = {}
+        CombatEngine.ReleaseModifierAndRevert(
+            cfg, state, pawn, combatMagic,
+            function() end,
+            function(msg) table.insert(debugLogs, msg) end
+        )
+
+        T.AssertFalse(cancelledSpell, "Server_CancelSpell must NOT cancel an active non-cancelable QuickCast timeline")
+        T.AssertNil(removedTag, "CastingTag must NOT be stripped while a non-cancelable QuickCast timeline is active")
+        T.AssertEq(#state.ActiveTimelines, 1, "Non-cancelable timeline must remain active")
+        T.AssertFalse(state.ActiveTimelines[1].finished, "Non-cancelable timeline must not be marked finished")
     end)
 
     T.Test("PreventAbilityCanceling defaults true and guards in-flight spells, montages, and non-parallel timelines", function()

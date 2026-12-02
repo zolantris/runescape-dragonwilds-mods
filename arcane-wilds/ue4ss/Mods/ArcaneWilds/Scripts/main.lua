@@ -7,7 +7,7 @@
 --   equipment_runes.lua -> Equipped rune/staff/Ancient Magicks detection & inventory rune deduction
 --   combat_engine.lua   -> Weighted macro state machine, montage pacing clamps & auto-attack triggering
 
-local MOD_VERSION = "1.2.0"
+local MOD_VERSION = "1.3.0"
 local MOD_DIR = debug.getinfo(1, "S").source:match("^@?(.*[\\/])Scripts[\\/]") or "ue4ss\\Mods\\ArcaneWilds\\"
 local SCRIPTS_DIR = MOD_DIR .. "Scripts\\"
 
@@ -236,6 +236,7 @@ local FRIENDLY_KEY_ALIASES = {
     ["MOUSE5"] = "ThumbMouseButton2",
     ["MB5"] = "ThumbMouseButton2",
     ["MMB"] = "MiddleMouseButton",
+    ["MB3"] = "MiddleMouseButton",
     ["LMB"] = "LeftMouseButton",
     ["RMB"] = "RightMouseButton",
     ["MWHEELUP"] = "MouseScrollUp",
@@ -283,6 +284,17 @@ local FRIENDLY_KEY_ALIASES = {
     ["GP_RB"] = "Gamepad_RightShoulder",
     ["GP_LT"] = "Gamepad_LeftTrigger",
     ["GP_RT"] = "Gamepad_RightTrigger",
+    ["GP_L3"] = "Gamepad_LeftThumbstick",
+    ["GP_LS"] = "Gamepad_LeftThumbstick",
+    ["GP_LSB"] = "Gamepad_LeftThumbstick",
+    ["GP_THUMBSTICK_DOWN"] = "Gamepad_LeftThumbstick",
+    ["THUMBSTICK_DOWN"] = "Gamepad_LeftThumbstick",
+    ["LEFT_THUMBSTICK"] = "Gamepad_LeftThumbstick",
+    ["GP_R3"] = "Gamepad_RightThumbstick",
+    ["GP_RS"] = "Gamepad_RightThumbstick",
+    ["GP_RSB"] = "Gamepad_RightThumbstick",
+    ["RIGHT_THUMBSTICK"] = "Gamepad_RightThumbstick",
+    ["SHIFT"] = "LeftShift",
     ["GP_UP"] = "Gamepad_DPad_Up",
     ["DPAD_UP"] = "Gamepad_DPad_Up",
     ["GP_DOWN"] = "Gamepad_DPad_Down",
@@ -308,11 +320,24 @@ end
 
 local function ParseKeyList(rawStr)
     local keys = {}
+    local seen = {}
     local s = tostring(rawStr or "")
     for token in s:gmatch("[^,|;]+") do
-        local k = NormalizeKeyName(token)
-        if k ~= "" then
-            table.insert(keys, k)
+        local trimmed = token:gsub("^%s*(.-)%s*$", "%1")
+        local sharedKeys = InputBlocker.ResolveSharedAction(State, trimmed)
+        if sharedKeys then
+            for _, sk in ipairs(sharedKeys) do
+                if sk ~= "" and not seen[sk] then
+                    seen[sk] = true
+                    table.insert(keys, sk)
+                end
+            end
+        else
+            local k = NormalizeKeyName(trimmed)
+            if k ~= "" and not seen[k] then
+                seen[k] = true
+                table.insert(keys, k)
+            end
         end
     end
     return keys
@@ -353,6 +378,13 @@ local function IsQuickCastModifierSatisfied(pc, modName)
             down = pc:IsInputKeyDown({ KeyName = FName("LeftAlt") }) or pc:IsInputKeyDown({ KeyName = FName("RightAlt") })
         elseif m == "CTRL" or m == "CONTROL" then
             down = pc:IsInputKeyDown({ KeyName = FName("LeftControl") }) or pc:IsInputKeyDown({ KeyName = FName("RightControl") })
+        elseif InputBlocker.GetSharedActionName(m) then
+            for _, sk in ipairs(InputBlocker.ResolveSharedAction(State, m)) do
+                if pc:IsInputKeyDown({ KeyName = FName(sk) }) then
+                    down = true
+                    break
+                end
+            end
         else
             local norm = NormalizeKeyName(m)
             if norm ~= "" then
@@ -361,6 +393,17 @@ local function IsQuickCastModifierSatisfied(pc, modName)
         end
     end)
     return down
+end
+
+local function IsQuickCastModifierSatisfiedForSuppression(pc, modName)
+    local m = tostring(modName or "NONE"):upper()
+    if m == "NONE" or m == "" then return false end
+    if m == "BLOCK" or m == "RMB" or m == "MODIFIER" then
+        -- Always require the block/modifier key to be physically held before suppressing game actions
+        -- (even if RequireModifierKey=false for combos), so normal attacks / RB / MMB are never blocked while idle.
+        return CombatEngine.IsModifierKeyPhysicallyDown(Config, pc)
+    end
+    return IsQuickCastModifierSatisfied(pc, modName)
 end
 
 local function SyncQuickCastInputSuppression(pc)
@@ -374,7 +417,7 @@ local function SyncQuickCastInputSuppression(pc)
         pc,
         GetQuickCastBindingsList(),
         ParseKeyList,
-        IsQuickCastModifierSatisfied,
+        IsQuickCastModifierSatisfiedForSuppression,
         NormalizeKeyName,
         Log,
         DebugLog
@@ -493,6 +536,8 @@ local function PollQuickCastHotkeys(now, pc, pawn, combatMagic)
                                     State.LastAutoAttackTime = now
                                     State.LastTriggeredSpellTime = now
                                     State._LastTriggeredSpellPtr = nil
+                                    State.ActiveMacro = nil
+                                    State.PendingAnchorReturn = false
                                     State.StepInFlight = false
                                     State.InFlightSpellObj = nil
                                     Log(string.format("QuickCast #%d [%s%s] -> %s", idx, prefix, tostring(triggeredKey), tostring(entry.shortName or targetStr)))
@@ -592,10 +637,12 @@ local function LaunchWebEditor()
     local cleanModDir = MOD_DIR:gsub("[\\/]+$", "")
     -- Detach a completely hidden PowerShell process via Start-Process so os.execute() returns
     -- immediately without inheriting stdout/stderr handles or leaving a console window open.
+    -- Pass the running game PID via -WatchPid so server.ps1 automatically exits when the game
+    -- closes or crashes (preventing Steam from thinking the game is still running).
     local psSafeScript = serverPs1:gsub("'", "''")
     local psSafeModDir = cleanModDir:gsub("'", "''")
     local cmd = string.format(
-        'powershell.exe -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -Command "Start-Process -WindowStyle Hidden -FilePath \'powershell.exe\' -ArgumentList \'-NoProfile\', \'-ExecutionPolicy\', \'Bypass\', \'-WindowStyle\', \'Hidden\', \'-File\', \'%s\', \'-ModDir\', \'%s\'"',
+        'powershell.exe -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -Command "$g = Get-Process -Name \'RSDragonwilds*\' -ErrorAction SilentlyContinue | Select-Object -First 1; $a = @(\'-NoProfile\', \'-ExecutionPolicy\', \'Bypass\', \'-WindowStyle\', \'Hidden\', \'-File\', \'%s\', \'-ModDir\', \'%s\'); if ($g) { $a += @(\'-WatchPid\', [string]$g.Id) }; Start-Process -WindowStyle Hidden -FilePath \'powershell.exe\' -ArgumentList $a"',
         psSafeScript, psSafeModDir
     )
     Log("Launching Arcane Wilds Spell & Combo Studio (Web GUI)...")
@@ -626,7 +673,7 @@ local function BindWebEditorHotkey()
             RegisterKeyBind(keyEnum, { ModifierKey.SHIFT }, function()
                 if State.BoundEditorKey ~= boundKey then return end
                 if Config.EnableWebEditorHotkey ~= false then
-                    LaunchWebEditor()
+                    ExecuteInGameThread(function() LaunchWebEditor() end)
                 end
             end)
         end)
@@ -723,11 +770,12 @@ local function TickActiveMacro(now, pawn, combatMagic)
 
     -- If this step's montage is already running from a previous combo (or just finished within AnimRepeatPadSec),
     -- pad the wait time before applying fast rate / triggering so the first hit stays fast and repeat hits pad cleanly.
+    -- Never pad while the current step is already in flight (that would freeze PlayRate application and step advancement).
     -- Skip repeat padding for explicit parallel-overlap custom timelines (e.g. rapid-fire StormOfArmadyl).
     local isParallelCustom = expectedEntry and expectedEntry.isCustomSpell and expectedEntry.hasTimeline
         and expectedEntry.timeline and ((expectedEntry.timeline.overlapPolicy or "replace"):lower() == "parallel")
     local padWindow = math.max(0.0, tonumber(Config.AnimRepeatPadSec) or 0.45)
-    if expectedEntry and expectedEntry.montageObj and padWindow > 0 and not isParallelCustom then
+    if not State.StepInFlight and expectedEntry and expectedEntry.montageObj and padWindow > 0 and not isParallelCustom then
         local sameMontRunning = (curMont and curMont == expectedEntry.montageObj)
         local recentSameMont = (State.LastActiveMontageObj == expectedEntry.montageObj)
             and ((now - (State.LastActiveMontageSeenAt or now)) < padWindow)
@@ -743,18 +791,19 @@ local function TickActiveMacro(now, pawn, combatMagic)
         return
     end
 
-    if curActor and (State.ActiveStageTargetSpeed or 1.0) > 1.0 then
+    local stageSpeed = tonumber(State.ActiveStageTargetSpeed) or 1.0
+    if (curActor or (State.StepInFlight and curMont)) and stageSpeed ~= 1.0 then
         if expectedEntry and expectedEntry.isSpecialSpell then
-            if Config.AllowFastSpecialCast ~= false then
+            if Config.AllowFastSpecialCast ~= false and stageSpeed > 1.0 then
                 local capRate = math.max(1.0, tonumber(Config.MaxSpecialCastRate) or 1.8)
-                local fastSpecRate = math.min(State.ActiveStageTargetSpeed, capRate)
+                local fastSpecRate = math.min(stageSpeed, capRate)
                 CombatEngine.ApplyMontageRateToInstance(
                     Config, pawn, expectedEntry.montageObj, fastSpecRate, false)
             end
         else
             CombatEngine.ApplyMontageRateToInstance(
                 Config, pawn, expectedEntry and expectedEntry.montageObj,
-                State.ActiveStageTargetSpeed, State.ActiveStageIsAirSmash)
+                stageSpeed, State.ActiveStageIsAirSmash)
         end
     end
 
@@ -786,7 +835,12 @@ local function TickActiveMacro(now, pawn, combatMagic)
                 suppressStepReady = (elapsed >= 0.65)
             end
         end
-        local castCompleted = suppressStepReady or (not isSuppressStep and ((curActor == nil and not stillPlayingMontage and elapsed >= 0.20) or (curActorData ~= nil and curActorData ~= State.InFlightSpellObj) or specialCastReady))
+        local speedScale = math.max(1.0, stageSpeed)
+        local minStepElapsed = math.max(0.05, 0.20 / speedScale)
+        local recoveryCancelElapsed = math.max(0.08, 0.28 / speedScale)
+        local normalStepReady = (curActor == nil and ((not stillPlayingMontage and elapsed >= minStepElapsed) or (elapsed >= recoveryCancelElapsed)))
+            or (curActorData ~= nil and curActorData ~= State.InFlightSpellObj)
+        local castCompleted = suppressStepReady or (not isSuppressStep and (normalStepReady or specialCastReady))
         local safetyTimeout = elapsed >= stepSafetyCap
         if castCompleted or safetyTimeout then
             if isSpecialInFlight then
@@ -833,7 +887,7 @@ local function TickAutoAttack(now, pc, pawn, combatMagic)
         end
     end
 
-    local intervalSec = math.max(0.10, (tonumber(Config.AutoAttackIntervalMs) or 65) / 1000.0)
+    local intervalSec = math.max(0.05, (tonumber(Config.AutoAttackIntervalMs) or 65) / 1000.0)
     if (State.SpecialPostPauseUntil or 0) > now or (State.AnimPadUntil or 0) > now then
         return
     end
@@ -856,7 +910,9 @@ local function TickAutoAttack(now, pc, pawn, combatMagic)
         if not entry then return end
         local isParallelTimeline = entry.isCustomSpell and entry.hasTimeline and entry.timeline
             and ((entry.timeline.overlapPolicy or "replace"):lower() == "parallel")
-        local minTriggerGap = entry.isSpecialSpell and 0.45 or (isParallelTimeline and 0.12 or 0.25)
+        local stageSpeed = math.max(1.0, tonumber(State.ActiveStageTargetSpeed) or 1.0)
+        local minTriggerGap = entry.isSpecialSpell and 0.45
+            or (isParallelTimeline and 0.12 or math.max(0.05, 0.25 / stageSpeed))
         if (isBusy and not isParallelTimeline)
             or CombatEngine.ShouldBlockForInFlightCast(Config, State, pawn, combatMagic, entry)
             or (now - (State.LastTriggeredSpellTime or 0)) < minTriggerGap then
@@ -919,11 +975,41 @@ local function RunMainGameThreadTick()
     local pc, pawn, combatMagic = GetPlayerPawnAndComponents()
     if not pc then
         InputBlocker.Clear(State, Log, DebugLog)
+        if State._LastPawnIdentity ~= nil or State.StepInFlight or State.ActiveMacro or State.ModCastInFlightSpellObj or State.ModifierHeld then
+            CombatEngine.ResetAllState(Config, State, nil, nil, DebugLog, "world-unload")
+            State.ModifierHeld = false
+            State.PrimaryAttackHeld = false
+            State._LastPawnIdentity = nil
+            State._WasPlayerDead = false
+            State._PrevHasMagicWeaponEquipped = false
+            State._ObservedSpellActor = nil
+            State._ObservedSpellActorSince = 0
+        end
+        return
+    end
+    local isPaused = false
+    pcall(function()
+        if pc.IsPaused then
+            isPaused = (pc:IsPaused() == true)
+        end
+    end)
+    if isPaused then
+        InputBlocker.Clear(State, Log, DebugLog)
         return
     end
     PollHotkeyListener(pc)
     if not pawn then
         InputBlocker.Clear(State, Log, DebugLog)
+        if State._LastPawnIdentity ~= nil or State.StepInFlight or State.ActiveMacro or State.ModCastInFlightSpellObj or State.ModifierHeld then
+            CombatEngine.ResetAllState(Config, State, nil, nil, DebugLog, "pawn-unloaded")
+            State.ModifierHeld = false
+            State.PrimaryAttackHeld = false
+            State._LastPawnIdentity = nil
+            State._WasPlayerDead = false
+            State._PrevHasMagicWeaponEquipped = false
+            State._ObservedSpellActor = nil
+            State._ObservedSpellActorSince = 0
+        end
         return
     end
 
@@ -933,8 +1019,9 @@ local function RunMainGameThreadTick()
         State._WasPlayerDead = false
         InputBlocker.Clear(State, Log, DebugLog)
         CombatEngine.RecoverFromDeathOrRespawn(Config, State, combatMagic, pawn, Log, DebugLog, "pawn-changed")
-    elseif curPawnId ~= "" then
+    elseif curPawnId ~= "" and not State._LastPawnIdentity then
         State._LastPawnIdentity = curPawnId
+        CombatEngine.ClearStuckCastingLockout(combatMagic, pawn, DebugLog, "world-join")
     end
 
     -- Detect player death / respawn immediately so ArcaneWilds NEVER triggers abilities or holds
@@ -969,6 +1056,10 @@ local function RunMainGameThreadTick()
         EquipmentRunes.DetectEquippedCategory(pawn, combatMagic, State, DebugLog)
     end
 
+    -- Safety guard: auto-recover if the player unequips their magic weapon or if a cast times out
+    CombatEngine.EnforceCastingLockoutGuard(Config, State, pawn, combatMagic, now, Log, DebugLog)
+    CombatEngine.ApplyUtilitySpellSpeedForAllPlayers(Config, State, pawn, now)
+
     local modDown = CombatEngine.IsModifierDown(Config, pc)
     State.PrimaryAttackHeld = CombatEngine.IsPrimaryAttackDown(pc)
     if modDown and not State.ModifierHeld then
@@ -1000,7 +1091,9 @@ local function RunMainGameThreadTick()
         State.SpecialPostPauseUntil = 0
         State.AnimPadUntil = 0
         State.LastTriggeredSpellTime = 0
-        CustomSpells.StopForcedMontage(State, pawn)
+        if not TimelineRunner.IsSpellTimelineBusy(State, nil, now) then
+            CustomSpells.StopForcedMontage(State, pawn)
+        end
         CombatEngine.ReleaseModifierAndRevert(Config, State, pawn, combatMagic, Log, DebugLog)
     end
 
@@ -1009,7 +1102,7 @@ local function RunMainGameThreadTick()
         State.InFlightSpellObj = nil
         State.SpecialPostPauseUntil = 0
         State.AnimPadUntil = 0
-        if State.LastForcedMontageObj ~= nil then
+        if State.LastForcedMontageObj ~= nil and not TimelineRunner.IsSpellTimelineBusy(State, nil, now) then
             CustomSpells.StopForcedMontage(State, pawn)
         end
     end

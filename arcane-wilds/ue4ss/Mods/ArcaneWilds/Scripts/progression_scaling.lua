@@ -801,7 +801,8 @@ function ProgressionScaling.ComputeDamageMultiplier(config, pc, pawn, entry, hit
     elseif entry and entry.scaleWithStaff ~= nil then
         mode = entry.scaleWithStaff and "full" or "none"
     else
-        mode = "none"
+        -- Default to full weapon/magic scaling unless a spell explicitly opts out (scaleWithStaff=false / damageScaling="none")
+        mode = "full"
     end
 
     if mode == "false" or mode == "off" or mode == "0" or mode == "flat" then
@@ -855,7 +856,21 @@ function ProgressionScaling.ComputeDamageMultiplier(config, pc, pawn, entry, hit
 
         local staffBonus = ResolveStaffSpecificBonus(def and def.staffBonus, staffStats.weaponName)
         breakdown.staffBonus = staffBonus
-        breakdown.staffMult = tierMult * rawWeaponMult * staffBonus
+
+        -- Weapon-type balance multiplier: wands default to config.WandDamageMultiplier (0.75) so fast wands don't hit as hard as staves
+        local weaponTypeMult = 1.0
+        if staffStats.isWand then
+            weaponTypeMult = tonumber(def and def.wandDamageMultiplier)
+                or tonumber(config and config.WandDamageMultiplier)
+                or 0.75
+        elseif staffStats.hasMagicWeapon then
+            weaponTypeMult = tonumber(def and def.staffDamageMultiplier) or 1.0
+        end
+        weaponTypeMult = math.max(0.05, weaponTypeMult)
+        breakdown.weaponTypeMult = weaponTypeMult
+        breakdown.isWand = staffStats.isWand == true
+
+        breakdown.staffMult = tierMult * rawWeaponMult * staffBonus * weaponTypeMult
     end
 
     if wantsMagic then
