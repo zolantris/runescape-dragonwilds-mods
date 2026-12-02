@@ -105,6 +105,41 @@ T.Suite("AirMobility - Multi-Jump", function()
         T.AssertEq(state._OrigJumpMaxCount, 2)
         T.AssertEq(pawn2.JumpMaxCount, 6)
     end)
+
+    T.Test("ApplyMultiJump scales JumpMaxCount with Agility level (+1 every 20 levels)", function()
+        Mock.Reset()
+        local origGetSkillLevel = ProgressionScaling.GetPlayerSkillLevel
+        local ok, err = pcall(function()
+            local agi = 1
+            ProgressionScaling.GetPlayerSkillLevel = function(_, _, skillName)
+                if tostring(skillName):lower() == "agility" then return agi end
+                return 1
+            end
+
+            local pawn, pc = MakePawnAndPC({ jumpMaxCount = 1 })
+            local state = {}
+            local cfg = {
+                EnableMultiJump = true,
+                AirJumpScaleWithAgility = true,
+                AirJumpBaseCount = 2,
+                AirJumpAgilityLevelsPerJump = 20,
+            }
+
+            agi = 1
+            AirMobility.ApplyMultiJump(cfg, state, pawn, pc)
+            T.AssertEq(pawn.JumpMaxCount, 2)
+
+            agi = 20
+            AirMobility.ApplyMultiJump(cfg, state, pawn, pc)
+            T.AssertEq(pawn.JumpMaxCount, 3)
+
+            agi = 65
+            AirMobility.ApplyMultiJump(cfg, state, pawn, pc)
+            T.AssertEq(pawn.JumpMaxCount, 5)
+        end)
+        ProgressionScaling.GetPlayerSkillLevel = origGetSkillLevel
+        if not ok then error(err) end
+    end)
 end)
 
 T.Suite("AirMobility - Forward Direction & Air Surge", function()

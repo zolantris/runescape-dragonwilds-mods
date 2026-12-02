@@ -370,10 +370,37 @@
       "default": true
     },
     {
+      "key": "AirJumpScaleWithAgility",
+      "type": "toggle",
+      "label": "Scale Max Jumps with Agility Level",
+      "description": "When ON, max jumps scales with your Agility level (Base Jumps + floor(Agility / Levels Per Jump)). When OFF, uses Fixed Max Air Jumps.",
+      "default": true
+    },
+    {
+      "key": "AirJumpBaseCount",
+      "type": "slider",
+      "label": "Base Jumps (Agility Lv 1)",
+      "description": "Base number of jumps at Agility level 1 (1 = single jump, 2 = double jump).",
+      "min": 1,
+      "max": 20,
+      "step": 1,
+      "default": 2
+    },
+    {
+      "key": "AirJumpAgilityLevelsPerJump",
+      "type": "slider",
+      "label": "Agility Levels per +1 Jump",
+      "description": "Every N Agility levels grants +1 additional jump (e.g. 20 = +1 at Lv 20, 40, 60, 80).",
+      "min": 1,
+      "max": 99,
+      "step": 1,
+      "default": 20
+    },
+    {
       "key": "AirJumpMaxCount",
       "type": "slider",
-      "label": "Max Air Jumps",
-      "description": "Total number of jumps allowed before landing (1 = vanilla, 2 = double jump, 5+ = multi-jump).",
+      "label": "Fixed Max Air Jumps (when Agility Scaling OFF)",
+      "description": "Fixed total jumps allowed before landing when Scale Max Jumps with Agility is OFF.",
       "min": 1,
       "max": 50,
       "step": 1,

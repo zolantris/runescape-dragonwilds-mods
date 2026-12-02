@@ -219,9 +219,24 @@ local function RestoreGravity(state, pawn)
     return restored
 end
 
+-- Compute desired ACharacter.JumpMaxCount (optionally scaled by Agility level).
+-- Returns desiredJumpCount and resolved Agility level (or nil).
+function AirMobility.ComputeMaxAirJumps(config, pc, pawn)
+    if not config then return 1, nil end
+    if config.AirJumpScaleWithAgility == true then
+        local agiLevel = ProgressionScaling.GetPlayerSkillLevel(pc, pawn, "Agility")
+        local effectiveAgi = math.max(0, math.floor(tonumber(agiLevel) or 1))
+        local base = math.max(1, math.floor(tonumber(config.AirJumpBaseCount) or 2))
+        local step = math.max(1, math.floor(tonumber(config.AirJumpAgilityLevelsPerJump) or 20))
+        local count = base + math.floor(effectiveAgi / step)
+        return math.floor(Clamp(count, 1, 99)), effectiveAgi
+    end
+    return math.floor(Clamp(tonumber(config.AirJumpMaxCount) or 5, 1, 99)), nil
+end
+
 -- Apply or restore ACharacter.JumpMaxCount for multi-jump support.
 -- Snapshots the pawn's original JumpMaxCount once so toggling off restores it cleanly.
-function AirMobility.ApplyMultiJump(config, state, pawn)
+function AirMobility.ApplyMultiJump(config, state, pawn, pc)
     if not state or not IsValidUObject(pawn) then return false end
 
     local enabled = config and (config.EnableMultiJump == true)
@@ -237,7 +252,7 @@ function AirMobility.ApplyMultiJump(config, state, pawn)
             state._JumpMaxCountPawn = pawn
             state._OrigJumpMaxCount = orig
         end
-        local desired = math.floor(Clamp(tonumber(config.AirJumpMaxCount) or 5, 1, 99))
+        local desired = AirMobility.ComputeMaxAirJumps(config, pc, pawn)
         local ok = pcall(function()
             if pawn.JumpMaxCount ~= desired then
                 pawn.JumpMaxCount = desired
@@ -464,7 +479,7 @@ end
 function AirMobility.Tick(now, config, state, pc, pawn, debugLogFn, triggerSpellFn)
     if not config or not state or not IsValidUObject(pawn) then return false end
 
-    AirMobility.ApplyMultiJump(config, state, pawn)
+    AirMobility.ApplyMultiJump(config, state, pawn, pc)
     AirMobility.UpdateActiveSurge(now, state, pawn)
 
     local airborne = AirMobility.IsAirborne(pawn)

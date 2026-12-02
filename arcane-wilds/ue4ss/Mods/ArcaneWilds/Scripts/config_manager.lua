@@ -192,7 +192,7 @@ local ORDERED_CONFIG_KEYS = {
     "AutoTargetMaxDistance", "AutoTargetConeDeg", "RequireLockOnForChainSpells",
     "EnableStaffDamageScaling", "StaffBaselineTier", "StaffTierStep", "StaffMasterworkBonus", "NoStaffDamageMultiplier", "WandDamageMultiplier",
     "EnforceSpellLevelRequirements", "DefaultCustomSpellRequiredMagicLevel", "NotifyOnLockedSpellCast", "LockedSpellNotifyStyle", "LockedSpellNotifyCooldownSec",
-    "EnableMultiJump", "AirJumpMaxCount", "EnableAirSurge", "AirSurgeSpell", "AirSurgeAirOnly", "AirSurgeScaleWithAgility", "AirSurgeBaseCharges", "AirSurgeAgilityLevelsPerCharge", "AirSurgeMaxCharges", "AirSurgeKey", "AirSurgeSpeed", "AirSurgeDuration", "AirSurgeCooldown", "AirSurgeUpwardBoost",
+    "EnableMultiJump", "AirJumpScaleWithAgility", "AirJumpBaseCount", "AirJumpAgilityLevelsPerJump", "AirJumpMaxCount", "EnableAirSurge", "AirSurgeSpell", "AirSurgeAirOnly", "AirSurgeScaleWithAgility", "AirSurgeBaseCharges", "AirSurgeAgilityLevelsPerCharge", "AirSurgeMaxCharges", "AirSurgeKey", "AirSurgeSpeed", "AirSurgeDuration", "AirSurgeCooldown", "AirSurgeUpwardBoost",
     "MaxMoveSpeed", "ActiveComboRulesCount", "DetectedSpellsSummary"
 }
 
@@ -275,6 +275,9 @@ function ConfigManager.CreateDefaultConfig()
         LockedSpellNotifyStyle = "auto",
         LockedSpellNotifyCooldownSec = 1.5,
         EnableMultiJump = true,
+        AirJumpScaleWithAgility = true,
+        AirJumpBaseCount = 2,
+        AirJumpAgilityLevelsPerJump = 20,
         AirJumpMaxCount = 5,
         EnableAirSurge = true,
         AirSurgeSpell = "AirSurgeDirectional",
@@ -1472,6 +1475,9 @@ function ConfigManager.LoadConfigFile(paths, config, state, logFn, forceRebuildM
                 elseif k == "LockedSpellNotifyStyle" then config.LockedSpellNotifyStyle = (v ~= "" and v:lower() or "auto")
                 elseif k == "LockedSpellNotifyCooldownSec" then config.LockedSpellNotifyCooldownSec = math.max(0.25, tonumber(v) or 1.5)
                 elseif k == "EnableMultiJump" then config.EnableMultiJump = ConfigManager.ParseBool(v, true)
+                elseif k == "AirJumpScaleWithAgility" then config.AirJumpScaleWithAgility = ConfigManager.ParseBool(v, true)
+                elseif k == "AirJumpBaseCount" then config.AirJumpBaseCount = math.max(1, math.min(20, math.floor(tonumber(v) or 2)))
+                elseif k == "AirJumpAgilityLevelsPerJump" then config.AirJumpAgilityLevelsPerJump = math.max(1, math.min(99, math.floor(tonumber(v) or 20)))
                 elseif k == "AirJumpMaxCount" then config.AirJumpMaxCount = math.max(1, math.min(99, math.floor(tonumber(v) or 5)))
                 elseif k == "EnableAirSurge" then config.EnableAirSurge = ConfigManager.ParseBool(v, true)
                 elseif k == "AirSurgeSpell" then config.AirSurgeSpell = v
