@@ -518,22 +518,41 @@ function AirMobility.Reset(state, pawn)
     state._HoldSurgeActive = false
     state._LastHoldSurgeTick = nil
     state._LastHoldSpellCastTime = nil
+    state._SuppressCrouchUntil = 0
+end
+
+local function SuppressCrouch(pawn)
+    if not IsValidUObject(pawn) then return end
+    pcall(function()
+        local mc = pawn.CharacterMovement
+        if IsValidUObject(mc) and mc.bWantsToCrouch ~= nil then
+            mc.bWantsToCrouch = false
+        end
+    end)
+    if HasUFunc(pawn, "UnCrouch") then
+        pcall(function() pawn:UnCrouch(false) end)
+    end
 end
 
 -- Continuous hold-to-surge while airborne: sustains forward momentum + zero gravity,
 -- drains stamina per second, and optionally loops AirSurgeHoldSpell (VFX/SFX/anim)
 -- every AirSurgeHoldLoopIntervalSec until the player releases, lands, or runs out of stamina.
--- Calls stopAnimFn() on exit so looping air-dash montages (e.g. AM_PlayerM_AirDash) never trap the player.
+-- Calls stopAnimFn() on exit so looping air-dash montages (e.g. AM_PlayerM_AirDash) never trap the player,
+-- and suppresses crouch so holding B on Xbox controllers never lands the player in crouch mode.
 function AirMobility.TickHoldSurge(now, config, state, pc, pawn, keyDown, airborne, triggerSpellFn, stopAnimFn)
     local function stopHold()
         if state._HoldSurgeActive then
             state._HoldSurgeActive = false
             state._LastHoldSurgeTick = nil
             state._LastHoldSpellCastTime = nil
+            state._SuppressCrouchUntil = now + 0.30
             RestoreGravity(state, pawn)
+            SuppressCrouch(pawn)
             if type(stopAnimFn) == "function" then
                 pcall(stopAnimFn)
             end
+        elseif (state._SuppressCrouchUntil or 0) > now then
+            SuppressCrouch(pawn)
         end
     end
 
@@ -542,6 +561,8 @@ function AirMobility.TickHoldSurge(now, config, state, pc, pawn, keyDown, airbor
         stopHold()
         return false
     end
+
+    SuppressCrouch(pawn)
 
     local staminaPerSec = math.max(0.0, tonumber(config.AirSurgeHoldStaminaPerSec) or 18.0)
     local minStamina = math.max(0.0, tonumber(config.AirSurgeHoldMinStamina) or 5.0)
@@ -556,6 +577,19 @@ function AirMobility.TickHoldSurge(now, config, state, pc, pawn, keyDown, airbor
             local dt = state._LastHoldSurgeTick and Clamp(now - state._LastHoldSurgeTick, 0.0, 0.2) or 0.025
             if dt > 0 then
                 StaminaCost.Consume(pawn, dt * staminaPerSec)
+            end
+        end
+    end
+
+    -- Loop a customizable Spell Studio spell (VFX/SFX/anim) BEFORE LaunchCharacter so
+    -- frame-0 root-motion montages never stall or jolt the player's forward velocity.
+    local holdSpell = tostring(config.AirSurgeHoldSpell or config.AirSurgeSpell or ""):gsub("^%s*(.-)%s*$", "%1")
+    if holdSpell ~= "" and type(triggerSpellFn) == "function" then
+        local interval = Clamp(tonumber(config.AirSurgeHoldLoopIntervalSec) or 0.30, 0.08, 3.0)
+        local lastCast = state._LastHoldSpellCastTime or -999
+        if (now - lastCast) >= interval then
+            if triggerSpellFn(holdSpell) == true then
+                state._LastHoldSpellCastTime = now
             end
         end
     end
@@ -583,18 +617,6 @@ function AirMobility.TickHoldSurge(now, config, state, pc, pawn, keyDown, airbor
             state._AirSurgeTargetGrav = 0.0
         end
     end)
-
-    -- Loop a customizable Spell Studio spell (VFX/SFX/anim) while holding
-    local holdSpell = tostring(config.AirSurgeHoldSpell or config.AirSurgeSpell or ""):gsub("^%s*(.-)%s*$", "%1")
-    if holdSpell ~= "" and type(triggerSpellFn) == "function" then
-        local interval = Clamp(tonumber(config.AirSurgeHoldLoopIntervalSec) or 0.30, 0.08, 3.0)
-        local lastCast = state._LastHoldSpellCastTime or -999
-        if (now - lastCast) >= interval then
-            if triggerSpellFn(holdSpell) == true then
-                state._LastHoldSpellCastTime = now
-            end
-        end
-    end
 
     state._HoldSurgeActive = true
     state._LastHoldSurgeTick = now
@@ -639,6 +661,7 @@ function AirMobility.Tick(now, config, state, pc, pawn, debugLogFn, triggerSpell
                     local okSpell = triggerSpellFn(spellName) == true
                     if okSpell then
                         state._LastAirSurgeTime = now
+                        state._LastHoldSpellCastTime = now
                         state._AirSurgesUsed = used + 1
                         fired = true
                     end

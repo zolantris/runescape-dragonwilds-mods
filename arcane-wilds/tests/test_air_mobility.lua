@@ -620,11 +620,24 @@ T.Suite("AirMobility - Timeline Surge Cue", function()
         T.AssertEq(stopAnimCount, 1)
 
         -- Refill stamina, hold again, then release -> restores GravityScale and calls stopAnimFn
+        local unCrouchCalls = 0
+        pawn.UnCrouch = function() unCrouchCalls = unCrouchCalls + 1 end
+        mc.bWantsToCrouch = true
         currentStamina = 30.0
         T.AssertTrue(AirMobility.TickHoldSurge(2.0, cfg, state, pc, pawn, true, true, triggerFn, stopFn))
         T.AssertNear(mc.GravityScale, 0.0, 1e-6)
-        T.AssertFalse(AirMobility.TickHoldSurge(2.1, cfg, state, pc, pawn, false, true, triggerFn, stopFn))
+        T.AssertFalse(mc.bWantsToCrouch)
+        T.AssertTrue(unCrouchCalls >= 1)
+
+        -- Release / land -> suppresses crouch during 0.30s grace window
+        mc.bWantsToCrouch = true
+        T.AssertFalse(AirMobility.TickHoldSurge(2.1, cfg, state, pc, pawn, false, false, triggerFn, stopFn))
         T.AssertNear(mc.GravityScale, 1.5, 1e-6)
+        T.AssertFalse(mc.bWantsToCrouch)
         T.AssertEq(stopAnimCount, 2)
+
+        mc.bWantsToCrouch = true
+        T.AssertFalse(AirMobility.TickHoldSurge(2.2, cfg, state, pc, pawn, false, false, triggerFn, stopFn))
+        T.AssertFalse(mc.bWantsToCrouch)
     end)
 end)
