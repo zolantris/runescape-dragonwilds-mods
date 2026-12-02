@@ -8,6 +8,10 @@ set -e
 COMMIT_MSG_FILE="$1"
 COMMIT_SOURCE="${2:-}"
 
+if [ "${AI_COMMIT_SKIP:-0}" = "1" ]; then
+    exit 0
+fi
+
 git_dir="$(git rev-parse --git-dir)"
 sentinel="$git_dir/.ai-commit-enabled"
 
@@ -16,13 +20,19 @@ if [ ! -f "$sentinel" ]; then
     exit 0
 fi
 
-sentinel_ts="$(cat "$sentinel" 2>/dev/null || echo 0)"
+read -r sentinel_ts sentinel_ppid < "$sentinel" 2>/dev/null || true
 rm -f "$sentinel"
 
-# Ignore stale sentinel files older than 60 seconds.
+# Must come from the same git commit process (prevents a stale sentinel from
+# an earlier aborted commit from triggering a subsequent --no-verify commit).
+if [ -n "$sentinel_ppid" ] && [ "$sentinel_ppid" != "$PPID" ]; then
+    exit 0
+fi
+
+# Ignore stale sentinel files older than 10 seconds.
 now_ts="$(date +%s)"
-age=$((now_ts - sentinel_ts))
-if [ "$age" -gt 60 ] || [ "$age" -lt 0 ]; then
+age=$((now_ts - ${sentinel_ts:-0}))
+if [ "$age" -gt 10 ] || [ "$age" -lt 0 ]; then
     exit 0
 fi
 

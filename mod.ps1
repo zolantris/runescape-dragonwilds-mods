@@ -201,7 +201,7 @@ Commands:
   test         <mod>   Validate JSON configs and run offline Lua unit/regression tests + coverage (alias: t)
                        Options: -LuaExe <path>, -NoCoverage, -CoverageDetails, -MinCoverage <pct>,
                                 -LcovPath <path>, -CoverageMarkdownPath <path>
-  editor       <mod>   Launch the standalone Web/HTML Spell & Combo Editor GUI (aliases: gui, editor-dev)
+  studio       <mod>   Launch the standalone Arcane Wilds Studio Web GUI (aliases: gui, studio-dev)
                        Options: -Sandbox, -CleanSandbox, -SeedMockCatalog, -SmokeTest,
                                 -Deployed, -GameDir <path>, -UserDir <path>, -Port <n>, -NoBrowser
   pr                   Create or update a GitHub PR with local AI summary & risk table
@@ -223,8 +223,8 @@ Examples:
   .\mod.ps1 release arcane-wilds --dry-run
   .\mod.ps1 nexus arcane-wilds --dry-run
   .\mod.ps1 nexus-desc arcane-wilds -Copy
-  .\mod.ps1 editor arcane-wilds -Sandbox -SeedMockCatalog
-  .\mod.ps1 editor arcane-wilds -SmokeTest
+  .\mod.ps1 studio arcane-wilds -Sandbox -SeedMockCatalog
+  .\mod.ps1 studio arcane-wilds -SmokeTest
   .\mod.ps1 list
 
 Game Directory:
@@ -472,7 +472,7 @@ switch ($cmd) {
         return
     }
 
-    { $_ -in @("editor", "gui", "editor-dev") } {
+    { $_ -in @("studio", "gui", "studio-dev") } {
         $parsed = Parse-CliArgs -RawArgs $RemainingArgs -SwitchNames @(
             "Deployed", "Sandbox", "CleanSandbox", "SeedMockCatalog", "SmokeTest", "NoBrowser", "Verbose", "Debug"
         )
@@ -502,6 +502,16 @@ switch ($cmd) {
 
     "backup" {
         & (Join-Path $scriptsDir "auto-backup-saves.ps1")
+        return
+    }
+
+    { $_ -in @("crash", "analyze-crash") } {
+        $parsed = Parse-CliArgs -RawArgs $RemainingArgs -SwitchNames @("ExtractOnly", "Verbose", "Debug")
+        $params = $parsed.Named
+        if (-not $params.ContainsKey("CrashDir") -and $parsed.Positional.Count -ge 1) {
+            $params["CrashDir"] = [string]$parsed.Positional[0]
+        }
+        & (Join-Path $scriptsDir "analyze-crash.ps1") @params
         return
     }
 
