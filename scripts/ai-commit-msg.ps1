@@ -1,82 +1,84 @@
 <#
 .SYNOPSIS
-    Generates or updates a semantic git commit message using a local Ollama model.
+    Generates or updates a semantic git commit message using a local Ollama model
+    with configurable VRAM-aware GPU/CPU routing tiers.
 .DESCRIPTION
-    Called by .githooks/prepare-commit-msg when a commit is created without
-    -n / --no-verify. Inspects the staged diff and any existing commit message,
-    prompts Ollama (defaulting to qwen3-coder:30b), and writes the resulting
-    Conventional Commit message back to COMMIT_EDITMSG while preserving Git's
-    comment lines.
+    Called by .githooks/prepare-commit-msg (with -CommitMsgFile) or run standalone
+    from the terminal. Delegates GPU/VRAM tier selection and Ollama invocation to
+    scripts/ai-ollama-tier.ps1.
+    Always passes keep_alive=0 so Ollama unloads the model immediately after
+    generating the commit message, and restores CUDA_VISIBLE_DEVICES on exit.
+.PARAMETER CommitMsgFile
+    Path to COMMIT_EDITMSG when invoked from .githooks/prepare-commit-msg.
+    When omitted, prints the generated commit message to stdout.
+.PARAMETER CommitSource
+    Optional second argument passed by Git's prepare-commit-msg hook.
+.PARAMETER Commit
+    In standalone mode (without -CommitMsgFile), immediately runs `git commit`
+    with the generated message.
 #>
 [CmdletBinding()]
 param(
-    [Parameter(Mandatory = $true)]
-    [string]$CommitMsgFile,
+    [Parameter(Mandatory = $false)]
+    [string]$CommitMsgFile = '',
 
     [Parameter(Mandatory = $false)]
-    [string]$CommitSource = ''
+    [string]$CommitSource = '',
+
+    [Parameter(Mandatory = $false)]
+    [switch]$Commit
 )
 
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 
-if (-not (Test-Path -LiteralPath $CommitMsgFile)) {
+. (Join-Path $PSScriptRoot 'ai-ollama-tier.ps1')
+
+$isHookMode = -not [string]::IsNullOrWhiteSpace($CommitMsgFile)
+if ($isHookMode -and -not (Test-Path -LiteralPath $CommitMsgFile)) {
     exit 0
 }
 
-$ollamaHost = if ($env:OLLAMA_HOST) { $env:OLLAMA_HOST.TrimEnd('/') } else { 'http://127.0.0.1:11434' }
-if ($ollamaHost -notmatch '^https?://') {
-    $ollamaHost = "http://$ollamaHost"
-}
-
-$model = if ($env:AI_COMMIT_MODEL) { $env:AI_COMMIT_MODEL } else { 'qwen3-coder:30b' }
 $maxDiffChars = if ($env:AI_COMMIT_MAX_DIFF_CHARS) { [int]$env:AI_COMMIT_MAX_DIFF_CHARS } else { 24000 }
 $timeoutSec = if ($env:AI_COMMIT_TIMEOUT_SEC) { [int]$env:AI_COMMIT_TIMEOUT_SEC } else { 120 }
+$tiersFile = if ($env:AI_COMMIT_TIERS_FILE) { $env:AI_COMMIT_TIERS_FILE } else { '' }
+$modelOverride = if ($env:AI_COMMIT_MODEL) { $env:AI_COMMIT_MODEL } else { '' }
 
 # Collect staged diff
-$diffStat = (git diff --cached --stat 2>$null) -join "`n"
+$diffStat = (git diff --staged --stat 2>$null) -join "`n"
 if ([string]::IsNullOrWhiteSpace($diffStat)) {
+    if (-not $isHookMode) {
+        [Console]::Error.WriteLine('[ai-commit] No staged changes found.')
+    }
     exit 0
 }
 
-$diffBody = (git diff --cached --no-color 2>$null) -join "`n"
+$diffBody = (git diff --staged --no-color 2>$null) -join "`n"
 if ($diffBody.Length -gt $maxDiffChars) {
     $diffBody = $diffBody.Substring(0, $maxDiffChars) + "`n... [diff truncated at $maxDiffChars chars]"
 }
 
-# Read existing commit message, separating user text from git '#' comment lines
-$rawLines = @(Get-Content -LiteralPath $CommitMsgFile -Encoding UTF8)
+# Read existing commit message in hook mode, separating user text from git '#' comment lines
 $commentLines = @()
 $messageLines = @()
-$inComments = $false
+$existingMessage = ''
+if ($isHookMode) {
+    $rawLines = @(Get-Content -LiteralPath $CommitMsgFile -Encoding UTF8)
+    $inComments = $false
 
-foreach ($line in $rawLines) {
-    if (-not $inComments -and $line -match '^\s*#') {
-        $inComments = $true
-    }
-    if ($inComments) {
-        $commentLines += $line
-    } else {
-        $messageLines += $line
-    }
-}
-
-$existingMessage = (($messageLines -join "`n").Trim())
-
-# Verify Ollama is reachable and resolve model if needed
-try {
-    $tagsResp = Invoke-RestMethod -Uri "$ollamaHost/api/tags" -Method Get -TimeoutSec 5
-    $availableModels = @($tagsResp.models | ForEach-Object { $_.name })
-    if ($availableModels.Count -gt 0 -and ($availableModels -notcontains $model)) {
-        $fallback = $availableModels | Where-Object { $_ -like 'qwen*coder*' } | Select-Object -First 1
-        if ($fallback) {
-            [Console]::Error.WriteLine("[ai-commit] Model '$model' not found; using '$fallback'.")
-            $model = $fallback
+    foreach ($line in $rawLines) {
+        if (-not $inComments -and $line -match '^\s*#') {
+            $inComments = $true
+        }
+        if ($inComments) {
+            $commentLines += $line
+        }
+        else {
+            $messageLines += $line
         }
     }
-} catch {
-    [Console]::Error.WriteLine("[ai-commit] Warning: Ollama not reachable at $ollamaHost ($($_.Exception.Message)). Skipping commit message generation.")
-    exit 0
+
+    $existingMessage = (($messageLines -join "`n").Trim())
 }
 
 $systemPrompt = @"
@@ -104,7 +106,8 @@ $diffStat
 Staged diff:
 $diffBody
 "@
-} else {
+}
+else {
     $userPrompt = @"
 Generate a concise semantic commit message for the following staged changeset.
 
@@ -131,48 +134,28 @@ $jsonSchema = @{
     required   = @('type', 'scope', 'breaking', 'subject', 'body')
 }
 
-$payload = @{
-    model    = $model
-    stream   = $false
-    format   = $jsonSchema
-    messages = @(
-        @{ role = 'system'; content = $systemPrompt },
-        @{ role = 'user'; content = $userPrompt }
-    )
-    options  = @{
-        temperature = 0.2
-        num_ctx     = 32768
-    }
-} | ConvertTo-Json -Depth 10
+$aiResult = Invoke-AiTieredChat `
+    -SystemPrompt $systemPrompt `
+    -UserPrompt $userPrompt `
+    -JsonSchema $jsonSchema `
+    -Temperature 0.2 `
+    -TimeoutSec $timeoutSec `
+    -ModelOverride $modelOverride `
+    -TiersFile $tiersFile `
+    -LogPrefix 'ai-commit' `
+    -TaskDescription 'Generating semantic commit message'
 
-[Console]::Error.WriteLine("[ai-commit] Generating semantic commit message with $model...")
-
-try {
-    $response = Invoke-RestMethod `
-        -Uri "$ollamaHost/api/chat" `
-        -Method Post `
-        -ContentType 'application/json; charset=utf-8' `
-        -Body ([System.Text.Encoding]::UTF8.GetBytes($payload)) `
-        -TimeoutSec $timeoutSec
-} catch {
-    [Console]::Error.WriteLine("[ai-commit] Warning: Failed to generate commit message ($($_.Exception.Message)). Keeping original message.")
+if (-not $aiResult.Success) {
+    [Console]::Error.WriteLine("[ai-commit] Warning: $($aiResult.Error). Keeping original message.")
     exit 0
 }
 
-$rawContent = ''
-if ($response -and $response.message -and $response.message.content) {
-    $rawContent = [string]$response.message.content
-}
-
-# Strip any <think>...</think> blocks or accidental markdown code fences
-$cleanJson = [regex]::Replace($rawContent, '(?is)<think>[\s\S]*?</think>', '').Trim()
-if ($cleanJson -match '^```(?:json)?\s*([\s\S]*?)\s*```$') {
-    $cleanJson = $Matches[1].Trim()
-}
+$model = $aiResult.Model
 
 try {
-    $parsed = $cleanJson | ConvertFrom-Json
-} catch {
+    $parsed = $aiResult.Content | ConvertFrom-Json
+}
+catch {
     [Console]::Error.WriteLine("[ai-commit] Warning: Could not parse JSON from $model. Keeping original message.")
     exit 0
 }
@@ -182,6 +165,8 @@ $commitType = if ($parsed.PSObject.Properties['type']) { ([string]$parsed.type).
 $commitScope = if ($parsed.PSObject.Properties['scope']) { ([string]$parsed.scope).Trim().ToLowerInvariant() } else { '' }
 $isBreaking = if ($parsed.PSObject.Properties['breaking']) { [bool]$parsed.breaking } else { $false }
 $commitSubject = if ($parsed.PSObject.Properties['subject']) { ([string]$parsed.subject).Trim().TrimEnd('.') } else { '' }
+# Strip accidental duplicate Conventional Commit prefix from subject (common with smaller models)
+$commitSubject = [regex]::Replace($commitSubject, '^(?:feat|fix|refactor|chore|docs|test|build|ci|perf|style)(?:\([^)]+\))?!?:\s*', '', [System.Text.RegularExpressions.RegexOptions]::IgnoreCase).Trim()
 $commitBody = if ($parsed.PSObject.Properties['body']) { ([string]$parsed.body).Trim() } else { '' }
 
 # Sanity guardrails to prevent sketchy/hallucinated commit messages
@@ -204,26 +189,40 @@ if (-not [string]::IsNullOrWhiteSpace($commitScope) -and ($commitScope.Length -g
 $bang = if ($isBreaking) { '!' } else { '' }
 $header = if (-not [string]::IsNullOrWhiteSpace($commitScope)) {
     "${commitType}(${commitScope})${bang}: ${commitSubject}"
-} else {
+}
+else {
     "${commitType}${bang}: ${commitSubject}"
 }
 
-$outputLines = @($header)
+$commitMessageLines = @($header)
 if (-not [string]::IsNullOrWhiteSpace($commitBody)) {
-    $outputLines += ''
-    $outputLines += ($commitBody -split '\r?\n')
-}
-if ($commentLines.Count -gt 0) {
-    $outputLines += ''
-    $outputLines += $commentLines
+    $commitMessageLines += ''
+    $commitMessageLines += ($commitBody -split '\r?\n')
 }
 
-$utf8NoBom = New-Object System.Text.UTF8Encoding($false)
-[System.IO.File]::WriteAllText($CommitMsgFile, ($outputLines -join "`n") + "`n", $utf8NoBom)
+if ($isHookMode) {
+    $outputLines = @($commitMessageLines)
+    if ($commentLines.Count -gt 0) {
+        $outputLines += ''
+        $outputLines += $commentLines
+    }
 
-# Record marker for post-commit hook so it displays the AI-updated message
-$gitDir = (git rev-parse --git-dir 2>$null | Out-String).Trim()
-if (-not [string]::IsNullOrWhiteSpace($gitDir)) {
-    $markerPath = Join-Path $gitDir '.ai-commit-modified'
-    [System.IO.File]::WriteAllText($markerPath, $existingMessage, $utf8NoBom)
+    $utf8NoBom = New-Object System.Text.UTF8Encoding($false)
+    [System.IO.File]::WriteAllText($CommitMsgFile, ($outputLines -join "`n") + "`n", $utf8NoBom)
+
+    # Record marker for post-commit hook so it displays the AI-updated message
+    $gitDir = (git rev-parse --git-dir 2>$null | Out-String).Trim()
+    if (-not [string]::IsNullOrWhiteSpace($gitDir)) {
+        $markerPath = Join-Path $gitDir '.ai-commit-modified'
+        [System.IO.File]::WriteAllText($markerPath, $existingMessage, $utf8NoBom)
+    }
+}
+else {
+    $finalMessage = $commitMessageLines -join "`n"
+    if ($Commit) {
+        & git commit --no-verify -m $finalMessage
+    }
+    else {
+        Write-Output $finalMessage
+    }
 }
