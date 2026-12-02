@@ -3,6 +3,7 @@
 -- custom_spells.txt timeline definitions supporting simultaneous (&/@/+) and synchronous (>) cues.
 
 local TimelineParser = {}
+local DirectionResolver = require("direction_resolver")
 
 local function Trim(s)
     if s == nil then return "" end
@@ -140,11 +141,16 @@ local CUE_KEY_MAP = {
     spell      = { cueType = "spell", alwaysCue = false, defaultTarget = "player" },
     spellcue   = { cueType = "spell", alwaysCue = true,  defaultTarget = "player" },
     castspell  = { cueType = "spell", alwaysCue = true,  defaultTarget = "player" },
+    custom_spell = { cueType = "custom_spell", alwaysCue = true, defaultTarget = "player" },
+    customspell  = { cueType = "custom_spell", alwaysCue = true, defaultTarget = "player" },
     hit        = { cueType = "hit",   alwaysCue = true,  defaultTarget = "player" },
     hitpulse   = { cueType = "hit",   alwaysCue = true,  defaultTarget = "player" },
     damagepulse= { cueType = "hit",   alwaysCue = true,  defaultTarget = "player" },
     decal      = { cueType = "decal", alwaysCue = true,  defaultTarget = "player" },
     shake      = { cueType = "shake", alwaysCue = true,  defaultTarget = "player" },
+    stamina    = { cueType = "stamina", alwaysCue = true, defaultTarget = "player" },
+    staminacue = { cueType = "stamina", alwaysCue = true, defaultTarget = "player" },
+    usestamina = { cueType = "stamina", alwaysCue = true, defaultTarget = "player" },
     camerashake= { cueType = "shake", alwaysCue = true,  defaultTarget = "player" },
     chainstrike= { cueType = "chainstrike", alwaysCue = true, defaultTarget = "lock" },
     strike     = { cueType = "chainstrike", alwaysCue = true, defaultTarget = "lock" },
@@ -333,7 +339,15 @@ function TimelineParser.ParseCueLine(cueType, rawVal, defaultTarget)
                 params.id = val
                 params.idLower = val:lower()
             elseif kl == "rate" or kl == "speed" or kl == "playrate" then
-                params.rate = tonumber(val) or 1.0
+                params.rate = math.max(0.1, math.min(10.0, tonumber(val) or 1.0))
+            elseif kl == "staffrate" or kl == "staffspeed" then
+                local n = tonumber(val)
+                if n and n > 0 then params.staffRate = math.max(0.1, math.min(10.0, n)) end
+            elseif kl == "wandrate" or kl == "wandspeed" then
+                local n = tonumber(val)
+                if n and n > 0 then params.wandRate = math.max(0.1, math.min(10.0, n)) end
+            elseif kl == "stamina" or kl == "staminacost" or kl == "cost" then
+                params.staminaCost = math.max(0.0, tonumber(val) or 0.0)
             elseif kl == "start" or kl == "starttime" then
                 params.start = tonumber(val) or 0.0
             elseif kl == "dur" or kl == "duration" then
@@ -451,6 +465,8 @@ function TimelineParser.ParseCueLine(cueType, rawVal, defaultTarget)
                 params.scaleWithSpeed = ParseBool(val, true)
             elseif kl == "trackimpact" or kl == "waitimpact" then
                 params.trackImpact = ParseBool(val, true)
+            elseif kl == "requireimpact" or kl == "cancelonmiss" then
+                params.requireImpact = ParseBool(val, false)
             elseif kl == "impacttimeout" then
                 params.impactTimeout = tonumber(val) or 2.5
             elseif kl == "range" or kl == "maxrange" or kl == "maxdist" or kl == "maxdistance" then
@@ -687,12 +703,25 @@ function TimelineParser.ParseJsonCue(cueObj)
         params.target = Trim(tostring(cueObj.target))
     end
     if cueObj.rate ~= nil or cueObj.speed ~= nil then
-        params.rate = tonumber(cueObj.rate or cueObj.speed) or 1.0
+        params.rate = math.max(0.1, math.min(10.0, tonumber(cueObj.rate or cueObj.speed) or 1.0))
+    end
+    if cueObj.staffRate ~= nil then
+        local n = tonumber(cueObj.staffRate)
+        if n and n > 0 then params.staffRate = math.max(0.1, math.min(10.0, n)) end
+    end
+    if cueObj.wandRate ~= nil then
+        local n = tonumber(cueObj.wandRate)
+        if n and n > 0 then params.wandRate = math.max(0.1, math.min(10.0, n)) end
     end
     if cueObj.start ~= nil then
         params.start = tonumber(cueObj.start) or 0.0
     end
-
+    do
+        local rawStamina = cueObj.staminaCost
+        if rawStamina == nil then rawStamina = cueObj.stamina end
+        if rawStamina == nil and resolvedType == "stamina" then rawStamina = cueObj.cost end
+        if rawStamina ~= nil then params.staminaCost = math.max(0.0, tonumber(rawStamina) or 0.0) end
+    end
     local rawDur = cueObj.duration ~= nil and cueObj.duration or cueObj.dur
     if rawDur ~= nil then
         if type(rawDur) == "string" and rawDur:lower() == "auto" then
@@ -808,6 +837,7 @@ function TimelineParser.ParseJsonCue(cueObj)
     if cueObj.allowUnsafeSpawn ~= nil then params.allowUnsafeSpawn = ParseBool(cueObj.allowUnsafeSpawn, false) end
     if cueObj.scaleWithSpeed ~= nil then params.scaleWithSpeed = ParseBool(cueObj.scaleWithSpeed, true) end
     if cueObj.trackImpact ~= nil then params.trackImpact = ParseBool(cueObj.trackImpact, true) end
+    if cueObj.requireImpact ~= nil then params.requireImpact = ParseBool(cueObj.requireImpact, false) end
     if cueObj.impactTimeout ~= nil then params.impactTimeout = tonumber(cueObj.impactTimeout) or 2.5 end
     if cueObj.range ~= nil then params.range = tonumber(cueObj.range) or 700.0 end
     if cueObj.requireLock ~= nil then params.requireLock = ParseBool(cueObj.requireLock, true) end
@@ -845,10 +875,23 @@ function TimelineParser.ParseJsonCue(cueObj)
         end
     end
 
+    local directional = nil
+    if type(cueObj.directional) == "table" then
+        directional = DirectionResolver.NormalizeDirectionalMap(cueObj.directional)
+        if directional then
+            params.directional = directional
+            if not asset then
+                local defKey = DirectionResolver.NormalizeDirectionName(directional.default) or "back"
+                asset = directional[defKey] or directional.back or directional.forward or directional.right or directional.left
+            end
+        end
+    end
+
     local cue = {
         type = resolvedType,
         timing = timing,
         asset = asset,
+        directional = directional,
         id = params.id,
         idLower = params.idLower,
         params = params
@@ -970,10 +1013,38 @@ function TimelineParser.BuildTimeline(def)
 
     if def and def.jsonCues and #def.jsonCues > 0 then
         for _, jc in ipairs(def.jsonCues) do
-            local cue, warn = TimelineParser.ParseJsonCue(jc)
-            if warn then table.insert(warnings, warn) end
-            if cue then
-                table.insert(cues, cue)
+            if not (type(jc) == "table" and jc.enabled == false) then
+                local rawAt = type(jc) == "table" and type(jc.at) == "string" and Trim(jc.at) or nil
+                local multiIds, multiSuffix = nil, ""
+                if rawAt and rawAt:sub(1, 1) == ">" and rawAt:find(",", 2, true) then
+                    local body, off = rawAt:sub(2):match("^([^+]+)(%+.*)$")
+                    if not body then body = rawAt:sub(2); off = "" end
+                    multiIds = {}
+                    for tok in body:gmatch("[^,]+") do
+                        local tid = Trim(tok)
+                        if tid ~= "" then table.insert(multiIds, tid) end
+                    end
+                    multiSuffix = off or ""
+                end
+
+                if multiIds and #multiIds > 1 then
+                    for _, refId in ipairs(multiIds) do
+                        local clone = {}
+                        for k, v in pairs(jc) do clone[k] = v end
+                        clone.at = ">" .. refId .. multiSuffix
+                        local cue, warn = TimelineParser.ParseJsonCue(clone)
+                        if warn then table.insert(warnings, warn) end
+                        if cue then
+                            table.insert(cues, cue)
+                        end
+                    end
+                else
+                    local cue, warn = TimelineParser.ParseJsonCue(jc)
+                    if warn then table.insert(warnings, warn) end
+                    if cue then
+                        table.insert(cues, cue)
+                    end
+                end
             end
         end
     elseif def and def.rawCues and #def.rawCues > 0 then
@@ -1141,9 +1212,11 @@ local SERIALIZE_KEY_LABELS = {
     sfx   = "SFX",
     actor = "Actor",
     spell = "Spell",
+    custom_spell = "CustomSpell",
     hit   = "Hit",
     decal = "Decal",
     shake = "Shake",
+    stamina = "Stamina",
     chainstrike = "ChainStrike"
 }
 
@@ -1188,6 +1261,9 @@ function TimelineParser.SerializeCue(cue)
     if p.slot and p.slot ~= "auto" then table.insert(parts, "slot=" .. tostring(p.slot)) end
     if p.section and p.section ~= "" then table.insert(parts, "section=" .. tostring(p.section)) end
     if p.rate and math.abs(p.rate - 1.0) > 1e-4 then table.insert(parts, "rate=" .. FormatNumber(p.rate)) end
+    if p.staffRate and p.staffRate > 0 then table.insert(parts, "staffRate=" .. FormatNumber(p.staffRate)) end
+    if p.wandRate and p.wandRate > 0 then table.insert(parts, "wandRate=" .. FormatNumber(p.wandRate)) end
+    if p.staminaCost ~= nil and p.staminaCost > 0 then table.insert(parts, "stamina=" .. FormatNumber(p.staminaCost)) end
     if p.start and math.abs(p.start) > 1e-4 then table.insert(parts, "start=" .. FormatNumber(p.start)) end
     if p.dur ~= nil then table.insert(parts, "dur=" .. FormatNumber(p.dur)) end
     if p.blendIn ~= nil then table.insert(parts, "blendIn=" .. FormatNumber(p.blendIn)) end

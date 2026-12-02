@@ -6,6 +6,7 @@ local TimelineParser = require("timeline_parser")
 local ProgressionScaling = require("progression_scaling")
 local Json = require("json")
 local SchemaMigrator = require("schema_migrator")
+local DirectionResolver = require("direction_resolver")
 
 local CustomSpells = {}
 local ObjectLookupCache = {}
@@ -137,7 +138,7 @@ local function FindAssetByKeywordOnDemand(className, keywordStr, safeGetNameFn)
             "/Game/Art/Animation/PlayerM/Greatsword/A_PlayerM_Attack_Greatsword_Secondary.A_PlayerM_Attack_Greatsword_Secondary"
         }
         for _, p in ipairs(directMontPaths) do
-            if p:lower():find(kw, 1, true) or kw:find("greatsword", 1, true) or kw:find("secondary", 1, true) or kw:find("saradomin", 1, true) then
+            if p:lower():find(kw, 1, true) or kw:find("greatsword", 1, true) or kw:find("saradomin", 1, true) then
                 pcall(function()
                     local dObj = StaticFindObject(p)
                     if dObj and dObj:IsValid() then bestObj = dObj end
@@ -166,6 +167,8 @@ local function FindAssetByKeywordOnDemand(className, keywordStr, safeGetNameFn)
     LazyKeywordCache[cacheKey] = bestObj or false
     return bestObj
 end
+
+CustomSpells.FindAssetByKeyword = FindAssetByKeywordOnDemand
 
 function CustomSpells.ClearCache()
     LazyKeywordCache = {}
@@ -278,6 +281,8 @@ local function NormalizeJsonSpellDef(nameStr, raw, includeDisabled)
     end
     if raw.autoTargetRange ~= nil then def.autoTargetRange = tonumber(raw.autoTargetRange) end
     if raw.autoTargetCone ~= nil then def.autoTargetCone = tonumber(raw.autoTargetCone) end
+    if raw.staffDamageMultiplier ~= nil then def.staffDamageMultiplier = tonumber(raw.staffDamageMultiplier) end
+    if raw.wandDamageMultiplier ~= nil then def.wandDamageMultiplier = tonumber(raw.wandDamageMultiplier) end
 
     if raw.requiredSkill ~= nil and Trim(tostring(raw.requiredSkill)) ~= "" then
         local rs = Trim(tostring(raw.requiredSkill))
@@ -312,6 +317,11 @@ local function NormalizeJsonSpellDef(nameStr, raw, includeDisabled)
     -- Optional structured timeline cues
     if type(raw.cues) == "table" and #raw.cues > 0 then
         def.jsonCues = raw.cues
+    end
+
+    -- Optional directional spell routing ({ forward, back, right, left, default })
+    if type(raw.directionalSpells) == "table" then
+        def.directionalSpells = DirectionResolver.NormalizeDirectionalMap(raw.directionalSpells)
     end
 
     -- Legacy/flat spell presentation & hitbox properties
@@ -350,6 +360,7 @@ local function NormalizeJsonSpellDef(nameStr, raw, includeDisabled)
     -- custom cues or custom presentation/hitbox fields, suppress the native base spell automatically.
     if def.baseSpell == nil and def.suppressBaseSpell == nil then
         local hasCustomBody = (def.jsonCues ~= nil and #def.jsonCues > 0)
+            or (def.directionalSpells ~= nil)
             or (def.montage ~= nil)
             or (def.spawnActor ~= nil)
             or (def.spinHitbox == true)
@@ -657,11 +668,133 @@ local function ExtractMontageFromSpellModules(spellObj, safeGetNameFn, extractSh
     return montObj, montShort
 end
 
+local function ExtractCustomSpellCueRefs(def)
+    local refs = {}
+    if not def then return refs end
+    local jsonCues = def.jsonCues
+    if type(jsonCues) == "table" then
+        for idx, rc in ipairs(jsonCues) do
+            local ctype = rc and rc.type and tostring(rc.type):lower() or ""
+            if ctype == "custom_spell" or ctype == "customspell" then
+                local target = Trim(tostring(rc.asset or rc.spell or ""))
+                table.insert(refs, { cueIndex = idx, target = target, targetKey = target:lower() })
+            end
+        end
+    end
+    local rawCues = def.rawCues
+    if type(rawCues) == "table" then
+        for idx, rc in ipairs(rawCues) do
+            local ctype = rc and (rc.type or rc.key) and tostring(rc.type or rc.key):lower() or ""
+            if ctype == "custom_spell" or ctype == "customspell" then
+                local target = Trim(tostring(rc.asset or rc.spell or ""))
+                table.insert(refs, { cueIndex = idx, target = target, targetKey = target:lower() })
+            end
+        end
+    end
+    return refs
+end
+
+-- Validates all custom spell definitions, including DFS cycle detection on custom_spell cues.
+-- Returns { valid = bool, bySpell = { [keyLower] = { { field, code, message }, ... } }, invalidSpells = { [keyLower] = true } }
+function CustomSpells.ValidateDefinitions(defs)
+    local result = { valid = true, bySpell = {}, invalidSpells = {} }
+    if type(defs) ~= "table" then return result end
+
+    local function addErr(spellKey, field, code, message)
+        result.valid = false
+        result.invalidSpells[spellKey] = true
+        if not result.bySpell[spellKey] then result.bySpell[spellKey] = {} end
+        table.insert(result.bySpell[spellKey], {
+            field = field,
+            code = code,
+            message = message
+        })
+    end
+
+    -- Build adjacency list for custom_spell cue references
+    local adj = {}
+    for keyLower, def in pairs(defs) do
+        adj[keyLower] = ExtractCustomSpellCueRefs(def)
+
+        if def.speed ~= nil and (type(def.speed) ~= "number" or def.speed <= 0) then
+            addErr(keyLower, "speed", "INVALID_RANGE", "Speed must be a positive number.")
+        end
+        if def.runeCount ~= nil and (type(def.runeCount) ~= "number" or def.runeCount < 1) then
+            addErr(keyLower, "runeCost.count", "INVALID_RANGE", "Rune count must be at least 1.")
+        end
+        if def.requiredMagicLevel ~= nil and (type(def.requiredMagicLevel) ~= "number" or def.requiredMagicLevel < 0) then
+            addErr(keyLower, "requiredMagicLevel", "INVALID_RANGE", "Required magic level cannot be negative.")
+        end
+    end
+
+    -- Helper: DFS from startKey through targetKey to detect if targetKey can reach startKey (or any cycle)
+    local function findCyclePath(startKey, firstTargetKey)
+        if firstTargetKey == startKey then
+            local name = defs[startKey] and defs[startKey].name or startKey
+            return { name, name }
+        end
+        local visited = { [startKey] = true }
+        local stack = { defs[startKey] and defs[startKey].name or startKey }
+        local function dfs(currKey)
+            if currKey == startKey then
+                return true
+            end
+            if visited[currKey] then return false end
+            visited[currKey] = true
+            local currDef = defs[currKey]
+            table.insert(stack, currDef and currDef.name or currKey)
+            for _, ref in ipairs(adj[currKey] or {}) do
+                if ref.targetKey ~= "" and defs[ref.targetKey] then
+                    if ref.targetKey == startKey then
+                        table.insert(stack, defs[startKey] and defs[startKey].name or startKey)
+                        return true
+                    end
+                    if dfs(ref.targetKey) then
+                        return true
+                    end
+                end
+            end
+            table.remove(stack)
+            return false
+        end
+        if dfs(firstTargetKey) then
+            return stack
+        end
+        return nil
+    end
+
+    for keyLower, refs in pairs(adj) do
+        for _, ref in ipairs(refs) do
+            local field = "cues[" .. tostring(ref.cueIndex) .. "].asset"
+            if ref.targetKey == "" then
+                addErr(keyLower, field, "EMPTY_REF", "Custom spell cue is missing a target spell.")
+            elseif not defs[ref.targetKey] then
+                addErr(keyLower, field, "MISSING_REF", "Referenced custom spell '" .. ref.target .. "' does not exist.")
+            else
+                local cycle = findCyclePath(keyLower, ref.targetKey)
+                if cycle then
+                    addErr(keyLower, field, "CYCLE", "Circular custom_spell reference: " .. table.concat(cycle, " -> "))
+                end
+            end
+        end
+    end
+
+    return result
+end
+
 function CustomSpells.BuildCustomRegistryEntries(defs, spellRegistry, spellChains, runeCache, safeGetNameFn, extractShortFn)
     local customEntries = {}
     if not defs or next(defs) == nil then return customEntries end
 
+    local validation = CustomSpells.ValidateDefinitions(defs)
+
     for keyLower, def in pairs(defs) do
+        if validation.invalidSpells[keyLower] then
+            local errs = validation.bySpell[keyLower] or {}
+            local msgs = {}
+            for _, e in ipairs(errs) do table.insert(msgs, e.field .. ": " .. e.message) end
+            print("[ArcaneWilds][ERROR] Skipping invalid custom spell [" .. tostring(def.name or keyLower) .. "]: " .. table.concat(msgs, "; ") .. "\n")
+        else
         local baseKey = def.baseSpell and def.baseSpell:lower() or nil
         local baseEntry = baseKey and spellRegistry[baseKey] or nil
 
@@ -741,8 +874,9 @@ function CustomSpells.BuildCustomRegistryEntries(defs, spellRegistry, spellChain
         end
 
         local hasTimelineCues = (timeline ~= nil and timeline.cues ~= nil and #timeline.cues > 0)
-        local hasActorOrEffect = hasTimelineCues or (def.spawnActor and def.spawnActor ~= "") or (def.vfx and def.vfx ~= "") or (def.sfx and def.sfx ~= "") or (def.impactDamageMin ~= nil)
-        if (resolvedBaseSpellObj and resolvedBaseSpellObj:IsValid()) or (montObj and montObj:IsValid()) or hasTimelineCues or (def.suppressBaseSpell and hasActorOrEffect) then
+        local hasDirectionalSpells = (def.directionalSpells ~= nil)
+        local hasActorOrEffect = hasTimelineCues or hasDirectionalSpells or (def.spawnActor and def.spawnActor ~= "") or (def.vfx and def.vfx ~= "") or (def.sfx and def.sfx ~= "") or (def.impactDamageMin ~= nil)
+        if (resolvedBaseSpellObj and resolvedBaseSpellObj:IsValid()) or (montObj and montObj:IsValid()) or hasTimelineCues or hasDirectionalSpells or (def.suppressBaseSpell and hasActorOrEffect) then
             if (not resolvedBaseSpellObj or not resolvedBaseSpellObj:IsValid()) and def.suppressBaseSpell then
                 -- Never pull a DominionSpellData asset (e.g. DA_Spell_Primary_Water_Wand_03) when BaseSpell=none.
                 -- Use montObj if available, or fall back to First PlayerController / Character / StaticFindObject
@@ -804,10 +938,13 @@ function CustomSpells.BuildCustomRegistryEntries(defs, spellRegistry, spellChain
                 spellObj = resolvedBaseSpellObj,
                 montageObj = effectiveMontage,
                 costItems = mergedCosts,
+                runeCost = def.runeCost,
+                runeCount = def.runeCount,
                 prevSpellObj = baseEntry and baseEntry.prevSpellObj or nil,
                 categoryTag = effectiveCategory,
                 stepIndex = baseEntry and baseEntry.stepIndex or 0,
                 shortName = def.name,
+                directionalSpells = def.directionalSpells,
                 fullName = resolvedFull,
                 montageName = effectiveMontageName,
                 isSmash = (baseEntry and baseEntry.isSmash) or false,
@@ -867,6 +1004,7 @@ function CustomSpells.BuildCustomRegistryEntries(defs, spellRegistry, spellChain
             end
 
             customEntries[keyLower] = entry
+        end
         end
     end
 

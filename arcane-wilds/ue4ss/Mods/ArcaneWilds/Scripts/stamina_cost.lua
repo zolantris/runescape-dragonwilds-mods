@@ -1,0 +1,103 @@
+-- ArcaneWilds - Stamina cost helper for spell cues.
+-- Drains stamina through the game's real UStaminaComponent API (UHTHeaderDump:
+-- StaminaComponent.h -> DecreaseStamina(float), GetStamina()). The extra candidates below are
+-- only defensive fallbacks should the API differ between game versions.
+
+local StaminaCost = {}
+
+local CONSUME_FUNCS = {
+    "DecreaseStamina", "ConsumeStamina", "UseStamina", "SpendStamina", "RemoveStamina", "DrainStamina", "ReduceStamina",
+}
+local DELTA_FUNCS = { "ModifyStamina", "ChangeStamina", "AddStamina", "AdjustStamina" }
+local CURRENT_GETTERS = { "GetStamina", "GetCurrentStamina" }
+local CURRENT_PROPS = { "CurrentStamina", "Stamina" }
+
+local function IsValid(obj)
+    if not obj then return false end
+    local ok, v = pcall(function() return obj:IsValid() end)
+    return ok and v == true
+end
+
+local function HasFunc(obj, name)
+    local ok, fn = pcall(function() return obj[name] end)
+    if not ok or fn == nil then return false end
+    local t = type(fn)
+    return t == "function" or t == "userdata"
+end
+
+function StaminaCost.GetStaminaComponent(pawn)
+    if not IsValid(pawn) then return nil end
+    local comp = nil
+    pcall(function()
+        if HasFunc(pawn, "GetStaminaComponent") then comp = pawn:GetStaminaComponent() end
+    end)
+    if not IsValid(comp) then
+        pcall(function() comp = pawn.StaminaComponent end)
+    end
+    if IsValid(comp) then return comp end
+    return nil
+end
+
+function StaminaCost.GetCurrent(comp)
+    if not IsValid(comp) then return nil end
+    for _, name in ipairs(CURRENT_GETTERS) do
+        if HasFunc(comp, name) then
+            local ok, v = pcall(function() return comp[name](comp) end)
+            if ok and tonumber(v) then return tonumber(v) end
+        end
+    end
+    for _, name in ipairs(CURRENT_PROPS) do
+        local ok, v = pcall(function() return comp[name] end)
+        if ok and tonumber(v) then return tonumber(v) end
+    end
+    return nil
+end
+
+-- Normalizes a raw cost into a non-negative number (nil when not a usable cost).
+function StaminaCost.NormalizeCost(raw)
+    local n = tonumber(raw)
+    if not n or n ~= n or n <= 0 then return nil end
+    return n
+end
+
+-- Drains `amount` stamina from the pawn. Returns (ok, methodUsed). Never errors.
+function StaminaCost.Consume(pawn, amount, logFn)
+    local cost = StaminaCost.NormalizeCost(amount)
+    if not cost then return false, "no-cost" end
+    local comp = StaminaCost.GetStaminaComponent(pawn)
+    if not comp then
+        if logFn then logFn("Stamina cue skipped: no StaminaComponent on player") end
+        return false, "no-component"
+    end
+
+    local function note(method)
+        if logFn and StaminaCost._lastMethod ~= method then
+            StaminaCost._lastMethod = method
+            logFn(string.format("Stamina drained via %s (cost=%s)", method, tostring(cost)))
+        end
+    end
+
+    for _, name in ipairs(CONSUME_FUNCS) do
+        if HasFunc(comp, name) then
+            local ok, res = pcall(function() return comp[name](comp, cost) end)
+            if ok and res ~= false then note(name); return true, name end
+        end
+    end
+    for _, name in ipairs(DELTA_FUNCS) do
+        if HasFunc(comp, name) then
+            local ok, res = pcall(function() return comp[name](comp, -cost) end)
+            if ok and res ~= false then note(name); return true, name end
+        end
+    end
+    for _, name in ipairs(CURRENT_PROPS) do
+        local okR, cur = pcall(function() return comp[name] end)
+        if okR and tonumber(cur) then
+            local okW = pcall(function() comp[name] = math.max(0.0, tonumber(cur) - cost) end)
+            if okW then note("property:" .. name); return true, "property:" .. name end
+        end
+    end
+    if logFn then logFn("Stamina cue failed: no usable consume function on StaminaComponent") end
+    return false, "unsupported"
+end
+
+return StaminaCost

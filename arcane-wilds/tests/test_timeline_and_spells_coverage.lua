@@ -1904,4 +1904,308 @@ T.Test("Final polish for >= 90% on custom_spells and timeline_runner", function(
     T.AssertNotNil(instTI.impactLoc)
 end)
 
+T.Test("regression: spell cues apply scaled montage play rate on frame 0 and tick, and honor stepAdvanceAt before finishing", function()
+    Mock.Reset()
+    CustomSpells.ClearCache()
+
+    local safeName = function(o) return o and o:GetFullName() or "nil" end
+    local isAName = function(expected)
+        return function(_, cls)
+            local n = cls and cls:GetFullName() or ""
+            return n:find(expected, 1, true) ~= nil
+        end
+    end
+
+    local spClass = Mock.MakeUObject("Class /Script/Dominion.DominionSpellData")
+    Mock.RegisterPath("/Script/Dominion.DominionSpellData", spClass)
+
+    local triggeredSpells = {}
+    local activeMontage = Mock.MakeUObject("AnimMontage /Game/AM_Air04.AM_Air04", { RateScale = 2.0 })
+    local setPlayRateCalls = {}
+
+    local animInst = Mock.MakeUObject("AnimInstance_Cataclysm", {
+        GetCurrentActiveMontage = function() return activeMontage end,
+        Montage_SetPlayRate = function(_, mont, rate)
+            table.insert(setPlayRateCalls, { mont = mont, rate = rate })
+        end
+    })
+    local mesh = Mock.MakeUObject("SkeletalMesh_Cataclysm", {
+        GetAnimInstance = function() return animInst end
+    })
+    local pawn = Mock.MakeUObject("BP_Player_Cataclysm", {
+        Mesh = mesh,
+        K2_GetActorLocation = function() return { X = 0, Y = 0, Z = 0 } end,
+        K2_GetActorRotation = function() return { Pitch = 0, Yaw = 0, Roll = 0 } end,
+    })
+
+    local spAir = Mock.MakeUObject("DominionSpellData /Game/DA_Spell_Primary_Air_04.DA_Spell_Primary_Air_04", { IsA = isAName("DominionSpellData") })
+    local spWater = Mock.MakeUObject("DominionSpellData /Game/DA_Spell_Primary_Water_04.DA_Spell_Primary_Water_04", { IsA = isAName("DominionSpellData") })
+    local spEarth = Mock.MakeUObject("DominionSpellData /Game/DA_Spell_Primary_Earth_04_NEW.DA_Spell_Primary_Earth_04_NEW", { IsA = isAName("DominionSpellData") })
+    local spFire = Mock.MakeUObject("DominionSpellData /Game/DA_Spell_Primary_Fire_04.DA_Spell_Primary_Fire_04", { IsA = isAName("DominionSpellData") })
+
+    Mock.RegisterPath("/Script/Dominion.Default__DominionRuntimeBlueprintLibrary", Mock.MakeUObject("Default__DominionRuntimeBlueprintLibrary", {
+        TriggerModularAbilityForPlayer = function(_, _, spObj)
+            table.insert(triggeredSpells, spObj:GetFullName())
+        end
+    }))
+
+    local def = {
+        name = "ElementalCataclysm",
+        stepAdvanceAt = 2.55,
+        cancelOnRelease = false,
+        overlapPolicy = "replace",
+        rawCues = {
+            { cueType = "spell", rawVal = "@0.00 | DA_Spell_Primary_Air_04", defaultTarget = "player" },
+            { cueType = "spell", rawVal = "@0.65 | DA_Spell_Primary_Water_04", defaultTarget = "player" },
+            { cueType = "spell", rawVal = "@1.30 | DA_Spell_Primary_Earth_04_NEW", defaultTarget = "player" },
+            { cueType = "spell", rawVal = "@1.95 | DA_Spell_Primary_Fire_04", defaultTarget = "player" },
+        }
+    }
+    local tl = TimelineParser.BuildTimeline(def)
+    local state = {
+        SpellRegistry = {
+            da_spell_primary_air_04 = { spellObj = spAir },
+            da_spell_primary_water_04 = { spellObj = spWater },
+            da_spell_primary_earth_04_new = { spellObj = spEarth },
+            da_spell_primary_fire_04 = { spellObj = spFire },
+        }
+    }
+    local entry = {
+        shortName = "ElementalCataclysm",
+        customOverrideSpeed = 1.5,
+        isClamped = true,
+        timeline = tl,
+        customDef = def,
+    }
+    local cfg = { EnableFinisherSpeedClamp = true, MaxFinisherSpeedClamp = 2.0 }
+
+    -- Start timeline at 1.5x (QuickCast path: no ActiveMacro)
+    local inst = TimelineRunner.StartSpellTimeline(cfg, state, pawn, nil, entry, 1.5, CustomSpells, safeName, function() end)
+    T.AssertNotNil(inst)
+    T.AssertEq(#triggeredSpells, 1, "air_slam should fire on frame 0")
+    T.AssertTrue(#setPlayRateCalls >= 1, "Montage_SetPlayRate must be called on frame 0 for spell cue")
+    T.AssertNear(setPlayRateCalls[1].rate, 1.5, 0.001, "spell cue montage rate must match stageSpeed 1.5x")
+    T.AssertNear(activeMontage.RateScale, 1.0, 0.001, "RateScale must be normalized to 1.0")
+
+    -- Tick through Water (0.433s), Earth (0.867s), Fire (1.300s)
+    local prevCalls = #setPlayRateCalls
+    TimelineRunner.Tick(inst.startedAt + 0.45, cfg, state, pawn, nil, CustomSpells, safeName, function() end)
+    T.AssertEq(#triggeredSpells, 2, "water_tsunami should fire at 0.65 / 1.5 = 0.433s")
+    T.AssertTrue(#setPlayRateCalls > prevCalls, "Montage_SetPlayRate should be maintained on ticks")
+
+    TimelineRunner.Tick(inst.startedAt + 0.90, cfg, state, pawn, nil, CustomSpells, safeName, function() end)
+    T.AssertEq(#triggeredSpells, 3, "earth_boulder should fire at 1.30 / 1.5 = 0.867s")
+
+    TimelineRunner.Tick(inst.startedAt + 1.35, cfg, state, pawn, nil, CustomSpells, safeName, function() end)
+    T.AssertEq(#triggeredSpells, 4, "fire_explosion should fire at 1.95 / 1.5 = 1.300s")
+
+    -- At 1.40s (< stepAdvanceAt 2.55 / 1.5 = 1.70s), timeline must still be alive so fire_explosion finishes at 1.5x
+    TimelineRunner.Tick(inst.startedAt + 1.40, cfg, state, pawn, nil, CustomSpells, safeName, function() end)
+    T.AssertFalse(inst.finished, "timeline must stay alive until scaled stepAdvanceAt (1.70s)")
+    T.AssertTrue(TimelineRunner.IsSpellTimelineBusy(state, entry, inst.startedAt + 1.40))
+
+    -- At 1.75s (>= 1.70s), timeline completes cleanly
+    TimelineRunner.Tick(inst.startedAt + 1.75, cfg, state, pawn, nil, CustomSpells, safeName, function() end)
+    T.AssertTrue(inst.finished, "timeline should finish once scaled stepAdvanceAt elapses")
+    T.AssertFalse(TimelineRunner.IsSpellTimelineBusy(state, entry, inst.startedAt + 1.75))
+end)
+
+T.Test("regression: back-to-back spell cues chain on sped-up cast animation without cancelling or waiting on impact", function()
+    Mock.Reset()
+    TimelineRunner.ClearValidationCache()
+
+    local spellClass = Mock.MakeUObject("Class /Script/Dominion.DominionSpellData")
+    Mock.RegisterPath("/Script/Dominion.DominionSpellData", spellClass)
+
+    local sp1 = Mock.MakeUObject("DominionSpellData /Game/DA_Spell_Primary_Fire_01.DA_Spell_Primary_Fire_01", { IsA = function(_, c) return c and c:GetFullName():find("DominionSpellData", 1, true) ~= nil end })
+    local sp2 = Mock.MakeUObject("DominionSpellData /Game/DA_Spell_Primary_Fire_02.DA_Spell_Primary_Fire_02", { IsA = function(_, c) return c and c:GetFullName():find("DominionSpellData", 1, true) ~= nil end })
+
+    local mont1 = Mock.MakeUObject("AnimMontage /Game/AM_Fire_01.AM_Fire_01", { SequenceLength = 0.90, RateScale = 1.0 })
+    local mont2 = Mock.MakeUObject("AnimMontage /Game/AM_Fire_02.AM_Fire_02", { SequenceLength = 0.90, RateScale = 1.0 })
+    local sa1 = Mock.MakeUObject("BP_FireSpellActor_1", {
+        K2_GetActorLocation = function() return { X = 400, Y = 0, Z = 0 } end,
+    })
+    local sa2 = Mock.MakeUObject("BP_FireSpellActor_2", {
+        K2_GetActorLocation = function() return { X = 700, Y = 0, Z = 0 } end,
+    })
+
+    local currentMontage = nil
+    local playingMontages = {}
+    local animInst = Mock.MakeUObject("AnimInstance /Game/ABP_Player.ABP_Player", {
+        GetCurrentActiveMontage = function() return currentMontage end,
+        Montage_IsPlaying = function(_, m) return playingMontages[m] == true end,
+        Montage_SetPlayRate = function(_, _, _) end,
+    })
+    local mesh = Mock.MakeUObject("SkeletalMeshComponent /Game/Mesh", {
+        GetAnimInstance = function() return animInst end,
+    })
+    local pawn = Mock.MakeUObject("BP_PlayerCharacter_C /Game/Player", {
+        Mesh = mesh,
+        K2_GetActorLocation = function() return { X = 0, Y = 0, Z = 0 } end,
+        K2_GetActorRotation = function() return { Pitch = 0, Yaw = 0, Roll = 0 } end,
+    })
+    local combatMagic = Mock.MakeUObject("PlayerCombatMagicComponent /Game/CombatMagic", {
+        CurrentSpellActor = nil,
+    })
+
+    local triggeredSpells = {}
+    local bpLib = Mock.MakeUObject("Default__DominionRuntimeBlueprintLibrary", {
+        TriggerModularAbilityForPlayer = function(_, _, spObj)
+            table.insert(triggeredSpells, spObj:GetFullName())
+            if spObj == sp1 then
+                currentMontage = mont1
+                playingMontages[mont1] = true
+                combatMagic.CurrentSpellActor = sa1
+            elseif spObj == sp2 then
+                currentMontage = mont2
+                playingMontages[mont2] = true
+                combatMagic.CurrentSpellActor = sa2
+            end
+        end,
+    })
+    Mock.RegisterPath("/Script/Dominion.Default__DominionRuntimeBlueprintLibrary", bpLib)
+
+    local sfxClass = Mock.MakeUObject("Class /Script/Engine.SoundBase")
+    Mock.RegisterPath("/Script/Engine.SoundBase", sfxClass)
+    local sfxObj = Mock.MakeUObject("SoundWave /Game/SW_Impact.SW_Impact", { IsA = function(_, c) return c and c:GetFullName():find("SoundBase", 1, true) ~= nil end })
+    Mock.RegisterPath("/Game/SW_Impact.SW_Impact", sfxObj)
+    local sfxPlays = 0
+    local gpStatics = Mock.MakeUObject("Default__GameplayStatics", {
+        PlaySoundAtLocation = function() sfxPlays = sfxPlays + 1 end,
+    })
+    Mock.RegisterPath("/Script/Engine.Default__GameplayStatics", gpStatics)
+
+    local def = {
+        jsonCues = {
+            { type = "spell", id = "proj1", at = "@0.00", asset = "DA_Spell_Primary_Fire_01", trackImpact = true, impactTimeout = 1.5, rate = 3 },
+            { type = "spell", id = "proj2", at = ">",     asset = "DA_Spell_Primary_Fire_02", trackImpact = true, impactTimeout = 3.0, rate = 3 },
+            { type = "sfx",   at = ">proj1,proj2", asset = "/Game/SW_Impact.SW_Impact", target = "impact", requireImpact = true },
+        },
+        overlapPolicy = "parallel",
+    }
+    local tl = TimelineParser.BuildTimeline(def)
+    T.AssertNotNil(tl)
+    T.AssertEq(#tl.cues, 4, "multi-ID >proj1,proj2 expands into 2 sfx cues")
+
+    local state = {
+        SpellRegistry = {
+            da_spell_primary_fire_01 = { spellObj = sp1 },
+            da_spell_primary_fire_02 = { spellObj = sp2 },
+        }
+    }
+    local entry = {
+        shortName = "DemoDoubleFireImpactEffect",
+        customOverrideSpeed = 1.0,
+        timeline = tl,
+        customDef = def,
+    }
+    local cfg = {}
+
+    local inst = TimelineRunner.StartSpellTimeline(cfg, state, pawn, combatMagic, entry, 1.0, CustomSpells, safeName, function() end)
+    T.AssertNotNil(inst)
+    T.AssertEq(#triggeredSpells, 1, "only proj1 should fire on frame 0")
+    T.AssertFalse(inst.cueStates[1].castDone, "proj1 cast animation is still playing")
+    T.AssertTrue(inst.cueStates[1].trackingImpact, "proj1 tracks impact in background")
+    T.AssertNear(inst.cueStates[1].castExpectedDur, 0.30, 0.001, "0.90s montage at rate=3 -> 0.30s")
+
+    -- Mid-animation (0.15s < 0.30s): proj2 must NOT fire yet (no cancelling proj1)
+    TimelineRunner.Tick(inst.startedAt + 0.15, cfg, state, pawn, combatMagic, CustomSpells, safeName, function() end)
+    T.AssertEq(#triggeredSpells, 1, "proj2 must wait while proj1 cast animation is still playing")
+    T.AssertEq(sfxPlays, 0, "impact SFX must not fire before impact")
+
+    -- Sped-up animation done (0.31s >= 0.30s), while proj1 projectile is STILL flying (impactTimeout=1.5s)
+    playingMontages[mont1] = false
+    currentMontage = nil
+    TimelineRunner.Tick(inst.startedAt + 0.31, cfg, state, pawn, combatMagic, CustomSpells, safeName, function() end)
+    T.AssertTrue(inst.cueStates[1].castDone, "proj1 cast animation should be marked done")
+    T.AssertEq(inst.cueStates[1].status, "active", "proj1 must remain active while tracking impact")
+    -- Next tick fires proj2 immediately after proj1 cast animation finished (well before 1.5s impactTimeout!)
+    TimelineRunner.Tick(inst.startedAt + 0.32, cfg, state, pawn, combatMagic, CustomSpells, safeName, function() end)
+    T.AssertEq(#triggeredSpells, 2, "proj2 must fire right after proj1 cast animation finishes without waiting for impact")
+    T.AssertEq(sfxPlays, 0, "impact SFX must still wait for actual projectile impact")
+    T.AssertTrue(inst.cueStates[1].trackedSpellActor == sa1, "proj1 keeps its own SpellActor")
+    T.AssertTrue(inst.cueStates[2].trackedSpellActor == sa2, "proj2 claims its own SpellActor without stealing proj1's")
+
+    -- Now proj1 impacts (sa1 becomes invalid / disappears after flying)
+    sa1._valid = false
+    TimelineRunner.Tick(inst.startedAt + 0.60, cfg, state, pawn, combatMagic, CustomSpells, safeName, function() end)
+    T.AssertEq(inst.cueStates[1].status, "done", "proj1 completes on projectile impact")
+    T.AssertTrue(inst.cueStates[1].impactOccurred, "proj1 recorded real impact")
+    TimelineRunner.Tick(inst.startedAt + 0.61, cfg, state, pawn, combatMagic, CustomSpells, safeName, function() end)
+    T.AssertEq(sfxPlays, 1, "proj1 impact SFX fires on proj1 impact")
+
+    -- Now proj2 impacts (sa2 disappears)
+    sa2._valid = false
+    TimelineRunner.Tick(inst.startedAt + 0.90, cfg, state, pawn, combatMagic, CustomSpells, safeName, function() end)
+    T.AssertEq(inst.cueStates[2].status, "done", "proj2 completes on projectile impact")
+    TimelineRunner.Tick(inst.startedAt + 0.91, cfg, state, pawn, combatMagic, CustomSpells, safeName, function() end)
+    T.AssertEq(sfxPlays, 2, "proj2 impact SFX fires on proj2 impact")
+end)
+
+T.Test("back-to-back spell cues without trackImpact wait on montage and handle late/missing montages", function()
+    Mock.Reset()
+    TimelineRunner.ClearValidationCache()
+
+    local spellClass = Mock.MakeUObject("Class /Script/Dominion.DominionSpellData")
+    Mock.RegisterPath("/Script/Dominion.DominionSpellData", spellClass)
+    local sp1 = Mock.MakeUObject("DominionSpellData /Game/DA_S1.DA_S1", { IsA = function(_, c) return c and c:GetFullName():find("DominionSpellData", 1, true) ~= nil end })
+    local sp2 = Mock.MakeUObject("DominionSpellData /Game/DA_S2.DA_S2", { IsA = function(_, c) return c and c:GetFullName():find("DominionSpellData", 1, true) ~= nil end })
+    local montLate = Mock.MakeUObject("AnimMontage /Game/AM_Late.AM_Late", { SequenceLength = 0.0, RateScale = 1.0 })
+
+    local currentMontage = nil
+    local playing = false
+    local animInst = Mock.MakeUObject("AnimInstance /Game/ABP_Player2.ABP_Player2", {
+        GetCurrentActiveMontage = function() return currentMontage end,
+        Montage_IsPlaying = function(_, m) return playing and m == montLate end,
+        Montage_SetPlayRate = function() end,
+    })
+    local mesh = Mock.MakeUObject("SkeletalMeshComponent /Game/Mesh2", {
+        GetAnimInstance = function() return animInst end,
+    })
+    local pawn = Mock.MakeUObject("BP_PlayerCharacter_C /Game/Player2", {
+        Mesh = mesh,
+        K2_GetActorLocation = function() return { X = 0, Y = 0, Z = 0 } end,
+        K2_GetActorRotation = function() return { Pitch = 0, Yaw = 0, Roll = 0 } end,
+    })
+
+    local fired = {}
+    local bpLib = Mock.MakeUObject("Default__DominionRuntimeBlueprintLibrary", {
+        TriggerModularAbilityForPlayer = function(_, _, spObj)
+            table.insert(fired, spObj:GetFullName())
+        end,
+    })
+    Mock.RegisterPath("/Script/Dominion.Default__DominionRuntimeBlueprintLibrary", bpLib)
+
+    local def = {
+        jsonCues = {
+            { type = "spell", id = "s1", at = "@0.00", asset = "DA_S1" },
+            { type = "spell", id = "s2", at = ">",     asset = "DA_S2" },
+        },
+    }
+    local tl = TimelineParser.BuildTimeline(def)
+    local state = { SpellRegistry = { da_s1 = { spellObj = sp1 }, da_s2 = { spellObj = sp2 } } }
+    local entry = { shortName = "ChainNoImpact", customOverrideSpeed = 1.0, timeline = tl, customDef = def }
+
+    local inst = TimelineRunner.StartSpellTimeline({}, state, pawn, nil, entry, 1.0, CustomSpells, safeName, function() end)
+    T.AssertEq(#fired, 1)
+    T.AssertFalse(inst.cueStates[1].trackingImpact, "non-impact spell chain must not force impact tracking")
+    T.AssertFalse(inst.cueStates[1].castDone, "waits for late montage latch")
+
+    -- Montage starts 0.05s after trigger
+    currentMontage = montLate
+    playing = true
+    TimelineRunner.Tick(inst.startedAt + 0.05, {}, state, pawn, nil, CustomSpells, safeName, function() end)
+    T.AssertTrue(inst.cueStates[1].castMontage == montLate, "late montage latched")
+    T.AssertFalse(inst.cueStates[1].castDone, "still playing")
+    T.AssertEq(#fired, 1)
+
+    -- Montage finishes at 0.25s
+    playing = false
+    currentMontage = nil
+    TimelineRunner.Tick(inst.startedAt + 0.25, {}, state, pawn, nil, CustomSpells, safeName, function() end)
+    T.AssertTrue(inst.cueStates[1].castDone, "castDone set when Montage_IsPlaying returns false")
+    TimelineRunner.Tick(inst.startedAt + 0.26, {}, state, pawn, nil, CustomSpells, safeName, function() end)
+    T.AssertEq(#fired, 2, "s2 fires right after s1 montage finishes")
+end)
+
 end)
