@@ -102,78 +102,8 @@
       "default": true
     },
     {
-      "key": "ActiveQuickCastCount",
-      "type": "text",
-      "label": "Quick-Cast File Status (quick_cast.json)",
-      "description": "Edit ArcaneWilds/quick_cast.json directly for unlimited bindings (hot-reloads live on save) or edit Slots #1-#4 below.",
-      "default": "Edit quick_cast.json in mod folder"
-    },
-    {
-      "key": "QuickCastHotkey1",
-      "type": "text",
-      "label": "Quick-Cast Hotkey #1 (Keyboard,Controller)",
-      "description": "Comma-separated keys for Slot #1. Defaults to Keyboard 1 + Controller X (1,GP_X). Supports 1-9, GP_X/Y/B/A, F, G, R, Mouse4, etc.",
-      "default": "1,GP_X"
-    },
-    {
-      "key": "QuickCastSpell1",
-      "type": "text",
-      "label": "Quick-Cast Spell #1",
-      "description": "Spell name from custom_spells.json, spell_names.txt, or DA_Spell_* asset name (e.g. FireBlast).",
-      "default": "FireBlast"
-    },
-    {
-      "key": "QuickCastHotkey2",
-      "type": "text",
-      "label": "Quick-Cast Hotkey #2 (Keyboard,Controller)",
-      "description": "Comma-separated keys for Slot #2. Defaults to Keyboard 2 + Controller Y (2,GP_Y).",
-      "default": "2,GP_Y"
-    },
-    {
-      "key": "QuickCastSpell2",
-      "type": "text",
-      "label": "Quick-Cast Spell #2",
-      "description": "Spell name for Slot #2 (e.g. AirBlast).",
-      "default": "AirBlast"
-    },
-    {
-      "key": "QuickCastHotkey3",
-      "type": "text",
-      "label": "Quick-Cast Hotkey #3 (Keyboard,Controller)",
-      "description": "Comma-separated keys for Slot #3. Defaults to Keyboard 3 + Controller B (3,GP_B).",
-      "default": "3,GP_B"
-    },
-    {
-      "key": "QuickCastSpell3",
-      "type": "text",
-      "label": "Quick-Cast Spell #3",
-      "description": "Spell name for Slot #3 (e.g. SurgeDirectional).",
-      "default": "SurgeDirectional"
-    },
-    {
-      "key": "QuickCastHotkey4",
-      "type": "text",
-      "label": "Quick-Cast Hotkey #4 (Keyboard,Controller)",
-      "description": "Comma-separated keys for Slot #4. Defaults to Keyboard 4 + Controller A (4,GP_A).",
-      "default": "4,GP_A"
-    },
-    {
-      "key": "QuickCastSpell4",
-      "type": "text",
-      "label": "Quick-Cast Spell #4",
-      "description": "Spell name for Slot #4 (e.g. USD_Windstep).",
-      "default": "USD_Windstep"
-    },
-    {
       "type": "header",
       "label": "Weighted Cross-Element Combo Macros (combo_rules.json)"
-    },
-    {
-      "key": "ActiveComboRulesCount",
-      "type": "text",
-      "label": "Combo Rules File Status (Read-Only)",
-      "description": "Edit ArcaneWilds/combo_rules.json & spell_names.txt directly (hot-reloads live on save; JSON Schema validated).",
-      "default": "Edit combo_rules.json in mod folder"
     },
     {
       "key": "DefaultComboCutoff",
@@ -194,13 +124,6 @@
       "max": 100,
       "step": 5,
       "default": 25
-    },
-    {
-      "key": "DetectedSpellsSummary",
-      "type": "text",
-      "label": "Detected Categories & Spells",
-      "description": "Auto-populated summary (see detected_spells.txt in mod folder for full [Category] & DA_Spell_* names).",
-      "default": "Auto-detecting on world load..."
     },
     {
       "type": "header",
@@ -465,8 +388,8 @@
       "key": "AirSurgeHoldSpell",
       "type": "text",
       "label": "Hold Air Surge Looping Spell",
-      "description": "Spell Studio spell looped while holding Air Surge (configure speed, distance, gravity, stamina, VFX, SFX, and animation in Spell Studio).",
-      "default": "AirSurgeDirectional"
+      "description": "Spell Studio spell looped while holding Air Surge (default: AirSurgeHold, which uses AM_PlayerM_AirDash with no root-motion jolt).",
+      "default": "AirSurgeHold"
     },
     {
       "key": "AirSurgeKey",

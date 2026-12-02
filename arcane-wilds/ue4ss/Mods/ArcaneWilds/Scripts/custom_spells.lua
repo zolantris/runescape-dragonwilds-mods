@@ -1493,9 +1493,11 @@ local function ApplyRolledImpactDamage(pawn, loc, minDmg, maxDmg, radius, entry,
     local lo, hi = ProgressionScaling.ScaleDamageRange(minDmg, maxDmg or minDmg, scaleMult)
     local rolledDmg = (hi > lo) and math.random(lo, hi) or lo
     if logFn and scaleBrk and scaleBrk.mode ~= "none" then
-        logFn(string.format("ImpactDamage [%s] scaled %d..%d -> %d..%d (%.2fx: staff=%.2fx[T%d] * skill=%.2fx * attr=%.2fx)",
+        logFn(string.format("ImpactDamage [%s] scaled %d..%d -> %d..%d (%.2fx: tier=T%d[%s] powerLv=%.1f tierMult=%.2fx weaponMult=%.2fx staff=%.2fx * skill=%.2fx * attr=%.2fx)",
             tostring(entry and entry.shortName), math.floor(tonumber(minDmg) or 0), math.floor(tonumber(maxDmg or minDmg) or 0),
-            lo, hi, scaleMult, scaleBrk.staffMult, scaleBrk.tier, scaleBrk.skillMult, scaleBrk.attrMult))
+            lo, hi, scaleMult, tonumber(scaleBrk.tier) or 0, tostring(scaleBrk.tierSource or "weapon"),
+            tonumber(scaleBrk.equipmentPowerLevel) or 0, tonumber(scaleBrk.tierMult) or 1.0,
+            tonumber(scaleBrk.weaponMult) or 1.0, scaleBrk.staffMult, scaleBrk.skillMult, scaleBrk.attrMult))
     end
     local rad = tonumber(radius) or 350.0
     local rSq = rad * rad
@@ -2052,10 +2054,12 @@ local function ExecuteHitPulse(pawn, centerLoc, centerRot, hitParams, entry, saf
     local maxTargets = tonumber(p.maxTargets)
 
     if scaleBrk and scaleBrk.mode ~= "none" then
-        logHb(string.format("TimelineHit Scale [%s]: base=%d..%d -> scaled=%d..%d (%.2fx [%s]: weapon=%s T%d*%.2f, skill=%.2fx, attr=%.2fx)",
+        logHb(string.format("TimelineHit Scale [%s]: base=%d..%d -> scaled=%d..%d (%.2fx [%s]: weapon=%s tier=T%d[%s] powerLv=%.1f tierMult=%.2fx weaponMult=%.2fx, skill=%.2fx, attr=%.2fx)",
             tostring(entry and entry.shortName or "TimelineHit"), math.floor(minD), math.floor(maxD), lo, hi,
             scaleMult, tostring(scaleBrk.mode), tostring(scaleBrk.weaponName), tonumber(scaleBrk.tier) or 0,
-            tonumber(scaleBrk.weaponMult) or 1.0, tonumber(scaleBrk.skillMult) or 1.0, tonumber(scaleBrk.attrMult) or 1.0))
+            tostring(scaleBrk.tierSource or "weapon"), tonumber(scaleBrk.equipmentPowerLevel) or 0,
+            tonumber(scaleBrk.tierMult) or 1.0, tonumber(scaleBrk.weaponMult) or 1.0,
+            tonumber(scaleBrk.skillMult) or 1.0, tonumber(scaleBrk.attrMult) or 1.0))
     end
 
     -- Build a lightweight effective entry overlay so cue-level class/force/GE overrides apply cleanly

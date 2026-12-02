@@ -347,14 +347,21 @@ T.Suite("AirMobility - Forward Direction & Air Surge", function()
     T.Test("ConfigManager defaults include air mobility keys", function()
         local cfg = ConfigManager.CreateDefaultConfig()
         T.AssertTrue(cfg.EnableMultiJump)
+        T.AssertTrue(cfg.AirJumpScaleWithAgility)
+        T.AssertEq(cfg.AirJumpBaseCount, 2)
+        T.AssertEq(cfg.AirJumpAgilityLevelsPerJump, 20)
         T.AssertEq(cfg.AirJumpMaxCount, 5)
         T.AssertTrue(cfg.EnableAirSurge)
+        T.AssertEq(cfg.AirSurgeSpell, "AirSurgeDirectional")
         T.AssertTrue(cfg.AirSurgeAirOnly)
+        T.AssertTrue(cfg.EnableHoldAirSurge)
+        T.AssertEq(cfg.AirSurgeHoldSpell, "AirSurgeHold")
         T.AssertEq(cfg.AirSurgeKey, "AUTO")
-        T.AssertNear(cfg.AirSurgeSpeed, 1400.0, 1e-6)
-        T.AssertNear(cfg.AirSurgeDuration, 0.25, 1e-6)
         T.AssertNear(cfg.AirSurgeCooldown, 0.35, 1e-6)
-        T.AssertNear(cfg.AirSurgeUpwardBoost, 0.0, 1e-6)
+        -- Spell-behavior fields must NOT live in mod config
+        T.AssertNil(cfg.AirSurgeSpeed)
+        T.AssertNil(cfg.AirSurgeHoldSpeed)
+        T.AssertNil(cfg.AirSurgeUpwardBoost)
     end)
 end)
 
@@ -598,12 +605,15 @@ T.Suite("AirMobility - Timeline Surge Cue", function()
         }
         local loopedSpells = {}
         local stopAnimCount = 0
-        local triggerFn = function(name) table.insert(loopedSpells, name); return true end
+        local triggerFn = function(name)
+            table.insert(loopedSpells, name)
+            return AirMobility.ExecuteSurgeCue(1.0, { speed = 2400, dur = 0.25, gravityScale = 0.0, direction = "forward" }, state, pc, pawn)
+        end
         local stopFn = function() stopAnimCount = stopAnimCount + 1 end
 
-        -- Hold tick 1: uses AirSurgeHoldSpeed (2400 > 2200), suspends gravity, drains stamina, casts looping spell
+        -- Hold tick 1: spell's own surge cue drives velocity (2400 > 2200), suspends gravity, drains stamina
         T.AssertTrue(AirMobility.TickHoldSurge(1.0, cfg, state, pc, pawn, true, true, triggerFn, stopFn))
-        T.AssertEq(#launches, 1)
+        T.AssertTrue(#launches >= 1)
         T.AssertNear(launches[1].vel.X, 2400.0, 1e-3)
         T.AssertNear(mc.GravityScale, 0.0, 1e-6)
         T.AssertTrue(currentStamina < 20.0)
@@ -662,5 +672,63 @@ T.Suite("AirMobility - Timeline Surge Cue", function()
         T.AssertNear(lastRot.Yaw, 18.0, 1e-4)
         T.AssertNear(dx, math.cos(math.rad(18.0)), 1e-4)
         T.AssertNear(dy, math.sin(math.rad(18.0)), 1e-4)
+    end)
+
+    T.Test("ResetFallHeight resets fall-start Z on mid-air jump and air surge", function()
+        Mock.Reset()
+        local pawn, pc = MakePawnAndPC({ actorYaw = 0, isFalling = true })
+        local curZ = 500.0
+        pawn.K2_GetActorLocation = function() return { X = 0, Y = 0, Z = curZ } end
+        local resetCalls = 0
+        pawn.FallDamageComponent = Mock.MakeUObject("FallDamageComponent /Game/Test.FallComp", {
+            FallStartZ = 2500.0,
+            ResetFallHeight = function() resetCalls = resetCalls + 1 end,
+        })
+        pawn.JumpCurrentCount = 1
+
+        -- Mid-air jump (JumpCurrentCount 0 -> 1) resets FallStartZ to curZ (500)
+        local state = {}
+        AirMobility.Tick(1.0, { EnableMultiJump = true, EnableAirSurge = false }, state, pc, pawn)
+        T.AssertEq(resetCalls, 1)
+        T.AssertNear(pawn.FallDamageComponent.FallStartZ, 500.0, 1e-3)
+
+        -- Air surge at Z=150 resets FallStartZ to 150
+        curZ = 150.0
+        T.AssertTrue(AirMobility.ExecuteSurgeCue(2.0, { speed = 1200, dur = 0.2, direction = "forward" }, state, pc, pawn))
+        T.AssertEq(resetCalls, 2)
+        T.AssertNear(pawn.FallDamageComponent.FallStartZ, 150.0, 1e-3)
+    end)
+
+    T.Test("regression: quick tap + release with EnableHoldAirSurge=true does NOT cancel surge gravity early", function()
+        Mock.Reset()
+        local pawn, pc, mc, _, _, keysDown = MakePawnAndPC({ actorYaw = 0, gravityScale = 1.5, isFalling = true, keysDown = { LeftControl = true } })
+        local state = {}
+        local cfg = {
+            EnableAirSurge = true,
+            EnableHoldAirSurge = true,
+            AirSurgeSpell = "MyAirSurgeDirectional",
+            AirSurgeHoldSpell = "MyAirSurgeDirectional",
+            AirSurgeKey = "LeftControl",
+            AirSurgeCooldown = 0.1,
+        }
+        local triggerFn = function()
+            return AirMobility.ExecuteSurgeCue(10.0, { speed = 1400, liftZ = 500, dur = 2.0, gravityScale = 0.0, direction = "forward" }, state, pc, pawn)
+        end
+
+        -- Tap at t=10.0
+        T.AssertTrue(AirMobility.Tick(10.0, cfg, state, pc, pawn, nil, triggerFn))
+        T.AssertNear(mc.GravityScale, 0.0, 1e-6)
+        T.AssertFalse(state._HoldSurgeActive)
+
+        -- Release at t=10.05 (< 0.20s hold threshold) -> GravityScale MUST stay 0.0 for full 2.0s!
+        keysDown.LeftControl = false
+        AirMobility.Tick(10.05, cfg, state, pc, pawn, nil, triggerFn)
+        T.AssertNear(mc.GravityScale, 0.0, 1e-6)
+
+        -- Still 0.0 at t=11.5, restored to 1.5 after t=12.0
+        AirMobility.Tick(11.5, cfg, state, pc, pawn, nil, triggerFn)
+        T.AssertNear(mc.GravityScale, 0.0, 1e-6)
+        AirMobility.Tick(12.1, cfg, state, pc, pawn, nil, triggerFn)
+        T.AssertNear(mc.GravityScale, 1.5, 1e-6)
     end)
 end)

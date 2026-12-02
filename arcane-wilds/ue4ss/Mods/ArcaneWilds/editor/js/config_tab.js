@@ -54,13 +54,7 @@ export function valuesEqual(setting, a, b) {
 
 function isReadOnlyHint(setting) {
   const label = String(setting.label || "").toLowerCase();
-  const key = String(setting.key || "");
-  return (
-    label.includes("(read-only)") ||
-    key === "ActiveQuickCastCount" ||
-    key === "ActiveComboRulesCount" ||
-    key === "DetectedSpellsSummary"
-  );
+  return label.includes("(read-only)");
 }
 
 const SPELL_PICKER_KEYS = new Set([

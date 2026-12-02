@@ -192,7 +192,7 @@ local ORDERED_CONFIG_KEYS = {
     "AutoTargetMaxDistance", "AutoTargetConeDeg", "RequireLockOnForChainSpells",
     "EnableStaffDamageScaling", "StaffBaselineTier", "StaffTierStep", "StaffMasterworkBonus", "NoStaffDamageMultiplier", "WandDamageMultiplier",
     "EnforceSpellLevelRequirements", "DefaultCustomSpellRequiredMagicLevel", "NotifyOnLockedSpellCast", "LockedSpellNotifyStyle", "LockedSpellNotifyCooldownSec",
-    "EnableMultiJump", "AirJumpScaleWithAgility", "AirJumpBaseCount", "AirJumpAgilityLevelsPerJump", "AirJumpMaxCount", "EnableAirSurge", "AirSurgeSpell", "AirSurgeAirOnly", "AirSurgeScaleWithAgility", "AirSurgeBaseCharges", "AirSurgeAgilityLevelsPerCharge", "AirSurgeMaxCharges", "EnableHoldAirSurge", "AirSurgeHoldSpeed", "AirSurgeHoldSpell", "AirSurgeHoldLoopIntervalSec", "AirSurgeHoldStaminaPerSec", "AirSurgeHoldMinStamina", "AirSurgeKey", "AirSurgeSpeed", "AirSurgeDuration", "AirSurgeCooldown", "AirSurgeUpwardBoost",
+    "EnableMultiJump", "AirJumpScaleWithAgility", "AirJumpBaseCount", "AirJumpAgilityLevelsPerJump", "AirJumpMaxCount", "EnableAirSurge", "AirSurgeSpell", "AirSurgeAirOnly", "AirSurgeScaleWithAgility", "AirSurgeBaseCharges", "AirSurgeAgilityLevelsPerCharge", "AirSurgeMaxCharges", "EnableHoldAirSurge", "AirSurgeHoldSpell", "AirSurgeKey", "AirSurgeCooldown",
     "MaxMoveSpeed", "ActiveComboRulesCount", "DetectedSpellsSummary"
 }
 
@@ -287,16 +287,9 @@ function ConfigManager.CreateDefaultConfig()
         AirSurgeAgilityLevelsPerCharge = 20,
         AirSurgeMaxCharges = 0,
         EnableHoldAirSurge = true,
-        AirSurgeHoldSpeed = 2200.0,
-        AirSurgeHoldSpell = "AirSurgeDirectional",
-        AirSurgeHoldLoopIntervalSec = 0.30,
-        AirSurgeHoldStaminaPerSec = 18.0,
-        AirSurgeHoldMinStamina = 5.0,
+        AirSurgeHoldSpell = "AirSurgeHold",
         AirSurgeKey = "AUTO",
-        AirSurgeSpeed = 1400.0,
-        AirSurgeDuration = 0.25,
         AirSurgeCooldown = 0.35,
-        AirSurgeUpwardBoost = 0.0,
         MaxMoveSpeed = 600.0,
         ActiveComboRulesCount = "Loading combo_rules.json...",
         DetectedSpellsSummary = "Auto-detecting on world load..."
@@ -1493,16 +1486,9 @@ function ConfigManager.LoadConfigFile(paths, config, state, logFn, forceRebuildM
                 elseif k == "AirSurgeAgilityLevelsPerCharge" then config.AirSurgeAgilityLevelsPerCharge = math.max(1, math.min(99, math.floor(tonumber(v) or 20)))
                 elseif k == "AirSurgeMaxCharges" then config.AirSurgeMaxCharges = math.max(0, math.min(50, math.floor(tonumber(v) or 0)))
                 elseif k == "EnableHoldAirSurge" then config.EnableHoldAirSurge = ConfigManager.ParseBool(v, true)
-                elseif k == "AirSurgeHoldSpeed" then config.AirSurgeHoldSpeed = math.max(200.0, math.min(6000.0, tonumber(v) or 2200.0))
                 elseif k == "AirSurgeHoldSpell" then config.AirSurgeHoldSpell = v
-                elseif k == "AirSurgeHoldLoopIntervalSec" then config.AirSurgeHoldLoopIntervalSec = math.max(0.08, math.min(3.0, tonumber(v) or 0.30))
-                elseif k == "AirSurgeHoldStaminaPerSec" then config.AirSurgeHoldStaminaPerSec = math.max(0.0, math.min(100.0, tonumber(v) or 18.0))
-                elseif k == "AirSurgeHoldMinStamina" then config.AirSurgeHoldMinStamina = math.max(0.0, math.min(50.0, tonumber(v) or 5.0))
                 elseif k == "AirSurgeKey" then config.AirSurgeKey = (v ~= "" and v or "AUTO")
-                elseif k == "AirSurgeSpeed" then config.AirSurgeSpeed = math.max(200.0, math.min(5000.0, tonumber(v) or 1400.0))
-                elseif k == "AirSurgeDuration" then config.AirSurgeDuration = math.max(0.0, math.min(2.0, tonumber(v) or 0.25))
                 elseif k == "AirSurgeCooldown" then config.AirSurgeCooldown = math.max(0.05, math.min(10.0, tonumber(v) or 0.35))
-                elseif k == "AirSurgeUpwardBoost" then config.AirSurgeUpwardBoost = math.max(-500.0, math.min(1500.0, tonumber(v) or 0.0))
                 elseif k == "MaxMoveSpeed" then config.MaxMoveSpeed = tonumber(v) or 600.0
                 elseif k == "ActiveComboRulesCount" then config.ActiveComboRulesCount = v
                 elseif k == "DetectedSpellsSummary" then config.DetectedSpellsSummary = v

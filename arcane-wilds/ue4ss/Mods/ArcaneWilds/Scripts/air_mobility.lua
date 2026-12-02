@@ -223,6 +223,53 @@ local function ReadHorizontalSpeed(pawn)
     return spd
 end
 
+local FALL_RESET_FUNCS = { "ResetFallHeight", "ResetFallDistance", "ResetFall", "ResetFallDamage" }
+local FALL_Z_PROPS = { "FallStartZ", "StartFallZ", "FallingStartZ", "LastGroundedZ", "HighestZ", "MaxFallZ", "PeakZ" }
+
+-- Reset the pawn's tracked fall-start height to its current Z so fall damage is measured
+-- only from the last mid-air jump or air surge, not from the original cliff/peak.
+function AirMobility.ResetFallHeight(pawn)
+    if not IsValidUObject(pawn) then return false end
+    local curZ = nil
+    pcall(function()
+        if HasUFunc(pawn, "K2_GetActorLocation") then
+            local loc = pawn:K2_GetActorLocation()
+            if loc and loc.Z ~= nil then curZ = tonumber(loc.Z) end
+        end
+    end)
+
+    local didReset = false
+    local function tryResetObj(obj)
+        if not IsValidUObject(obj) then return end
+        for _, fnName in ipairs(FALL_RESET_FUNCS) do
+            if HasUFunc(obj, fnName) then
+                local ok = pcall(function() obj[fnName](obj) end)
+                if ok then didReset = true end
+            end
+        end
+        if curZ ~= nil then
+            for _, prop in ipairs(FALL_Z_PROPS) do
+                pcall(function()
+                    if obj[prop] ~= nil then
+                        obj[prop] = curZ
+                        didReset = true
+                    end
+                end)
+            end
+        end
+    end
+
+    local fallComp = nil
+    pcall(function() fallComp = pawn.FallDamageComponent end)
+    if not IsValidUObject(fallComp) then pcall(function() fallComp = pawn.BP_Components_FallDamage end) end
+    if not IsValidUObject(fallComp) and HasUFunc(pawn, "GetFallDamageComponent") then
+        pcall(function() fallComp = pawn:GetFallDamageComponent() end)
+    end
+    tryResetObj(fallComp)
+    tryResetObj(pawn)
+    return didReset
+end
+
 local function RestoreGravity(state, pawn)
     if not state or not state._AirSurgeGravityActive then return false end
     local targetPawn = IsValidUObject(pawn) and pawn or state._AirSurgePawn
@@ -364,6 +411,7 @@ function AirMobility.TriggerAirSurge(now, config, state, pc, pawn, debugLogFn)
         return false
     end
 
+    AirMobility.ResetFallHeight(pawn)
     state._LastAirSurgeTime = now
     state._AirSurgesUsed = used + 1
 
@@ -457,6 +505,8 @@ function AirMobility.ExecuteSurgeCue(now, params, state, pc, pawn, debugLogFn)
         return false
     end
 
+    AirMobility.ResetFallHeight(pawn)
+
     if duration > 0 then
         pcall(function()
             local mc = pawn.CharacterMovement
@@ -522,6 +572,7 @@ function AirMobility.Reset(state, pawn)
         state._OrigJumpMaxCount = nil
     end
     state._AirSurgeKeyHeld = false
+    state._AirSurgeKeyPressedAt = nil
     state._AirSurgesUsed = 0
     state._HoldSurgeActive = false
     state._LastHoldSurgeTick = nil
@@ -587,7 +638,9 @@ function AirMobility.TickHoldSurge(now, config, state, pc, pawn, keyDown, airbor
         end
     end
 
-    local wantsHold = config and (config.EnableHoldAirSurge == true) and keyDown and airborne
+    local holdThreshold = 0.20
+    local heldLongEnough = (state._AirSurgeKeyPressedAt == nil) or ((now - state._AirSurgeKeyPressedAt) >= holdThreshold)
+    local wantsHold = config and (config.EnableHoldAirSurge == true) and keyDown and airborne and heldLongEnough
     if not wantsHold then
         stopHold()
         return false
@@ -612,10 +665,13 @@ function AirMobility.TickHoldSurge(now, config, state, pc, pawn, keyDown, airbor
         end
     end
 
-    -- Loop a customizable Spell Studio spell (VFX/SFX/anim) BEFORE LaunchCharacter so
-    -- frame-0 root-motion montages never stall or jolt the player's forward velocity.
+    -- Loop a customizable Spell Studio spell (VFX/SFX/anim/surge).
+    -- When a hold spell is configured, the spell's own surge cue drives speed/distance/liftZ/gravity
+    -- (never overridden by legacy config.txt sliders). We only steer the active velocity horizontally.
+    local holdDt = state._LastHoldSurgeTick and Clamp(now - state._LastHoldSurgeTick, 0.0, 0.2) or 0.025
     local holdSpell = tostring(config.AirSurgeHoldSpell or config.AirSurgeSpell or ""):gsub("^%s*(.-)%s*$", "%1")
-    if holdSpell ~= "" and type(triggerSpellFn) == "function" then
+    local hasHoldSpell = holdSpell ~= "" and type(triggerSpellFn) == "function"
+    if hasHoldSpell then
         local interval = Clamp(tonumber(config.AirSurgeHoldLoopIntervalSec) or 0.30, 0.08, 3.0)
         local lastCast = state._LastHoldSpellCastTime or -999
         if (now - lastCast) >= interval then
@@ -623,33 +679,45 @@ function AirMobility.TickHoldSurge(now, config, state, pc, pawn, keyDown, airbor
                 state._LastHoldSpellCastTime = now
             end
         end
-    end
-
-    local holdDt = state._LastHoldSurgeTick and Clamp(now - state._LastHoldSurgeTick, 0.0, 0.2) or 0.025
-    local holdSpeed = Clamp(tonumber(config.AirSurgeHoldSpeed) or tonumber(config.AirSurgeSpeed) or 2200.0, 200.0, 6000.0)
-    local effSpeed = math.min(6000.0, math.max(holdSpeed, ReadHorizontalSpeed(pawn)))
-    local liftZ = Clamp(tonumber(config.AirSurgeUpwardBoost) or 0.0, -500.0, 1500.0)
-    local rawDirX, rawDirY = AirMobility.ResolveForwardVector(pc, pawn)
-    local dirX, dirY = AirMobility.SteerTowardsInput(pawn, pc, rawDirX, rawDirY, holdDt, 180.0)
-    local vel = { X = dirX * effSpeed, Y = dirY * effSpeed, Z = liftZ }
-
-    if HasUFunc(pawn, "LaunchCharacter") then
-        pcall(function() pawn:LaunchCharacter(vel, true, true) end)
-    end
-    pcall(function()
-        local mc = pawn.CharacterMovement
-        if IsValidUObject(mc) then
-            if not state._AirSurgeGravityActive or state._AirSurgePawn ~= pawn then
-                state._OrigGravityScale = tonumber(mc.GravityScale) or 1.0
-                state._AirSurgePawn = pawn
+        if state._AirSurgeVel then
+            local vx = tonumber(state._AirSurgeVel.X) or 0.0
+            local vy = tonumber(state._AirSurgeVel.Y) or 0.0
+            local spd = math.sqrt(vx * vx + vy * vy)
+            if spd > 1e-4 then
+                local dirX, dirY = AirMobility.SteerTowardsInput(pawn, pc, vx / spd, vy / spd, holdDt, 180.0)
+                state._AirSurgeVel = { X = dirX * spd, Y = dirY * spd, Z = tonumber(state._AirSurgeVel.Z) or 0.0 }
+                state._AirSurgeActiveUntil = math.max(state._AirSurgeActiveUntil or 0, now + 0.1)
+                if HasUFunc(pawn, "LaunchCharacter") then
+                    pcall(function() pawn:LaunchCharacter(state._AirSurgeVel, true, true) end)
+                end
             end
-            mc.GravityScale = 0.0
-            state._AirSurgeGravityActive = true
-            state._AirSurgeActiveUntil = now + 0.1
-            state._AirSurgeVel = vel
-            state._AirSurgeTargetGrav = 0.0
         end
-    end)
+    else
+        local holdSpeed = Clamp(tonumber(config.AirSurgeHoldSpeed) or tonumber(config.AirSurgeSpeed) or 1400.0, 200.0, 6000.0)
+        local effSpeed = math.min(6000.0, math.max(holdSpeed, ReadHorizontalSpeed(pawn)))
+        local liftZ = Clamp(tonumber(config.AirSurgeUpwardBoost) or 0.0, -500.0, 1500.0)
+        local rawDirX, rawDirY = AirMobility.ResolveForwardVector(pc, pawn)
+        local dirX, dirY = AirMobility.SteerTowardsInput(pawn, pc, rawDirX, rawDirY, holdDt, 180.0)
+        local vel = { X = dirX * effSpeed, Y = dirY * effSpeed, Z = liftZ }
+
+        if HasUFunc(pawn, "LaunchCharacter") then
+            pcall(function() pawn:LaunchCharacter(vel, true, true) end)
+        end
+        pcall(function()
+            local mc = pawn.CharacterMovement
+            if IsValidUObject(mc) then
+                if not state._AirSurgeGravityActive or state._AirSurgePawn ~= pawn then
+                    state._OrigGravityScale = tonumber(mc.GravityScale) or 1.0
+                    state._AirSurgePawn = pawn
+                end
+                mc.GravityScale = 0.0
+                state._AirSurgeGravityActive = true
+                state._AirSurgeActiveUntil = now + 0.1
+                state._AirSurgeVel = vel
+                state._AirSurgeTargetGrav = 0.0
+            end
+        end)
+    end
 
     state._HoldSurgeActive = true
     state._LastHoldSurgeTick = now
@@ -668,6 +736,14 @@ function AirMobility.Tick(now, config, state, pc, pawn, debugLogFn, triggerSpell
     local airborne = AirMobility.IsAirborne(pawn)
     if not airborne then
         state._AirSurgesUsed = 0
+        state._LastJumpCurrentCount = 0
+    else
+        local curJumps = 0
+        pcall(function() curJumps = tonumber(pawn.JumpCurrentCount) or 0 end)
+        if curJumps > (state._LastJumpCurrentCount or 0) then
+            state._LastJumpCurrentCount = curJumps
+            AirMobility.ResetFallHeight(pawn)
+        end
     end
 
     if config.EnableAirSurge == false then
@@ -683,6 +759,7 @@ function AirMobility.Tick(now, config, state, pc, pawn, debugLogFn, triggerSpell
     local fired = false
     if keyDown and not state._AirSurgeKeyHeld then
         state._AirSurgeKeyHeld = true
+        state._AirSurgeKeyPressedAt = now
         if config.AirSurgeAirOnly == false or airborne then
             local spellName = tostring(config.AirSurgeSpell or ""):gsub("^%s*(.-)%s*$", "%1")
             if spellName ~= "" and type(triggerSpellFn) == "function" then
@@ -705,6 +782,7 @@ function AirMobility.Tick(now, config, state, pc, pawn, debugLogFn, triggerSpell
         end
     elseif not keyDown and state._AirSurgeKeyHeld then
         state._AirSurgeKeyHeld = false
+        state._AirSurgeKeyPressedAt = nil
     end
 
     if AirMobility.TickHoldSurge(now, config, state, pc, pawn, keyDown, airborne, triggerSpellFn, stopAnimFn) then

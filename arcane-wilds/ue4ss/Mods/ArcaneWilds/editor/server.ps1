@@ -438,8 +438,9 @@ function Build-FallbackCatalog {
     } | ConvertTo-Json -Depth 10
 }
 
-# Single-instance check: if an Arcane Wilds editor server is already running on $Port,
-# just open the browser to the existing URL and exit instead of spawning a duplicate server.
+# Single-instance check: only reuse an existing Arcane Wilds editor server on $Port if it is
+# serving the EXACT same $ModDir. If another instance (e.g. repo dev-editor.ps1) holds $Port,
+# fall through and bind the next free port so the game's live ModDir gets its own server.
 $existingUrl = "http://127.0.0.1:$Port/"
 try {
     $probeReq = [System.Net.HttpWebRequest]::Create("${existingUrl}api/status")
@@ -448,8 +449,20 @@ try {
     $probeReq.ReadWriteTimeout = 500
     $probeRes = $probeReq.GetResponse()
     $probeOk = ($probeRes.StatusCode -eq [System.Net.HttpStatusCode]::OK)
-    $probeRes.Close()
+    $sameModDir = $false
     if ($probeOk) {
+        $sr = New-Object System.IO.StreamReader($probeRes.GetResponseStream(), [System.Text.Encoding]::UTF8)
+        $body = $sr.ReadToEnd()
+        $sr.Dispose()
+        $statusObj = $body | ConvertFrom-Json
+        if ($statusObj -and $statusObj.modDir) {
+            $normExisting = ([string]$statusObj.modDir).TrimEnd('\', '/')
+            $normTarget = $ModDir.TrimEnd('\', '/')
+            $sameModDir = ($normExisting.Equals($normTarget, [System.StringComparison]::OrdinalIgnoreCase))
+        }
+    }
+    $probeRes.Close()
+    if ($probeOk -and $sameModDir) {
         if (-not $NoBrowser) {
             Start-Process $existingUrl | Out-Null
         }

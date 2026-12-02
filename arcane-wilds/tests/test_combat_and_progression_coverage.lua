@@ -1019,6 +1019,40 @@ end)
 -- SUITE 3: progression_scaling.lua
 -- ============================================================================
 T.Suite("progression_scaling coverage", function()
+    T.Test("ComputePowerLevelMultiplier and unarmed quick-cast scaling via GetCurrentEquipmentPowerLevel", function()
+        Mock.Reset()
+        ProgressionScaling.ClearCache()
+
+        -- Exact Power 1..9 table values + interpolation + extrapolation
+        T.AssertNil(ProgressionScaling.ComputePowerLevelMultiplier(0))
+        T.AssertNear(ProgressionScaling.ComputePowerLevelMultiplier(2), 1.9, 0.001)
+        T.AssertNear(ProgressionScaling.ComputePowerLevelMultiplier(4), 4.1, 0.001)
+        T.AssertNear(ProgressionScaling.ComputePowerLevelMultiplier(4.5), 4.75, 0.001)
+        T.AssertNear(ProgressionScaling.ComputePowerLevelMultiplier(7), 8.3, 0.001)
+        T.AssertNear(ProgressionScaling.ComputePowerLevelMultiplier(9), 11.3, 0.001)
+        T.AssertNear(ProgressionScaling.ComputePowerLevelMultiplier(10), 12.8, 0.001)
+
+        WithUserdataMocks(function()
+            local bpLib = MakeUObj("DominionRuntimeBlueprintLibrary /Script/Dominion.Default__DominionRuntimeBlueprintLibrary", {
+                GetCurrentEquipmentPowerLevel = function() return 6.0 end
+            })
+            Mock.RegisterPath("/Script/Dominion.Default__DominionRuntimeBlueprintLibrary", bpLib)
+
+            local pc = MakeUObj("DominionPlayerController /Game/PC.PC", {})
+            local pawn = MakeUObj("DominionPlayerCharacter /Game/Pawn.Pawn", { Controller = pc })
+
+            T.AssertNear(ProgressionScaling.GetPlayerEquipmentPowerLevel(pc, pawn), 6.0, 0.001)
+
+            -- Unarmed quick-cast with Power 6 gear uses 6.8x instead of 0.50x unarmed fallback
+            local mult, brk = ProgressionScaling.ComputeDamageMultiplier({ MaxScaledDamageMultiplier = 15.0 }, pc, pawn, { shortName = "FireBlast" }, nil)
+            T.AssertEq(brk.tierSource, "equipmentPowerLevel")
+            T.AssertEq(brk.tier, 6)
+            T.AssertNear(brk.equipmentPowerLevel, 6.0, 0.001)
+            T.AssertNear(brk.tierMult, 6.8, 0.001)
+            T.AssertNear(mult, 6.8, 0.001)
+        end)
+    end)
+
     T.Test("FormatSpellDisplayName, GetSpellRequirement, CheckSpellUnlocked, and CheckMacroUnlocked", function()
         Mock.Reset()
         ProgressionScaling.ClearCache()

@@ -360,8 +360,12 @@ local function ExtractCostItemsFromModule(modObj, costList)
     for _, prop in ipairs(arrayProps) do
         pcall(function()
             local arr = modObj[prop]
-            if arr and type(arr) == "userdata" then
-                arr:ForEach(function(_, elemWrapper)
+            if arr and (type(arr) == "userdata" or type(arr) == "table") then
+                local okValid, isValid = pcall(function() return arr:IsValid() end)
+                local validArr = (not okValid) or (isValid ~= false)
+                local okFn, forEachFn = pcall(function() return arr.ForEach end)
+                if validArr and okFn and type(forEachFn) == "function" then
+                    arr:ForEach(function(_, elemWrapper)
                     local elem = nil
                     pcall(function() elem = elemWrapper:get() end)
                     if elem then
@@ -378,6 +382,7 @@ local function ExtractCostItemsFromModule(modObj, costList)
                         end
                     end
                 end)
+                end
             end
         end)
     end

@@ -453,6 +453,39 @@
         }
       ]
     },
+    "AirSurgeHold": {
+      "enabled": true,
+      "displayName": "Air Surge Hold (Glide Dash)",
+      "description": "Continuous mid-air surge spell for holding Dodge. Uses AM_PlayerM_AirDash (no root motion, so zero camera/player jolt) + smooth surge velocity and stamina drain.",
+      "baseSpell": null,
+      "category": "Custom",
+      "speed": 1.0,
+      "timelineDuration": "auto",
+      "overlapPolicy": "replace",
+      "cues": [
+        {
+          "type": "surge",
+          "at": "@0.00",
+          "direction": "forward",
+          "speed": 1800,
+          "liftZ": 0,
+          "duration": 0.35,
+          "gravityScale": 0.0,
+          "airOnly": true
+        },
+        {
+          "type": "anim",
+          "at": "@0.00",
+          "asset": "AM_PlayerM_AirDash",
+          "rate": 1.0
+        },
+        {
+          "type": "stamina",
+          "at": "@0.00",
+          "cost": 6
+        }
+      ]
+    },
     "DemoDoubleFireImpactEffect": {
       "enabled": true,
       "displayName": "Demo Double Fire Impact Effect",

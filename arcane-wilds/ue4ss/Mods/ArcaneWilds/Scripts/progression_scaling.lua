@@ -861,6 +861,51 @@ end
 --   "magic" -> scales by Magic skill damage modifier + player magic/staff/elemental attributes
 --   "full"  -> staff * magic (default when ScaleWithStaff = true)
 -- Returns: finalMult (number), breakdown (table)
+-- Standard Dragonwilds Magic Damage Multiplier by Equipment Power Level (Power 1..9)
+local POWER_LEVEL_MAGIC_MULT = {
+    [1] = 1.0,
+    [2] = 1.9,
+    [3] = 2.8,
+    [4] = 4.1,
+    [5] = 5.4,
+    [6] = 6.8,
+    [7] = 8.3,
+    [8] = 9.8,
+    [9] = 11.3
+}
+
+function ProgressionScaling.ComputePowerLevelMultiplier(powerLevel)
+    local pl = tonumber(powerLevel)
+    if not pl or pl <= 0 then return nil end
+    if pl <= 1.0 then
+        return math.max(0.50, 0.50 + 0.50 * pl)
+    end
+    if pl >= 9.0 then
+        return 11.3 + (pl - 9.0) * 1.5
+    end
+    local lo = math.floor(pl)
+    local hi = math.ceil(pl)
+    local loVal = POWER_LEVEL_MAGIC_MULT[lo] or 1.0
+    local hiVal = POWER_LEVEL_MAGIC_MULT[hi] or loVal
+    if lo == hi then return loVal end
+    local frac = pl - lo
+    return loVal + (hiVal - loVal) * frac
+end
+
+function ProgressionScaling.GetPlayerEquipmentPowerLevel(pc, pawn)
+    local ctrl = ResolvePlayerController(pc, pawn)
+    if not IsValidUObj(ctrl) then return 0 end
+    local pl = 0
+    pcall(function()
+        local bpLib = StaticFindObject("/Script/Dominion.Default__DominionRuntimeBlueprintLibrary")
+        if IsValidUObj(bpLib) and HasUFunc(bpLib, "GetCurrentEquipmentPowerLevel") then
+            local v = tonumber(bpLib:GetCurrentEquipmentPowerLevel(ctrl))
+            if v and v > 0 then pl = v end
+        end
+    end)
+    return pl
+end
+
 function ProgressionScaling.ComputeDamageMultiplier(config, pc, pawn, entry, hitParams)
     local breakdown = {
         mode = "none",
@@ -911,8 +956,11 @@ function ProgressionScaling.ComputeDamageMultiplier(config, pc, pawn, entry, hit
 
     local ctrl = ResolvePlayerController(pc, pawn)
     local staffStats = ProgressionScaling.GetEquippedStaffStats(ctrl, pawn)
+    local equipPowerLevel = ProgressionScaling.GetPlayerEquipmentPowerLevel(ctrl, pawn)
     breakdown.weaponName = staffStats.weaponName
     breakdown.tier = staffStats.tier
+    breakdown.equipmentPowerLevel = equipPowerLevel
+    breakdown.tierSource = staffStats.hasMagicWeapon and "weapon" or "unarmed"
 
     local wantsStaff = (mode == "staff" or mode == "full")
     local wantsMagic = (mode == "magic" or mode == "full")
@@ -930,12 +978,20 @@ function ProgressionScaling.ComputeDamageMultiplier(config, pc, pawn, entry, hit
         local rawWeaponMult = math.max(0.25, (staffStats.damageMultiplier or 1.0) + (staffStats.additionalDamageMultiplier or 0.0))
         breakdown.weaponMult = rawWeaponMult
 
-        -- Effective tier scaling (1.0x at baselineTier, +tierStep per tier above; scales down safely if unarmed/lower tier)
+        -- Effective tier scaling (1.0x at baselineTier, +tierStep per tier above; scales by gear power level if unarmed/quick-casting)
         local effTier = staffStats.tier
         local tierMult = 1.0
         if not staffStats.hasMagicWeapon and (not def or (def.damageClass or "magical") == "magical") then
-            -- Casting a magic staff-scaled spell without a magic weapon equipped applies a reduced unarmed factor
-            tierMult = tonumber(config and config.NoStaffDamageMultiplier) or 0.50
+            local powerMult = ProgressionScaling.ComputePowerLevelMultiplier(equipPowerLevel)
+            if powerMult then
+                tierMult = powerMult
+                breakdown.tier = math.floor(equipPowerLevel + 0.5)
+                breakdown.tierSource = "equipmentPowerLevel"
+            else
+                -- Truly unarmed with no readable gear power level: apply reduced unarmed factor
+                tierMult = tonumber(config and config.NoStaffDamageMultiplier) or 0.50
+                breakdown.tierSource = "unarmedFallback"
+            end
         elseif effTier and effTier > 0 then
             tierMult = math.max(0.40, 1.0 + (effTier - baselineTier) * tierStep)
             if staffStats.isMasterwork then
