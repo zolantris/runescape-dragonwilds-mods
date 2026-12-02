@@ -991,6 +991,78 @@ function CombatEngine.ApplyUtilitySpellSpeedIfActive(config, state, pawn)
     return applied
 end
 
+local function IsDefaultPlayerCDO(obj)
+    local ok, fullName = pcall(function() return obj:GetFullName() end)
+    if not ok or not fullName then return false end
+    return tostring(fullName):find("Default__", 1, true) ~= nil
+end
+
+local function GetPawnIdentity(obj)
+    local okAddr, addr = pcall(function() return obj:GetAddress() end)
+    if okAddr and addr ~= nil then return addr end
+    local okName, name = pcall(function() return obj:GetFullName() end)
+    if okName and name ~= nil then return tostring(name) end
+    return tostring(obj)
+end
+
+-- Apply utility spell animation speedup across all active DominionPlayerCharacter pawns
+-- (local player + remote players / server-side player pawns on listen servers), using the
+-- replicated PlayerUtilityMagicComponent.SpellBeingPreparedOrCast state.
+function CombatEngine.ApplyUtilitySpellSpeedForAllPlayers(config, state, localPawn, now)
+    if not config then return 0 end
+
+    local appliedCount = 0
+    local seen = {}
+
+    local function tryApply(p)
+        if not p then return end
+        local okV, valid = pcall(function() return p:IsValid() end)
+        if not okV or not valid then return end
+        if IsDefaultPlayerCDO(p) then return end
+        local id = GetPawnIdentity(p)
+        if seen[id] then return end
+        seen[id] = true
+        if CombatEngine.ApplyUtilitySpellSpeedIfActive(config, state, p) then
+            appliedCount = appliedCount + 1
+        end
+    end
+
+    tryApply(localPawn)
+
+    local pawns = nil
+    local needScan = (state == nil)
+        or (type(state._CachedPlayerPawns) ~= "table")
+        or (now == nil)
+        or ((now - (state._LastPlayerPawnScanTime or -999)) >= 1.5)
+
+    if needScan then
+        pawns = {}
+        if type(FindAllOf) == "function" then
+            local ok, all = pcall(FindAllOf, "DominionPlayerCharacter")
+            if ok and type(all) == "table" then
+                for _, p in ipairs(all) do
+                    local okV, valid = pcall(function() return p and p:IsValid() end)
+                    if okV and valid and not IsDefaultPlayerCDO(p) then
+                        pawns[#pawns + 1] = p
+                    end
+                end
+            end
+        end
+        if state then
+            state._CachedPlayerPawns = pawns
+            state._LastPlayerPawnScanTime = now or 0
+        end
+    else
+        pawns = state._CachedPlayerPawns
+    end
+
+    for _, p in ipairs(pawns) do
+        tryApply(p)
+    end
+
+    return appliedCount
+end
+
 -- Kept as alias for backwards compatibility
 CombatEngine.PrepareUtilitySpellForPlayer = CombatEngine.TriggerUtilitySpellForPlayer
 

@@ -518,6 +518,72 @@ T.Suite("custom_spells + timeline_parser", function()
         T.AssertNear(appliedRate, 0.1, 1e-6)
     end)
 
+    T.Test("ApplyUtilitySpellSpeedForAllPlayers scales local and remote players, deduplicates, skips CDOs, and refreshes cache", function()
+        Mock.Reset()
+        local CombatEngine = require("combat_engine")
+
+        local function makePlayer(fullName, spellShort, montName)
+            local calls = {}
+            local mont = Mock.MakeUObject("AnimMontage /Game/Art/" .. montName .. "." .. montName, { RateScale = 1.0 })
+            local animInst = Mock.MakeUObject("AnimInstance /Game/Test." .. montName .. "_Anim", {
+                GetCurrentActiveMontage = function() return mont end,
+                Montage_SetPlayRate = function(_, _, r) calls[#calls + 1] = r end,
+            })
+            local mesh = Mock.MakeUObject("SkeletalMeshComponent /Game/Test." .. montName .. "_Mesh", {
+                GetAnimInstance = function() return animInst end,
+            })
+            local spellData = spellShort and Mock.MakeUObject("UtilitySpellData /Game/Spells/" .. spellShort .. "." .. spellShort) or nil
+            local utilComp = Mock.MakeUObject("PlayerUtilityMagicComponent /Game/Test." .. montName .. "_Util", {
+                SpellBeingPreparedOrCast = { SpellBeingPreparedOrCastData = spellData },
+                bShouldBlockMovement = true,
+            })
+            local pawn = Mock.MakeUObject(fullName, {
+                Mesh = mesh,
+                BP_Components_PlayerUtilityMagic = utilComp,
+            })
+            return pawn, calls
+        end
+
+        local localPawn, localCalls = makePlayer("DominionPlayerCharacter /Game/Test.LocalPlayer", "USD_Rocksplosion", "AM_Rock")
+        local remotePawn, remoteCalls = makePlayer("DominionPlayerCharacter /Game/Test.RemotePlayer1", "USD_Splinter", "AM_Splinter")
+        local idleRemote, idleCalls = makePlayer("DominionPlayerCharacter /Game/Test.RemotePlayerIdle", nil, "AM_Idle")
+        local cdoPawn, cdoCalls = makePlayer("DominionPlayerCharacter /Script/Dominion.Default__DominionPlayerCharacter", "USD_Splinter", "AM_CDO")
+
+        -- Register all of them in FindAllOf("DominionPlayerCharacter"), including localPawn (to verify deduplication) and CDO
+        Mock.RegisterClassInstance("DominionPlayerCharacter", cdoPawn)
+        Mock.RegisterClassInstance("DominionPlayerCharacter", localPawn)
+        Mock.RegisterClassInstance("DominionPlayerCharacter", remotePawn)
+        Mock.RegisterClassInstance("DominionPlayerCharacter", idleRemote)
+
+        local st = {
+            UtilityGlobalSpeed = 1.0,
+            UtilitySpellSpeeds = { usd_rocksplosion = 2.5, usd_splinter = 3.0 },
+        }
+
+        -- Initial call scans FindAllOf, applies once to localPawn + remotePawn, skips idle & CDO
+        local count1 = CombatEngine.ApplyUtilitySpellSpeedForAllPlayers({ UnlockUtilitySpells = true }, st, localPawn, 10.0)
+        T.AssertEq(count1, 2)
+        T.AssertEq(#localCalls, 1)
+        T.AssertNear(localCalls[1], 2.5, 1e-6)
+        T.AssertEq(#remoteCalls, 1)
+        T.AssertNear(remoteCalls[1], 3.0, 1e-6)
+        T.AssertEq(#idleCalls, 0)
+        T.AssertEq(#cdoCalls, 0)
+
+        -- New player joins at t=10.5 (within 1.5s cache window -> not yet scanned)
+        local latePawn, lateCalls = makePlayer("DominionPlayerCharacter /Game/Test.RemotePlayer2", "USD_Splinter", "AM_Late")
+        Mock.RegisterClassInstance("DominionPlayerCharacter", latePawn)
+        local count2 = CombatEngine.ApplyUtilitySpellSpeedForAllPlayers({ UnlockUtilitySpells = true }, st, localPawn, 10.5)
+        T.AssertEq(count2, 2)
+        T.AssertEq(#lateCalls, 0)
+
+        -- At t=12.0 (>= 1.5s elapsed -> cache refreshes and picks up latePawn)
+        local count3 = CombatEngine.ApplyUtilitySpellSpeedForAllPlayers({ UnlockUtilitySpells = true }, st, localPawn, 12.0)
+        T.AssertEq(count3, 3)
+        T.AssertEq(#lateCalls, 1)
+        T.AssertNear(lateCalls[1], 3.0, 1e-6)
+    end)
+
     T.Test("ConfigManager.LoadUtilitySpeedsFile loads and clamps per-spell utility speeds", function()
         local ConfigManager = require("config_manager")
         local tmpPath = os.tmpname()
