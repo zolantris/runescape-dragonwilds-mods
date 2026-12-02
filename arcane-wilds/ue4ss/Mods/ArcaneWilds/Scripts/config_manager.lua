@@ -192,7 +192,7 @@ local ORDERED_CONFIG_KEYS = {
     "AutoTargetMaxDistance", "AutoTargetConeDeg", "RequireLockOnForChainSpells",
     "EnableStaffDamageScaling", "StaffBaselineTier", "StaffTierStep", "StaffMasterworkBonus", "NoStaffDamageMultiplier", "WandDamageMultiplier",
     "EnforceSpellLevelRequirements", "DefaultCustomSpellRequiredMagicLevel", "NotifyOnLockedSpellCast", "LockedSpellNotifyStyle", "LockedSpellNotifyCooldownSec",
-    "EnableMultiJump", "AirJumpMaxCount", "EnableAirSurge", "AirSurgeKey", "AirSurgeSpeed", "AirSurgeDuration", "AirSurgeCooldown", "AirSurgeUpwardBoost",
+    "EnableMultiJump", "AirJumpMaxCount", "EnableAirSurge", "AirSurgeAirOnly", "AirSurgeKey", "AirSurgeSpeed", "AirSurgeDuration", "AirSurgeCooldown", "AirSurgeUpwardBoost",
     "MaxMoveSpeed", "ActiveComboRulesCount", "DetectedSpellsSummary"
 }
 
@@ -277,7 +277,8 @@ function ConfigManager.CreateDefaultConfig()
         EnableMultiJump = true,
         AirJumpMaxCount = 5,
         EnableAirSurge = true,
-        AirSurgeKey = "B",
+        AirSurgeAirOnly = true,
+        AirSurgeKey = "AUTO",
         AirSurgeSpeed = 1400.0,
         AirSurgeDuration = 0.25,
         AirSurgeCooldown = 0.35,
@@ -1468,7 +1469,8 @@ function ConfigManager.LoadConfigFile(paths, config, state, logFn, forceRebuildM
                 elseif k == "EnableMultiJump" then config.EnableMultiJump = ConfigManager.ParseBool(v, true)
                 elseif k == "AirJumpMaxCount" then config.AirJumpMaxCount = math.max(1, math.min(99, math.floor(tonumber(v) or 5)))
                 elseif k == "EnableAirSurge" then config.EnableAirSurge = ConfigManager.ParseBool(v, true)
-                elseif k == "AirSurgeKey" then config.AirSurgeKey = (v ~= "" and v or "B")
+                elseif k == "AirSurgeAirOnly" then config.AirSurgeAirOnly = ConfigManager.ParseBool(v, true)
+                elseif k == "AirSurgeKey" then config.AirSurgeKey = (v ~= "" and v or "AUTO")
                 elseif k == "AirSurgeSpeed" then config.AirSurgeSpeed = math.max(200.0, math.min(5000.0, tonumber(v) or 1400.0))
                 elseif k == "AirSurgeDuration" then config.AirSurgeDuration = math.max(0.0, math.min(2.0, tonumber(v) or 0.25))
                 elseif k == "AirSurgeCooldown" then config.AirSurgeCooldown = math.max(0.05, math.min(10.0, tonumber(v) or 0.35))

@@ -6,6 +6,7 @@
 local TimelineRunner = {}
 local DirectionResolver = require("direction_resolver")
 local StaminaCost = require("stamina_cost")
+local AirMobility = require("air_mobility")
 
 local TimelineInstanceCounter = 0
 local CachedUeClasses = {}
@@ -1618,6 +1619,19 @@ local function ExecuteCueOnGameThread(tlInst, cue, cueState, config, state, pawn
 
     if cType == "stamina" then
         cueState.expectedDur = 0.0
+
+    elseif cType == "surge" then
+        local pc = nil
+        pcall(function()
+            if pawn and pawn:IsValid() and pawn.Controller and pawn.Controller:IsValid() then
+                pc = pawn.Controller
+            end
+        end)
+        if not pc then
+            pcall(function() pc = FindFirstOf("PlayerController") end)
+        end
+        AirMobility.ExecuteSurgeCue(now, p, state, pc, pawn, debugLogFn)
+        cueState.expectedDur = tonumber(p.dur) or 0.25
 
     elseif cType == "anim" then
         local effectiveAsset = cue.asset

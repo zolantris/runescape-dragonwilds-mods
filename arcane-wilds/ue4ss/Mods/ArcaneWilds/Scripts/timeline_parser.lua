@@ -151,6 +151,8 @@ local CUE_KEY_MAP = {
     stamina    = { cueType = "stamina", alwaysCue = true, defaultTarget = "player" },
     staminacue = { cueType = "stamina", alwaysCue = true, defaultTarget = "player" },
     usestamina = { cueType = "stamina", alwaysCue = true, defaultTarget = "player" },
+    surge      = { cueType = "surge",   alwaysCue = true, defaultTarget = "player" },
+    airsurge   = { cueType = "surge",   alwaysCue = true, defaultTarget = "player" },
     camerashake= { cueType = "shake", alwaysCue = true,  defaultTarget = "player" },
     chainstrike= { cueType = "chainstrike", alwaysCue = true, defaultTarget = "lock" },
     strike     = { cueType = "chainstrike", alwaysCue = true, defaultTarget = "lock" },
@@ -348,6 +350,16 @@ function TimelineParser.ParseCueLine(cueType, rawVal, defaultTarget)
                 if n and n > 0 then params.wandRate = math.max(0.1, math.min(10.0, n)) end
             elseif kl == "stamina" or kl == "staminacost" or kl == "cost" then
                 params.staminaCost = math.max(0.0, tonumber(val) or 0.0)
+            elseif kl == "speed" then
+                params.speed = tonumber(val) or 1400.0
+            elseif kl == "liftz" then
+                params.liftZ = tonumber(val) or 0.0
+            elseif kl == "gravityscale" or kl == "gravity" then
+                params.gravityScale = tonumber(val) or 0.0
+            elseif kl == "direction" or kl == "dir" then
+                params.direction = tostring(val):lower()
+            elseif kl == "aironly" then
+                params.airOnly = (val:lower() == "true" or val == "1" or val:lower() == "yes")
             elseif kl == "start" or kl == "starttime" then
                 params.start = tonumber(val) or 0.0
             elseif kl == "dur" or kl == "duration" then
@@ -722,6 +734,11 @@ function TimelineParser.ParseJsonCue(cueObj)
         if rawStamina == nil and resolvedType == "stamina" then rawStamina = cueObj.cost end
         if rawStamina ~= nil then params.staminaCost = math.max(0.0, tonumber(rawStamina) or 0.0) end
     end
+    if cueObj.speed ~= nil then params.speed = tonumber(cueObj.speed) end
+    if cueObj.liftZ ~= nil then params.liftZ = tonumber(cueObj.liftZ) end
+    if cueObj.gravityScale ~= nil then params.gravityScale = tonumber(cueObj.gravityScale) end
+    if cueObj.direction ~= nil then params.direction = tostring(cueObj.direction):lower() end
+    if cueObj.airOnly ~= nil then params.airOnly = cueObj.airOnly == true end
     local rawDur = cueObj.duration ~= nil and cueObj.duration or cueObj.dur
     if rawDur ~= nil then
         if type(rawDur) == "string" and rawDur:lower() == "auto" then
@@ -1217,6 +1234,7 @@ local SERIALIZE_KEY_LABELS = {
     decal = "Decal",
     shake = "Shake",
     stamina = "Stamina",
+    surge = "Surge",
     chainstrike = "ChainStrike"
 }
 

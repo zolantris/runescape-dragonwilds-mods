@@ -174,9 +174,37 @@
             "decal",
             "shake",
             "chainstrike",
-            "stamina"
+            "stamina",
+            "surge"
           ],
           "description": "Cue action type executed on the spell timeline."
+        },
+        "speed": {
+          "type": "number",
+          "minimum": 100,
+          "maximum": 5000,
+          "description": "Horizontal launch velocity (cm/s) for type 'surge' cues."
+        },
+        "liftZ": {
+          "type": "number",
+          "minimum": -1500,
+          "maximum": 2000,
+          "description": "Vertical launch velocity (cm/s) for type 'surge' cues (0 = flat horizontal surge)."
+        },
+        "gravityScale": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 5,
+          "description": "Temporary CharacterMovement.GravityScale during a 'surge' cue's duration (0 = no height loss)."
+        },
+        "direction": {
+          "type": "string",
+          "enum": ["input", "directional", "forward", "back", "backward", "left", "right"],
+          "description": "Surge direction: 'input'/'directional' follows movement input (defaulting to forward), or a fixed cardinal direction."
+        },
+        "airOnly": {
+          "type": "boolean",
+          "description": "If true, a 'surge' cue only triggers while the player is airborne."
         },
         "staminaCost": {
           "type": "number",

@@ -4,6 +4,8 @@
 -- + temporary GravityScale suspension so the player surges forward cleanly without
 -- getting trapped in animation-only montages.
 
+local DirectionResolver = require("direction_resolver")
+
 local AirMobility = {}
 
 local function IsValidUObject(obj)
@@ -24,17 +26,131 @@ local function Clamp(val, lo, hi)
     return val
 end
 
--- Check if a key name (e.g. "B", "SpaceBar", "Gamepad_FaceButton_Right") is currently held.
-function AirMobility.IsKeyDown(pc, keyName)
-    if not IsValidUObject(pc) or not keyName or keyName == "" then
+local KEY_ALIASES = {
+    GP_A  = "Gamepad_FaceButton_Bottom",
+    GP_B  = "Gamepad_FaceButton_Right",
+    GP_X  = "Gamepad_FaceButton_Left",
+    GP_Y  = "Gamepad_FaceButton_Top",
+    GP_LB = "Gamepad_LeftShoulder",
+    GP_RB = "Gamepad_RightShoulder",
+    GP_LT = "Gamepad_LeftTrigger",
+    GP_RT = "Gamepad_RightTrigger",
+}
+
+local function NormalizeSingleKey(token)
+    local trimmed = tostring(token or ""):gsub("^%s*(.-)%s*$", "%1")
+    if trimmed == "" then return nil end
+    local upper = trimmed:upper()
+    if KEY_ALIASES[upper] then
+        return KEY_ALIASES[upper]
+    end
+    return trimmed
+end
+
+local DEFAULT_DODGE_FALLBACK = "LeftControl,GP_B"
+
+-- Dynamically resolve the player's currently bound Dodge/Evade keys via EnhancedInputLocalPlayerSubsystem.
+-- Caches the result for 5s so rebinding Dodge in-game is picked up without per-frame FindAllOf scans.
+function AirMobility.ResolveDodgeKeys(state, now)
+    if state and state._CachedDodgeKeys and (now - (state._CachedDodgeKeysAt or -999)) < 5.0 then
+        return state._CachedDodgeKeys
+    end
+
+    local resolved = {}
+    local seen = {}
+    pcall(function()
+        if type(FindFirstOf) ~= "function" or type(FindAllOf) ~= "function" then return end
+        local sub = FindFirstOf("EnhancedInputLocalPlayerSubsystem")
+        if not IsValidUObject(sub) or not HasUFunc(sub, "QueryKeysMappedToAction") then return end
+
+        local actions = FindAllOf("InputAction")
+        if type(actions) ~= "table" then return end
+
+        local evadeAction = nil
+        for _, ia in ipairs(actions) do
+            if IsValidUObject(ia) then
+                local okName, fullName = pcall(function() return ia:GetFullName() end)
+                local lower = okName and tostring(fullName or ""):lower() or ""
+                if lower:find("ia_player_evade", 1, true)
+                    or lower:find("ia_player_dodge", 1, true)
+                    or lower:find("ia_evade", 1, true)
+                    or lower:find("ia_dodge", 1, true) then
+                    evadeAction = ia
+                    break
+                end
+            end
+        end
+
+        if not evadeAction then return end
+        local keys = sub:QueryKeysMappedToAction(evadeAction)
+        if not keys then return end
+        local function addKeyStruct(k)
+            if not k then return end
+            local kn = nil
+            pcall(function()
+                local raw = k.KeyName
+                if type(raw) == "table" and raw.ToString then raw = raw:ToString() end
+                kn = tostring(raw or "")
+            end)
+            if kn and kn ~= "" and kn ~= "None" and not seen[kn] then
+                seen[kn] = true
+                table.insert(resolved, kn)
+            end
+        end
+        if type(keys) == "table" and type(keys.ForEach) == "function" then
+            keys:ForEach(function(_, elem)
+                local k = nil
+                pcall(function() k = elem:get() end)
+                addKeyStruct(k or elem)
+            end)
+        elseif type(keys) == "table" then
+            for _, elem in ipairs(keys) do
+                addKeyStruct(elem)
+            end
+        end
+    end)
+
+    local resultSpec = #resolved > 0 and table.concat(resolved, ",") or DEFAULT_DODGE_FALLBACK
+    if state then
+        state._CachedDodgeKeys = resultSpec
+        state._CachedDodgeKeysAt = now
+    end
+    return resultSpec
+end
+
+-- Check if any key in a comma-separated key spec (e.g. "AUTO", "LeftControl,GP_B") is currently held.
+function AirMobility.IsKeyDown(pc, keySpec)
+    if not IsValidUObject(pc) or not keySpec or keySpec == "" then
         return false
     end
-    local trimmed = tostring(keyName):gsub("^%s*(.-)%s*$", "%1")
-    if trimmed == "" then return false end
-    local ok, down = pcall(function()
-        return pc:IsInputKeyDown({ KeyName = FName(trimmed) })
+    for token in tostring(keySpec):gmatch("[^,]+") do
+        local keyName = NormalizeSingleKey(token)
+        if keyName then
+            local ok, down = pcall(function()
+                return pc:IsInputKeyDown({ KeyName = FName(keyName) })
+            end)
+            if ok and down == true then
+                return true
+            end
+        end
+    end
+    return false
+end
+
+-- Returns true if the pawn is currently airborne (CharacterMovement:IsFalling() or MovementMode == 3).
+function AirMobility.IsAirborne(pawn)
+    if not IsValidUObject(pawn) then return false end
+    local airborne = false
+    pcall(function()
+        local mc = pawn.CharacterMovement
+        if not IsValidUObject(mc) then return end
+        if HasUFunc(mc, "IsFalling") then
+            airborne = mc:IsFalling() == true
+        elseif mc.MovementMode ~= nil then
+            airborne = tonumber(mc.MovementMode) == 3
+        end
     end)
-    return ok and down == true
+    return airborne
 end
 
 -- Resolve horizontal unit forward vector (dirX, dirY) from camera/controller yaw,
@@ -205,6 +321,88 @@ function AirMobility.TriggerAirSurge(now, config, state, pc, pawn, debugLogFn)
     return true
 end
 
+-- Rotate a horizontal unit vector (fx, fy) by cardinal direction relative to facing.
+local function RotateHorizontalByCard(fx, fy, dirName)
+    local d = tostring(dirName or "forward"):lower()
+    if d == "back" or d == "backward" then
+        return -fx, -fy
+    elseif d == "right" then
+        -- Unreal left-handed Z-up: +90 deg yaw rotates +X to +Y (right)
+        return -fy, fx
+    elseif d == "left" then
+        return fy, -fx
+    end
+    return fx, fy
+end
+
+-- Execute a timeline "surge" cue inside any custom spell (e.g. AirSurgeDirectional).
+-- Supports directional input ("input") or fixed cardinal ("forward"|"back"|"left"|"right"),
+-- LaunchCharacter impulse, and optional temporary GravityScale suspension.
+function AirMobility.ExecuteSurgeCue(now, params, state, pc, pawn, debugLogFn)
+    if not state or not IsValidUObject(pawn) then return false end
+    params = params or {}
+
+    if params.airOnly == true and not AirMobility.IsAirborne(pawn) then
+        return false
+    end
+
+    local speed = Clamp(tonumber(params.speed) or 1400.0, 100.0, 5000.0)
+    local liftZ = Clamp(tonumber(params.liftZ) or 0.0, -1500.0, 2000.0)
+    local duration = Clamp(tonumber(params.dur) or tonumber(params.duration) or 0.25, 0.0, 2.0)
+    local gravScale = params.gravityScale ~= nil and Clamp(tonumber(params.gravityScale) or 0.0, 0.0, 5.0) or 0.0
+
+    local fx, fy = AirMobility.ResolveForwardVector(pc, pawn)
+    local dirSpec = tostring(params.direction or "input"):lower()
+    local resolvedCard = dirSpec
+    if dirSpec == "input" or dirSpec == "directional" then
+        resolvedCard = DirectionResolver.Resolve(pawn, pc, "forward")
+    end
+    local dirX, dirY = RotateHorizontalByCard(fx, fy, resolvedCard)
+
+    local vel = { X = dirX * speed, Y = dirY * speed, Z = liftZ }
+    local launched = false
+    if HasUFunc(pawn, "LaunchCharacter") then
+        launched = pcall(function()
+            pawn:LaunchCharacter(vel, true, true)
+        end)
+    end
+    if not launched then
+        pcall(function()
+            local mc = pawn.CharacterMovement
+            if IsValidUObject(mc) and HasUFunc(mc, "AddImpulse") then
+                mc:AddImpulse(vel, true)
+                launched = true
+            end
+        end)
+    end
+    if not launched then
+        return false
+    end
+
+    if duration > 0 then
+        pcall(function()
+            local mc = pawn.CharacterMovement
+            if IsValidUObject(mc) then
+                if not state._AirSurgeGravityActive or state._AirSurgePawn ~= pawn then
+                    state._OrigGravityScale = tonumber(mc.GravityScale) or 1.0
+                    state._AirSurgePawn = pawn
+                end
+                mc.GravityScale = gravScale
+                state._AirSurgeGravityActive = true
+                state._AirSurgeActiveUntil = now + duration
+            end
+        end)
+    end
+
+    if debugLogFn then
+        debugLogFn(string.format(
+            "SurgeCue executed: card=%s dir=(%.2f, %.2f) speed=%.0f liftZ=%.0f grav=%.2f dur=%.2fs",
+            tostring(resolvedCard), dirX, dirY, speed, liftZ, gravScale, duration
+        ))
+    end
+    return true
+end
+
 -- Maintain or finish an active air surge's zero-gravity window.
 function AirMobility.UpdateActiveSurge(now, state, pawn)
     if not state or not state._AirSurgeGravityActive then return false end
@@ -243,12 +441,17 @@ function AirMobility.Tick(now, config, state, pc, pawn, debugLogFn)
         return false
     end
 
-    local keyName = tostring(config.AirSurgeKey or "B")
-    local keyDown = AirMobility.IsKeyDown(pc, keyName)
+    local rawKeySpec = tostring(config.AirSurgeKey or "AUTO"):gsub("^%s*(.-)%s*$", "%1")
+    local keySpec = (rawKeySpec == "" or rawKeySpec:upper() == "AUTO")
+        and AirMobility.ResolveDodgeKeys(state, now)
+        or rawKeySpec
+    local keyDown = AirMobility.IsKeyDown(pc, keySpec)
     local fired = false
     if keyDown and not state._AirSurgeKeyHeld then
         state._AirSurgeKeyHeld = true
-        fired = AirMobility.TriggerAirSurge(now, config, state, pc, pawn, debugLogFn)
+        if config.AirSurgeAirOnly == false or AirMobility.IsAirborne(pawn) then
+            fired = AirMobility.TriggerAirSurge(now, config, state, pc, pawn, debugLogFn)
+        end
     elseif not keyDown and state._AirSurgeKeyHeld then
         state._AirSurgeKeyHeld = false
     end

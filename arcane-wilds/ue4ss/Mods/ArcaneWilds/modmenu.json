@@ -383,15 +383,22 @@
       "key": "EnableAirSurge",
       "type": "toggle",
       "label": "Enable Forward Air Surge Hotkey",
-      "description": "Press the Air Surge key (default: B) to surge forward horizontally without losing height using LaunchCharacter + brief zero-gravity suspension.",
+      "description": "Press the Air Surge key (default: B / Gamepad B) while airborne to surge forward horizontally without losing height using LaunchCharacter + brief zero-gravity suspension.",
+      "default": true
+    },
+    {
+      "key": "AirSurgeAirOnly",
+      "type": "toggle",
+      "label": "Air Surge Only While Airborne",
+      "description": "When ON, Air Surge only triggers while in the air so Gamepad B still performs normal dodge/roll on the ground.",
       "default": true
     },
     {
       "key": "AirSurgeKey",
       "type": "text",
       "label": "Air Surge Hotkey",
-      "description": "Unreal key name for forward air surge (e.g. B, V, LeftShift, Gamepad_FaceButton_Right).",
-      "default": "B"
+      "description": "Set to AUTO to automatically use your bound Dodge/Evade key(s) on PC & Gamepad, or enter custom comma-separated key names (e.g. LeftControl,GP_B).",
+      "default": "AUTO"
     },
     {
       "key": "AirSurgeSpeed",

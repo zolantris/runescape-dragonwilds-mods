@@ -4,12 +4,19 @@ local T = require("test_harness")
 local Mock = require("ue4ss_mock")
 local AirMobility = require("air_mobility")
 local ConfigManager = require("config_manager")
+local TimelineParser = require("timeline_parser")
 
 local function MakePawnAndPC(opts)
     opts = opts or {}
-    local mc = Mock.MakeUObject("CharacterMovementComponent /Game/Test.CharMove", {
+    local mcFields = {
         GravityScale = opts.gravityScale or 1.5,
-    })
+        MovementMode = opts.movementMode or (opts.isFalling == false and 1 or 3),
+    }
+    if opts.useMovementModeOnly ~= true then
+        local falling = (opts.isFalling ~= false)
+        mcFields.IsFalling = function() return falling end
+    end
+    local mc = Mock.MakeUObject("CharacterMovementComponent /Game/Test.CharMove", mcFields)
     local launchCalls = {}
     local impulseCalls = {}
     if opts.useImpulseFallback then
@@ -217,15 +224,153 @@ T.Suite("AirMobility - Forward Direction & Air Surge", function()
         T.AssertFalse(state._AirSurgeKeyHeld)
     end)
 
+    T.Test("Tick supports GP_B alias and respects AirSurgeAirOnly (grounded vs airborne)", function()
+        Mock.Reset()
+        local pawnGround, pcGround, _, launchesGround, _, keysGround = MakePawnAndPC({
+            controlYaw = 0,
+            isFalling = false,
+            keysDown = { Gamepad_FaceButton_Right = true },
+        })
+        local stateGround = {}
+        local cfg = {
+            EnableAirSurge = true,
+            AirSurgeAirOnly = true,
+            AirSurgeKey = "B,GP_B",
+            AirSurgeSpeed = 1400.0,
+            AirSurgeDuration = 0.25,
+            AirSurgeCooldown = 0.35,
+            AirSurgeUpwardBoost = 0.0,
+        }
+
+        -- Grounded with AirSurgeAirOnly=true -> does NOT fire (preserves normal dodge/roll)
+        T.AssertFalse(AirMobility.Tick(1.0, cfg, stateGround, pcGround, pawnGround))
+        T.AssertEq(#launchesGround, 0)
+
+        -- Airborne via MovementMode=3 fallback + GP_B -> fires repeatedly on each press
+        local pawnAir, pcAir, _, launchesAir, _, keysAir = MakePawnAndPC({
+            controlYaw = 0,
+            useMovementModeOnly = true,
+            movementMode = 3,
+            keysDown = { Gamepad_FaceButton_Right = true },
+        })
+        local stateAir = {}
+        T.AssertTrue(AirMobility.Tick(1.0, cfg, stateAir, pcAir, pawnAir))
+        T.AssertEq(#launchesAir, 1)
+
+        keysAir.Gamepad_FaceButton_Right = false
+        AirMobility.Tick(1.4, cfg, stateAir, pcAir, pawnAir)
+        keysAir.Gamepad_FaceButton_Right = true
+        T.AssertTrue(AirMobility.Tick(1.5, cfg, stateAir, pcAir, pawnAir))
+        T.AssertEq(#launchesAir, 2)
+    end)
+
+    T.Test("ResolveDodgeKeys queries EnhancedInputLocalPlayerSubsystem for Evade keys and falls back to LeftControl,GP_B", function()
+        Mock.Reset()
+        local stateFallback = {}
+        T.AssertEq(AirMobility.ResolveDodgeKeys(stateFallback, 1.0), "LeftControl,GP_B")
+
+        -- Register a mocked Evade InputAction + EnhancedInputLocalPlayerSubsystem with custom bindings
+        Mock.Reset()
+        local evadeIA = Mock.MakeUObject("InputAction /Game/Gameplay/Inputs/Actions/Basic/IA_Player_Evade.IA_Player_Evade")
+        local sub = Mock.MakeUObject("EnhancedInputLocalPlayerSubsystem /Game/Test.EISub", {
+            QueryKeysMappedToAction = function(_, ia)
+                if ia == evadeIA then
+                    return {
+                        { KeyName = FName("LeftAlt") },
+                        { KeyName = FName("Gamepad_FaceButton_Right") },
+                    }
+                end
+                return {}
+            end,
+        })
+        Mock.RegisterClassInstance("InputAction", evadeIA)
+        Mock.RegisterClassInstance("EnhancedInputLocalPlayerSubsystem", sub)
+
+        local state = {}
+        local spec = AirMobility.ResolveDodgeKeys(state, 10.0)
+        T.AssertEq(spec, "LeftAlt,Gamepad_FaceButton_Right")
+
+        -- AUTO key in Tick triggers on the dynamically resolved dodge key (LeftAlt)
+        local pawn, pc, _, launches = MakePawnAndPC({
+            controlYaw = 0,
+            isFalling = true,
+            keysDown = { LeftAlt = true },
+        })
+        local cfg = { EnableAirSurge = true, AirSurgeAirOnly = true, AirSurgeKey = "AUTO", AirSurgeSpeed = 1400, AirSurgeDuration = 0.25, AirSurgeCooldown = 0.35 }
+        T.AssertTrue(AirMobility.Tick(10.5, cfg, state, pc, pawn))
+        T.AssertEq(#launches, 1)
+    end)
+
     T.Test("ConfigManager defaults include air mobility keys", function()
         local cfg = ConfigManager.CreateDefaultConfig()
         T.AssertTrue(cfg.EnableMultiJump)
         T.AssertEq(cfg.AirJumpMaxCount, 5)
         T.AssertTrue(cfg.EnableAirSurge)
-        T.AssertEq(cfg.AirSurgeKey, "B")
+        T.AssertTrue(cfg.AirSurgeAirOnly)
+        T.AssertEq(cfg.AirSurgeKey, "AUTO")
         T.AssertNear(cfg.AirSurgeSpeed, 1400.0, 1e-6)
         T.AssertNear(cfg.AirSurgeDuration, 0.25, 1e-6)
         T.AssertNear(cfg.AirSurgeCooldown, 0.35, 1e-6)
         T.AssertNear(cfg.AirSurgeUpwardBoost, 0.0, 1e-6)
+    end)
+end)
+
+T.Suite("AirMobility - Timeline Surge Cue", function()
+    T.Test("TimelineParser parses JSON surge cue fields", function()
+        local cue, err = TimelineParser.ParseJsonCue({
+            type = "surge",
+            at = "@0.00",
+            speed = 1600,
+            duration = 0.3,
+            liftZ = 50,
+            gravityScale = 0.0,
+            direction = "input",
+            airOnly = true,
+        })
+        T.AssertNil(err)
+        T.AssertNotNil(cue)
+        T.AssertEq(cue.type, "surge")
+        T.AssertNear(cue.params.speed, 1600, 1e-6)
+        T.AssertNear(cue.params.dur, 0.3, 1e-6)
+        T.AssertNear(cue.params.liftZ, 50, 1e-6)
+        T.AssertNear(cue.params.gravityScale, 0.0, 1e-6)
+        T.AssertEq(cue.params.direction, "input")
+        T.AssertTrue(cue.params.airOnly)
+    end)
+
+    T.Test("ExecuteSurgeCue launches in requested cardinal direction, respects airOnly, and suspends/restores gravity", function()
+        Mock.Reset()
+        local pawn, pc, mc, launches = MakePawnAndPC({ controlYaw = 0, gravityScale = 1.5, isFalling = true })
+        local state = {}
+
+        -- Right (+Y when yaw=0)
+        T.AssertTrue(AirMobility.ExecuteSurgeCue(10.0, {
+            speed = 1500,
+            liftZ = 0,
+            dur = 0.25,
+            gravityScale = 0.0,
+            direction = "right",
+            airOnly = true,
+        }, state, pc, pawn))
+        T.AssertEq(#launches, 1)
+        T.AssertNear(launches[1].vel.X, 0.0, 1e-3)
+        T.AssertNear(launches[1].vel.Y, 1500.0, 1e-3)
+        T.AssertNear(launches[1].vel.Z, 0.0, 1e-3)
+        T.AssertNear(mc.GravityScale, 0.0, 1e-6)
+
+        -- Left (-Y when yaw=0) and Back (-X when yaw=0)
+        T.AssertTrue(AirMobility.ExecuteSurgeCue(10.1, { speed = 1000, direction = "left", dur = 0 }, state, pc, pawn))
+        T.AssertNear(launches[2].vel.Y, -1000.0, 1e-3)
+        T.AssertTrue(AirMobility.ExecuteSurgeCue(10.2, { speed = 1000, direction = "back", dur = 0 }, state, pc, pawn))
+        T.AssertNear(launches[3].vel.X, -1000.0, 1e-3)
+
+        -- Restore gravity after duration
+        T.AssertTrue(AirMobility.UpdateActiveSurge(10.3, state, pawn))
+        T.AssertNear(mc.GravityScale, 1.5, 1e-6)
+
+        -- Grounded with airOnly=true -> does not fire
+        local pawnGround, pcGround, _, launchesGround = MakePawnAndPC({ controlYaw = 0, isFalling = false })
+        T.AssertFalse(AirMobility.ExecuteSurgeCue(11.0, { speed = 1400, airOnly = true }, {}, pcGround, pawnGround))
+        T.AssertEq(#launchesGround, 0)
     end)
 end)
