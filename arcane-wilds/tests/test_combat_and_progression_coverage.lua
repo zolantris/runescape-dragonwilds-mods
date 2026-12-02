@@ -1730,4 +1730,118 @@ T.Suite("combat_engine coverage", function()
             T.AssertNear(multOptOut, 1.0, 0.001)
         end)
     end)
+
+    T.Test("SpellScanner.ApplySpellDamageMultiplier snapshots original DamageAmount, never compounds, and logs orig vs scaled", function()
+        Mock.Reset()
+        SpellScanner.ClearSnapshots()
+
+        local dmgMod = Mock.MakeUObject("SpellModule_Damage /Game/DA_Water_01.DA_Water_01:SpellModule_Damage_0", {
+            DamageAmount = 10.0
+        })
+        local trigMod = Mock.MakeUObject("SpellModule_DamageTrigger /Game/DA_Water_01.DA_Water_01:SpellModule_DamageTrigger_0", {
+            DamageAmount = 99.0
+        })
+        local spellObj = Mock.MakeUObject("DominionSpellData /Game/DA_Water_01.DA_Water_01", {
+            Modules = {
+                Modules = {
+                    ForEach = function(_, cb)
+                        cb(1, { get = function() return { Module = dmgMod } end })
+                        cb(2, { get = function() return { Module = trigMod } end })
+                    end
+                }
+            }
+        })
+
+        local logs = {}
+        local logFn = function(m) table.insert(logs, m) end
+        local brk = { staffMult = 1.6, skillMult = 1.25, attrMult = 1.0, mode = "full" }
+
+        -- First cast at 2.0x -> 10.0 -> 20.0 (DamageTrigger untouched)
+        local n1, res1 = SpellScanner.ApplySpellDamageMultiplier(spellObj, 2.0, logFn, brk)
+        T.AssertEq(n1, 1)
+        T.AssertNear(dmgMod.DamageAmount, 20.0, 0.001)
+        T.AssertNear(trigMod.DamageAmount, 99.0, 0.001)
+        T.AssertEq(#res1, 1)
+        T.AssertNear(res1[1].orig, 10.0, 0.001)
+        T.AssertNear(res1[1].scaled, 20.0, 0.001)
+        T.AssertContains(logs[#logs], "orig=10.00 -> scaled=20.00 (mult=2.00x)")
+
+        -- Repeated cast at 2.0x must NOT compound to 40.0; stays 20.0
+        local n2 = SpellScanner.ApplySpellDamageMultiplier(spellObj, 2.0, logFn, brk)
+        T.AssertEq(n2, 1)
+        T.AssertNear(dmgMod.DamageAmount, 20.0, 0.001)
+
+        -- Restoring at 1.0x returns exact original 10.0
+        local n3 = SpellScanner.ApplySpellDamageMultiplier(spellObj, 1.0, logFn, brk)
+        T.AssertEq(n3, 1)
+        T.AssertNear(dmgMod.DamageAmount, 10.0, 0.001)
+    end)
+
+    T.Test("CombatEngine.TriggerSpellEntryForPlayer applies ComputeDamageMultiplier to SpellData before firing", function()
+        Mock.Reset()
+        SpellScanner.ClearSnapshots()
+        ProgressionScaling.ClearCache()
+
+        WithUserdataMocks(function()
+            local firedDamageAtTrigger = nil
+            local dmgMod = Mock.MakeUObject("SpellModule_Damage /Game/DA_Spell_Primary_Water_01.DA_Spell_Primary_Water_01:SpellModule_Damage_0", {
+                DamageAmount = 10.0
+            })
+            local spellObj = Mock.MakeUObject("DominionSpellData /Game/DA_Spell_Primary_Water_01.DA_Spell_Primary_Water_01", {
+                Modules = {
+                    Modules = {
+                        ForEach = function(_, cb)
+                            cb(1, { get = function() return { Module = dmgMod } end })
+                        end
+                    }
+                }
+            })
+            local bpLib = Mock.MakeUObject("BPLib", {
+                TriggerModularAbilityForPlayer = function(_, _, sp)
+                    firedDamageAtTrigger = dmgMod.DamageAmount
+                end
+            })
+            Mock.RegisterPath("/Script/Dominion.Default__DominionRuntimeBlueprintLibrary", bpLib)
+
+            local staffData = MakeUObj("HeldEquipmentData /Game/ITEM_Staff_T3.ITEM_Staff_T3", {
+                AmmoType = 5,
+                Tier = 3,
+                DamageMultiplier = 1.0,
+                AdditionalDamageMultiplier = 0.0
+            })
+            local equipComp = MakeUObj("PlayerEquipmentComponent /Game/Eq.Eq", {
+                GetHeldEquipmentDataRight = function() return staffData end
+            })
+            local pawn = MakeUObj("DominionPlayerCharacter /Game/Pawn.Pawn", {
+                GetPlayerEquipmentComponent = function() return equipComp end
+            })
+
+            local logs = {}
+            local state = MakeState()
+            local cfg = {
+                EnableStaffDamageScaling = true,
+                StaffBaselineTier = 1,
+                StaffTierStep = 0.30,
+                ConsumeRunesOnSwappedCasts = false
+            }
+            local entry = {
+                shortName = "DA_Spell_Primary_Water_01",
+                categoryTag = "Water",
+                spellObj = spellObj
+            }
+
+            local ok = CombatEngine.TriggerSpellEntryForPlayer(cfg, state, pawn, entry, function(m) table.insert(logs, m) end, nil)
+            T.AssertTrue(ok)
+            -- Tier 3 with baseline 1 & step 0.30 => 1.60x => 10.0 * 1.60 = 16.0 at trigger time
+            T.AssertNear(firedDamageAtTrigger, 16.0, 0.001)
+            local sawDmgLog = false
+            for _, line in ipairs(logs) do
+                if line:find("SpellDamage [DA_Spell_Primary_Water_01]", 1, true) and line:find("orig=10.00 -> scaled=16.00", 1, true) then
+                    sawDmgLog = true
+                    break
+                end
+            end
+            T.AssertTrue(sawDmgLog, "expected SpellDamage orig->scaled debug log")
+        end)
+    end)
 end)

@@ -415,7 +415,8 @@ end
 
 -- Resolve the effective target for a QuickCast binding, applying optional progression upgrades.
 -- Returns: effectiveTarget (string), isCombo (bool), upgradedFrom (string or nil), upgradeTier (table or nil)
-function ProgressionScaling.ResolveQuickCastTarget(config, pc, pawn, state, binding, resolveQuickCastFn, parseMacroFn, resolveStepFn)
+function ProgressionScaling.ResolveQuickCastTarget(config, pc, pawn, state, binding, resolveQuickCastFn, parseMacroFn,
+                                                   resolveStepFn)
     local baseTarget = Trim(binding and binding.target or "")
     local baseIsCombo = (binding and binding.isCombo == true)
         or (baseTarget:find("@", 1, true) ~= nil)
@@ -458,7 +459,8 @@ function ProgressionScaling.ResolveQuickCastTarget(config, pc, pawn, state, bind
                         if tIsCombo and parseMacroFn then
                             local parsed = parseMacroFn(tTarget)
                             if parsed and parsed[1] then
-                                local ok = ProgressionScaling.CheckMacroUnlocked(config, pc, pawn, state, parsed[1], resolveStepFn)
+                                local ok = ProgressionScaling.CheckMacroUnlocked(config, pc, pawn, state, parsed[1],
+                                    resolveStepFn)
                                 if not ok then
                                     unlocked = false
                                 end
@@ -765,8 +767,11 @@ function ProgressionScaling.GetEquippedStaffStats(pc, pawn)
     local loadout = nil
     if IsValidUObj(ctrl) then
         pcall(function()
-            if HasUFunc(ctrl, "GetLoadout") then loadout = ctrl:GetLoadout()
-            else loadout = ctrl.LoadoutComponent end
+            if HasUFunc(ctrl, "GetLoadout") then
+                loadout = ctrl:GetLoadout()
+            else
+                loadout = ctrl.LoadoutComponent
+            end
         end)
     end
 
@@ -980,7 +985,8 @@ function ProgressionScaling.ComputeDamageMultiplier(config, pc, pawn, entry, hit
         local masterworkBonus = tonumber(config and config.StaffMasterworkBonus) or 0.15
 
         -- Effective weapon multiplier from UHeldEquipmentData
-        local rawWeaponMult = math.max(0.25, (staffStats.damageMultiplier or 1.0) + (staffStats.additionalDamageMultiplier or 0.0))
+        local rawWeaponMult = math.max(0.25,
+            (staffStats.damageMultiplier or 1.0) + (staffStats.additionalDamageMultiplier or 0.0))
         breakdown.weaponMult = rawWeaponMult
 
         -- Effective tier scaling (1.0x at baselineTier, +tierStep per tier above; scales by gear power level if unarmed/quick-casting)
@@ -1028,7 +1034,8 @@ function ProgressionScaling.ComputeDamageMultiplier(config, pc, pawn, entry, hit
     end
 
     if wantsMagic then
-        local magicLevel, skillComp, magicSkillData = ProgressionScaling.GetPlayerSkillLevel(ctrl, pawn, "Magic", staffStats.heldData)
+        local magicLevel, skillComp, magicSkillData = ProgressionScaling.GetPlayerSkillLevel(ctrl, pawn, "Magic",
+            staffStats.heldData)
         breakdown.magicLevel = magicLevel
 
         -- Native USkillComponent::CalculateDamageModifier(MagicSkillData)
@@ -1057,7 +1064,7 @@ function ProgressionScaling.ComputeDamageMultiplier(config, pc, pawn, entry, hit
             end
         end)
 
-           local attrMult = 1.0
+        local attrMult = 1.0
 
         -- Keep diagnostic values outside the conditional so they remain available
         -- to the probe even when the attribute component or individual attributes
@@ -1118,8 +1125,6 @@ function ProgressionScaling.ComputeDamageMultiplier(config, pc, pawn, entry, hit
         breakdown.staffAttr = staffAttr
         breakdown.elemAttr = elemAttr
         breakdown.category = catBase
-        -- Diagnostic only: this function is currently called by LogDebugSummary.
-        logFn = nil -- No logger is passed into ComputeDamageMultiplier.
     end
 
     local finalMult = breakdown.staffMult * breakdown.skillMult * breakdown.attrMult
@@ -1156,7 +1161,8 @@ function ProgressionScaling.LogDebugSummary(config, state, pc, pawn, logFn)
         tostring(magicLv or "Unavailable"), tostring(rawSkillDmgMod),
         tostring(config.EnforceSpellLevelRequirements ~= false),
         tostring(config.EnableStaffDamageScaling ~= false)))
-    logFn(string.format("  Equipped Staff: %s (MagicWeapon=%s, Wand=%s, Tier=%d, BasePower=%d, DmgMult=%.2f, AddMult=%.2f, Masterwork=%s, EquipPower=%.1f)",
+    logFn(string.format(
+        "  Equipped Staff: %s (MagicWeapon=%s, Wand=%s, Tier=%d, BasePower=%d, DmgMult=%.2f, AddMult=%.2f, Masterwork=%s, EquipPower=%.1f)",
         tostring(staff.weaponName), tostring(staff.hasMagicWeapon), tostring(staff.isWand),
         tonumber(staff.tier) or 0, tonumber(staff.basePowerLevel) or 0,
         tonumber(staff.damageMultiplier) or 1.0, tonumber(staff.additionalDamageMultiplier) or 0.0,
@@ -1174,16 +1180,18 @@ function ProgressionScaling.LogDebugSummary(config, state, pc, pawn, logFn)
             local ok, lockInfo = ProgressionScaling.CheckSpellUnlocked(config, ctrl, pawn, entry)
             local mult, brk = ProgressionScaling.ComputeDamageMultiplier(config, ctrl, pawn, entry, nil)
             logFn(string.format(
-    "    [AttributeProbe] Magic=%s AllCombat=%s Staff=%s Element=%s Category=%s",
-    tostring(brk.magicAttr),
-    tostring(brk.allCombatAttr),
-    tostring(brk.staffAttr),
-    tostring(brk.elemAttr),
-    tostring(brk.category)
-))
+                "    [AttributeProbe] Magic=%s AllCombat=%s Staff=%s Element=%s Category=%s",
+                tostring(brk.magicAttr),
+                tostring(brk.allCombatAttr),
+                tostring(brk.staffAttr),
+                tostring(brk.elemAttr),
+                tostring(brk.category)
+            ))
             local reqLv, reqSkill = ProgressionScaling.GetSpellRequirement(config, entry)
-            local statusStr = ok and "UNLOCKED" or ("LOCKED (" .. tostring(lockInfo and lockInfo.reason or "locked") .. ")")
-            logFn(string.format("  CustomSpell [%s]: %s | Req=%s:%d | Scale=%s (final=%.2fx: staff=%.2fx[T%d*%.2f] * skill=%.2fx * attr=%.2fx)",
+            local statusStr = ok and "UNLOCKED" or
+                ("LOCKED (" .. tostring(lockInfo and lockInfo.reason or "locked") .. ")")
+            logFn(string.format(
+                "  CustomSpell [%s]: %s | Req=%s:%d | Scale=%s (final=%.2fx: staff=%.2fx[T%d*%.2f] * skill=%.2fx * attr=%.2fx)",
                 tostring(entry.shortName), statusStr, tostring(reqSkill), tonumber(reqLv) or 0,
                 tostring(brk.mode), mult, brk.staffMult, brk.tier, brk.weaponMult, brk.skillMult, brk.attrMult))
         end

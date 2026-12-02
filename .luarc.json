@@ -1,0 +1,25 @@
+{
+    "runtime": {
+        "version": "Lua 5.4"
+    },
+    "diagnostics": {
+        "globals": [
+            "FindFirstOf",
+            "FindAllOf",
+            "StaticFindObject",
+            "RegisterHook",
+            "ExecuteInGameThread",
+            "FName",
+            "FText",
+            "UEHelpers"
+        ]
+    },
+    "workspace": {
+        "library": [
+            "../shared/types"
+        ],
+        "maxPreload": 50000,
+        "preloadFileSize": 5000,
+        "checkThirdParty": false
+    }
+}
