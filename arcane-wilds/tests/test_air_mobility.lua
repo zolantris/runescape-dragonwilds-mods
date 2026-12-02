@@ -724,3 +724,90 @@ T.Suite("AirMobility - Timeline Surge Cue", function()
         T.AssertNear(mc.GravityScale, 1.5, 1e-6)
     end)
 end)
+
+T.Suite("AirMobility - Verbose Diagnostic Probe", function()
+    T.Test("probe is fully skipped (no reads, no logs) when verbose logging is off", function()
+        Mock.Reset()
+        local pawn = MakePawnAndPC({ isFalling = true })
+        local state = { _AirSurgeGravityActive = true, _HoldSurgeActive = true }
+        local logs = {}
+        local reads = 0
+        local origRead = AirMobility.ReadProbe
+        AirMobility.ReadProbe = function(...) reads = reads + 1; return origRead(...) end
+        local ok, err = pcall(function()
+            T.AssertFalse(AirMobility.TickProbe(1.0, { DebugMode = false }, state, pawn, function(m) table.insert(logs, m) end))
+            T.AssertFalse(AirMobility.TickProbe(1.0, {}, state, pawn, function(m) table.insert(logs, m) end))
+            T.AssertEq(reads, 0)
+            T.AssertEq(#logs, 0)
+            T.AssertNil(state._LastProbeAt)
+        end)
+        AirMobility.ReadProbe = origRead
+        if not ok then error(err) end
+    end)
+
+    T.Test("probe logs real engine values vs requested values, rate-limited, only while active (+grace)", function()
+        Mock.Reset()
+        local pawn, _, mc = MakePawnAndPC({ gravityScale = 1.85, isFalling = true, movementMode = 3 })
+        mc.Velocity = { X = 600, Y = 0, Z = -250 }
+        mc.MaxWalkSpeed = 450
+        mc.MovementSpeedMultiplier = 1.0
+        pawn.K2_GetActorLocation = function() return { X = 0, Y = 0, Z = 1234 } end
+        pawn.JumpCurrentCount = 2
+
+        local state = {
+            _AirSurgeGravityActive = true,
+            _HoldSurgeActive = true,
+            _AirSurgeTargetGrav = 0.0,
+            _AirSurgeVel = { X = 3200, Y = 0, Z = 0 },
+        }
+        local cfg = { DebugMode = true }
+        local logs = {}
+        local logFn = function(m) table.insert(logs, m) end
+
+        T.AssertTrue(AirMobility.TickProbe(10.0, cfg, state, pawn, logFn))
+        T.AssertEq(#logs, 1)
+        T.AssertContains(logs[1], "[AirProbe]")
+        T.AssertContains(logs[1], "mode=3")
+        T.AssertContains(logs[1], "grav=1.85(want 0.00)")          -- engine overwrote our 0.0
+        T.AssertContains(logs[1], "horizSpd=600.0(want 3200.0)")   -- engine speed vs requested speed
+        T.AssertContains(logs[1], "Z=1234.0")
+        T.AssertContains(logs[1], "jumps=2")
+        T.AssertContains(logs[1], "montage=nil")
+        T.AssertContains(logs[1], "hold=true")
+
+        -- Rate limit: 0.5s
+        T.AssertFalse(AirMobility.TickProbe(10.3, cfg, state, pawn, logFn))
+        T.AssertTrue(AirMobility.TickProbe(10.5, cfg, state, pawn, logFn))
+        T.AssertEq(#logs, 2)
+
+        -- Surge ends: keep sampling for the 1.0s grace window (captures the landing), then stop
+        state._AirSurgeGravityActive = false
+        state._HoldSurgeActive = false
+        T.AssertTrue(AirMobility.TickProbe(11.0, cfg, state, pawn, logFn))
+        T.AssertFalse(AirMobility.TickProbe(11.6, cfg, state, pawn, logFn))
+        T.AssertEq(#logs, 3)
+
+        -- Never active at all -> never samples
+        local idle = {}
+        T.AssertFalse(AirMobility.TickProbe(50.0, cfg, idle, pawn, logFn))
+        T.AssertEq(#logs, 3)
+    end)
+
+    T.Test("probe reports the playing montage and tolerates missing engine fields", function()
+        Mock.Reset()
+        local pawn = MakePawnAndPC({ isFalling = true })
+        local montage = Mock.MakeUObject("AnimMontage /Game/Art/Animation/PlayerM/AM_PlayerM_AirDash.AM_PlayerM_AirDash")
+        pawn.Mesh = Mock.MakeUObject("SkeletalMeshComponent /Game/Test.Mesh", {
+            GetAnimInstance = function()
+                return Mock.MakeUObject("AnimInstance /Game/Test.AnimInst", {
+                    GetCurrentActiveMontage = function() return montage end,
+                })
+            end,
+        })
+        local snap = AirMobility.ReadProbe({ _AirSurgeGravityActive = true }, pawn)
+        T.AssertContains(tostring(snap.montage), "AM_PlayerM_AirDash")
+
+        -- FormatProbe must not throw on an all-nil snapshot (e.g. world still loading)
+        T.AssertContains(AirMobility.FormatProbe({}), "mode=nil")
+    end)
+end)

@@ -267,6 +267,10 @@ function AirMobility.ResetFallHeight(pawn)
         end
     end
 
+    local mc = nil
+    pcall(function() mc = pawn.CharacterMovement end)
+    tryResetObj(mc)
+
     local fallComp = nil
     pcall(function() fallComp = pawn.FallDamageComponent end)
     if not IsValidUObject(fallComp) then pcall(function() fallComp = pawn.BP_Components_FallDamage end) end
@@ -316,6 +320,9 @@ local function RestoreGravity(state, pawn)
                 if state._OrigMaxWalkSpeed ~= nil then
                     mc.MaxWalkSpeed = state._OrigMaxWalkSpeed
                 end
+                if state._OrigMoveSpeedMult ~= nil then
+                    mc.MovementSpeedMultiplier = state._OrigMoveSpeedMult
+                end
                 if state._OrigMaxAcceleration ~= nil then
                     mc.MaxAcceleration = state._OrigMaxAcceleration
                 end
@@ -336,6 +343,7 @@ local function RestoreGravity(state, pawn)
     state._OrigGravityScale = nil
     state._OrigMaxFlySpeed = nil
     state._OrigMaxWalkSpeed = nil
+    state._OrigMoveSpeedMult = nil
     state._OrigMaxAcceleration = nil
     state._OrigBrakingFlying = nil
     state._AirSurgePawn = nil
@@ -560,13 +568,16 @@ function AirMobility.ExecuteSurgeCue(now, params, state, pc, pawn, debugLogFn)
                     state._OrigGravityScale = tonumber(mc.GravityScale) or 1.0
                     state._OrigMaxFlySpeed = tonumber(mc.MaxFlySpeed) or 600.0
                     state._OrigMaxWalkSpeed = tonumber(mc.MaxWalkSpeed) or 600.0
+                    state._OrigMoveSpeedMult = tonumber(mc.MovementSpeedMultiplier) or 1.0
                     state._OrigMaxAcceleration = tonumber(mc.MaxAcceleration) or 2048.0
                     state._OrigBrakingFlying = tonumber(mc.BrakingDecelerationFlying) or 0.0
                     state._AirSurgePawn = pawn
                 end
+                local baseSpd = math.max(100.0, state._OrigMaxWalkSpeed or 600.0)
                 mc.GravityScale = gravScale
                 mc.MaxFlySpeed = effSpeed
                 mc.MaxWalkSpeed = effSpeed
+                mc.MovementSpeedMultiplier = math.max(1.0, effSpeed / baseSpd)
                 mc.MaxAcceleration = math.max(8000.0, effSpeed * 4.0)
                 mc.BrakingDecelerationFlying = 0.0
                 if HasUFunc(mc, "SetMovementMode") then
@@ -667,8 +678,10 @@ function AirMobility.UpdateActiveSurge(now, state, pawn)
                         local vy = tonumber(state._AirSurgeVel.Y) or 0.0
                         local spd = math.sqrt(vx * vx + vy * vy)
                         if spd > 1e-4 then
+                            local baseSpd = math.max(100.0, state._OrigMaxWalkSpeed or 600.0)
                             mc.MaxFlySpeed = spd
                             mc.MaxWalkSpeed = spd
+                            mc.MovementSpeedMultiplier = math.max(1.0, spd / baseSpd)
                             mc.MaxAcceleration = math.max(8000.0, spd * 4.0)
                             mc.BrakingDecelerationFlying = 0.0
                         end
@@ -863,6 +876,113 @@ function AirMobility.TickHoldSurge(now, config, state, pc, pawn, keyDown, airbor
     return true
 end
 
+-- Verbose-only diagnostic probe. Samples the REAL engine values (what the game actually has, not what we
+-- asked for) while an air surge / hold is active, so we can see who overwrites gravity, speed or montage.
+-- Gated on config.DebugMode: when verbose logging is off nothing is read and nothing is logged.
+local PROBE_INTERVAL_SEC = 0.5
+local PROBE_GRACE_SEC = 1.0
+
+local function ProbeNum(fn)
+    local ok, v = pcall(fn)
+    if ok and v ~= nil then
+        local n = tonumber(v)
+        if n ~= nil then return n end
+    end
+    return nil
+end
+
+function AirMobility.ReadProbe(state, pawn)
+    local snap = {}
+    local mc = nil
+    pcall(function() mc = pawn.CharacterMovement end)
+    if IsValidUObject(mc) then
+        snap.mode = ProbeNum(function() return mc.MovementMode end)
+        snap.gravity = ProbeNum(function() return mc.GravityScale end)
+        snap.maxWalk = ProbeNum(function() return mc.MaxWalkSpeed end)
+        snap.maxFly = ProbeNum(function() return mc.MaxFlySpeed end)
+        snap.speedMult = ProbeNum(function() return mc.MovementSpeedMultiplier end)
+        snap.maxAccel = ProbeNum(function() return mc.MaxAcceleration end)
+        snap.velX = ProbeNum(function() return mc.Velocity.X end)
+        snap.velY = ProbeNum(function() return mc.Velocity.Y end)
+        snap.velZ = ProbeNum(function() return mc.Velocity.Z end)
+    end
+    snap.actorZ = ProbeNum(function() return pawn:K2_GetActorLocation().Z end)
+    snap.jumps = ProbeNum(function() return pawn.JumpCurrentCount end)
+    snap.falling = nil
+    pcall(function()
+        if mc and HasUFunc(mc, "IsFalling") then snap.falling = (mc:IsFalling() == true) end
+    end)
+
+    -- Current montage on the player's anim instance (nil = nothing playing, i.e. our montage was overridden/ended)
+    snap.montage = nil
+    pcall(function()
+        local mesh = pawn.Mesh
+        if IsValidUObject(mesh) and HasUFunc(mesh, "GetAnimInstance") then
+            local ai = mesh:GetAnimInstance()
+            if IsValidUObject(ai) and HasUFunc(ai, "GetCurrentActiveMontage") then
+                local m = ai:GetCurrentActiveMontage()
+                if IsValidUObject(m) then
+                    snap.montage = m:GetFullName()
+                end
+            end
+        end
+    end)
+
+    local stam = StaminaCost.GetStaminaComponent(pawn)
+    snap.stamina = stam and StaminaCost.GetCurrent(stam) or nil
+
+    -- What we asked for, to compare against what the engine reports
+    if state then
+        snap.wantGrav = state._AirSurgeTargetGrav
+        if state._AirSurgeVel then
+            local vx = tonumber(state._AirSurgeVel.X) or 0.0
+            local vy = tonumber(state._AirSurgeVel.Y) or 0.0
+            snap.wantSpeed = math.sqrt(vx * vx + vy * vy)
+        end
+        snap.flags = string.format("grav=%s hold=%s flying=%s lockZ=%s",
+            tostring(state._AirSurgeGravityActive == true), tostring(state._HoldSurgeActive == true),
+            tostring(state._AirSurgeSetFlying == true), tostring(state._AirSurgeLockedZ ~= nil))
+    end
+    return snap
+end
+
+function AirMobility.FormatProbe(snap)
+    local function f(v, fmt)
+        if v == nil then return "nil" end
+        return string.format(fmt or "%.1f", v)
+    end
+    local horiz = nil
+    if snap.velX ~= nil and snap.velY ~= nil then
+        horiz = math.sqrt(snap.velX * snap.velX + snap.velY * snap.velY)
+    end
+    return string.format(
+        "[AirProbe] mode=%s falling=%s grav=%s(want %s) horizSpd=%s(want %s) velZ=%s Z=%s maxWalk=%s maxFly=%s speedMult=%s maxAccel=%s jumps=%s stamina=%s montage=%s | %s",
+        f(snap.mode, "%d"), tostring(snap.falling), f(snap.gravity, "%.2f"), f(snap.wantGrav, "%.2f"),
+        f(horiz), f(snap.wantSpeed), f(snap.velZ), f(snap.actorZ), f(snap.maxWalk), f(snap.maxFly),
+        f(snap.speedMult, "%.2f"), f(snap.maxAccel), f(snap.jumps, "%d"), f(snap.stamina),
+        tostring(snap.montage), tostring(snap.flags or "-"))
+end
+
+-- Returns true if a probe line was logged.
+function AirMobility.TickProbe(now, config, state, pawn, debugLogFn)
+    if not config or config.DebugMode ~= true then return false end
+    if type(debugLogFn) ~= "function" or not state or not IsValidUObject(pawn) then return false end
+
+    local active = state._AirSurgeGravityActive == true or state._HoldSurgeActive == true
+    if active then
+        state._ProbeUntil = now + PROBE_GRACE_SEC
+    elseif (state._ProbeUntil or 0) < now then
+        return false
+    end
+    if (now - (state._LastProbeAt or -999)) < PROBE_INTERVAL_SEC then return false end
+    state._LastProbeAt = now
+
+    local ok, snap = pcall(AirMobility.ReadProbe, state, pawn)
+    if not ok or type(snap) ~= "table" then return false end
+    debugLogFn(AirMobility.FormatProbe(snap))
+    return true
+end
+
 -- Per-tick entry point called from main.lua's 40Hz GameThread loop.
 -- Optional triggerSpellFn(spellName) allows air dodge & hold-surge to cast a customizable Spell Studio spell.
 -- Optional stopAnimFn() cleanly stops any looping air-dash montage when hold-surge ends.
@@ -885,8 +1005,19 @@ function AirMobility.Tick(now, config, state, pc, pawn, debugLogFn, triggerSpell
         end
     end
 
+    AirMobility.TickProbe(now, config, state, pawn, debugLogFn)
+
     if config.EnableAirSurge == false then
         state._AirSurgeKeyHeld = false
+        return false
+    end
+
+    -- Avoid polling EnhancedInputLocalPlayerSubsystem on the ground when AirSurgeAirOnly is true
+    -- (also prevents touching EnhancedInput during initial world-load frames).
+    if config.AirSurgeAirOnly ~= false and not airborne then
+        state._AirSurgeKeyHeld = false
+        state._AirSurgeKeyPressedAt = nil
+        AirMobility.TickHoldSurge(now, config, state, pc, pawn, false, false, triggerSpellFn, stopAnimFn)
         return false
     end
 

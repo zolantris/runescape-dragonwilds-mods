@@ -918,7 +918,12 @@ function ProgressionScaling.ComputeDamageMultiplier(config, pc, pawn, entry, hit
         finalMult = 1.0,
         weaponName = "None",
         tier = 0,
-        magicLevel = nil
+        magicLevel = nil,
+        magicAttr = nil,
+        allCombatAttr = nil,
+        staffAttr = nil,
+        elemAttr = nil,
+        category = nil
     }
 
     if config and config.EnableStaffDamageScaling == false then
@@ -1052,27 +1057,69 @@ function ProgressionScaling.ComputeDamageMultiplier(config, pc, pawn, entry, hit
             end
         end)
 
-        local attrMult = 1.0
-        if IsValidUObj(attrComp) then
-            local magicAttr = ReadFloatAttributeValue(pawn, attrComp, "/Script/Dominion.DamageMultiplierMagicAttribute")
-            if magicAttr then attrMult = attrMult * NormalizeMultiplier(magicAttr, 1.0) end
+           local attrMult = 1.0
 
-            local allCombatAttr = ReadFloatAttributeValue(pawn, attrComp, "/Script/Dominion.DamageMultiplierAllCombatStylesAttribute")
-            if allCombatAttr then attrMult = attrMult * NormalizeMultiplier(allCombatAttr, 1.0) end
+        -- Keep diagnostic values outside the conditional so they remain available
+        -- to the probe even when the attribute component or individual attributes
+        -- cannot be resolved.
+        local magicAttr = nil
+        local allCombatAttr = nil
+        local staffAttr = nil
+        local elemAttr = nil
+
+        local catBase = tostring(
+            (entry and entry.categoryTag)
+            or (def and def.category)
+            or ""
+        ):lower():gsub("_wand$", ""):gsub("_hold$", "")
+
+        if IsValidUObj(attrComp) then
+            magicAttr = ReadFloatAttributeValue(
+                pawn,
+                attrComp,
+                "/Script/Dominion.DamageMultiplierMagicAttribute"
+            )
+            if magicAttr then
+                attrMult = attrMult * NormalizeMultiplier(magicAttr, 1.0)
+            end
+
+            allCombatAttr = ReadFloatAttributeValue(
+                pawn,
+                attrComp,
+                "/Script/Dominion.DamageMultiplierAllCombatStylesAttribute"
+            )
+            if allCombatAttr then
+                attrMult = attrMult * NormalizeMultiplier(allCombatAttr, 1.0)
+            end
 
             if staffStats.hasMagicWeapon and not staffStats.isWand then
-                local staffAttr = ReadFloatAttributeValue(pawn, attrComp, "/Script/Dominion.DamageModifierWeaponTypeStaff")
-                if staffAttr then attrMult = attrMult * NormalizeMultiplier(staffAttr, 1.0) end
+                staffAttr = ReadFloatAttributeValue(
+                    pawn,
+                    attrComp,
+                    "/Script/Dominion.DamageModifierWeaponTypeStaff"
+                )
+                if staffAttr then
+                    attrMult = attrMult * NormalizeMultiplier(staffAttr, 1.0)
+                end
             end
 
-            local catBase = tostring((entry and entry.categoryTag) or (def and def.category) or ""):lower():gsub("_wand$", ""):gsub("_hold$", "")
             local elemPath = ELEMENT_ATTR_CLASS_PATHS[catBase]
             if elemPath then
-                local elemAttr = ReadFloatAttributeValue(pawn, attrComp, elemPath)
-                if elemAttr then attrMult = attrMult * NormalizeMultiplier(elemAttr, 1.0) end
+                elemAttr = ReadFloatAttributeValue(pawn, attrComp, elemPath)
+                if elemAttr then
+                    attrMult = attrMult * NormalizeMultiplier(elemAttr, 1.0)
+                end
             end
         end
+
         breakdown.attrMult = attrMult
+        breakdown.magicAttr = magicAttr
+        breakdown.allCombatAttr = allCombatAttr
+        breakdown.staffAttr = staffAttr
+        breakdown.elemAttr = elemAttr
+        breakdown.category = catBase
+        -- Diagnostic only: this function is currently called by LogDebugSummary.
+        logFn = nil -- No logger is passed into ComputeDamageMultiplier.
     end
 
     local finalMult = breakdown.staffMult * breakdown.skillMult * breakdown.attrMult
@@ -1126,6 +1173,14 @@ function ProgressionScaling.LogDebugSummary(config, state, pc, pawn, logFn)
         for _, entry in ipairs(customNames) do
             local ok, lockInfo = ProgressionScaling.CheckSpellUnlocked(config, ctrl, pawn, entry)
             local mult, brk = ProgressionScaling.ComputeDamageMultiplier(config, ctrl, pawn, entry, nil)
+            logFn(string.format(
+    "    [AttributeProbe] Magic=%s AllCombat=%s Staff=%s Element=%s Category=%s",
+    tostring(brk.magicAttr),
+    tostring(brk.allCombatAttr),
+    tostring(brk.staffAttr),
+    tostring(brk.elemAttr),
+    tostring(brk.category)
+))
             local reqLv, reqSkill = ProgressionScaling.GetSpellRequirement(config, entry)
             local statusStr = ok and "UNLOCKED" or ("LOCKED (" .. tostring(lockInfo and lockInfo.reason or "locked") .. ")")
             logFn(string.format("  CustomSpell [%s]: %s | Req=%s:%d | Scale=%s (final=%.2fx: staff=%.2fx[T%d*%.2f] * skill=%.2fx * attr=%.2fx)",

@@ -1407,12 +1407,6 @@ export class SpellsTab {
         delete cue.staminaCost;
         this.onDirty();
       }));
-    } else {
-      grid.appendChild(makeNumberField("Stamina Cost (optional)", cue.staminaCost ?? "", 0, 1, (v) => {
-        if (v === null || v === 0) delete cue.staminaCost;
-        else cue.staminaCost = v;
-        this.onDirty();
-      }, true));
     }
 
     if (t === "surge") {
