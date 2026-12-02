@@ -27,7 +27,7 @@ Open the hosted studio in any browser (no installation required):
 
 For the fastest workflow while playing or testing:
 
-1. Double-click **`Launch-ArcaneWilds-Editor.bat`** inside your installed `ue4ss/Mods/ArcaneWilds/` folder (or run `.\mod.ps1 editor arcane-wilds` from this repository).
+1. Double-click **`Launch-ArcaneWilds-Editor.bat`** inside your installed `ue4ss/Mods/ArcaneWilds/` folder (or run `.\mod.ps1 studio arcane-wilds` from this repository).
 2. Your browser will open `http://localhost:47821` with a green **Connected** status badge.
 3. Click **Save Combos**, **Save Spells**, or **Save Quick-Cast** to write atomically to `%LOCALAPPDATA%\RSDragonwilds\Saved\Config\ArcaneWilds\`—Arcane Wilds detects the change and hot-reloads in-game immediately.
 4. Use **↻ Refresh Assets** after pressing the in-game debug dump hotkey (`SHIFT + \`) to pull newly loaded spells/VFX/SFX into the editor, or click **📁 User Folder** to open `%LOCALAPPDATA%\RSDragonwilds\Saved\Config\ArcaneWilds\` in Explorer.

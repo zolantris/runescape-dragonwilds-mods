@@ -916,6 +916,81 @@ function CombatEngine.TriggerUtilitySpellForPlayer(pawn, entry, debugLogFn, conf
     return false
 end
 
+-- Utility spell animation speedup: while a utility spell is actively casting on
+-- PlayerUtilityMagicComponent, scale its active montage play rate [0.1, 10.0].
+-- Priority: per-spell override (> 0) > user_utility_speeds.json globalSpeed > config.UtilitySpellSpeedMultiplier.
+function CombatEngine.ApplyUtilitySpellSpeedIfActive(config, state, pawn)
+    if not config or not pawn or not pawn:IsValid() then return false end
+
+    local utilComp = nil
+    pcall(function() utilComp = pawn.BP_Components_PlayerUtilityMagic end)
+    if not utilComp or not utilComp:IsValid() then
+        pcall(function()
+            if pawn.GetPlayerUtilityMagicComponent then utilComp = pawn:GetPlayerUtilityMagicComponent() end
+        end)
+    end
+    if not utilComp or not utilComp:IsValid() then
+        pcall(function() utilComp = pawn.PlayerUtilityMagicComponent end)
+    end
+    if not utilComp or not utilComp:IsValid() then return false end
+
+    local isUtilityActive = false
+    local activeSpellShort = nil
+    pcall(function()
+        local prep = utilComp.SpellBeingPreparedOrCast
+        local data = prep and prep.SpellBeingPreparedOrCastData
+        if data and data:IsValid() then
+            isUtilityActive = true
+            activeSpellShort = SpellScanner.ExtractShortObjectName(SpellScanner.SafeGetName(data)):lower()
+        end
+    end)
+    if not isUtilityActive then
+        pcall(function()
+            local curActor = utilComp.CurrentSpellActor
+            if curActor and curActor:IsValid() then isUtilityActive = true end
+        end)
+    end
+    if not isUtilityActive then return false end
+
+    local rawMult = nil
+    if activeSpellShort and activeSpellShort ~= "" and state and type(state.UtilitySpellSpeeds) == "table" then
+        local perSpell = tonumber(state.UtilitySpellSpeeds[activeSpellShort])
+        if perSpell and perSpell > 0 then rawMult = perSpell end
+    end
+    if not rawMult and state and tonumber(state.UtilityGlobalSpeed) and tonumber(state.UtilityGlobalSpeed) > 0 then
+        rawMult = tonumber(state.UtilityGlobalSpeed)
+    end
+    if not rawMult then
+        rawMult = tonumber(config.UtilitySpellSpeedMultiplier)
+    end
+    if not rawMult or math.abs(rawMult - 1.0) < 0.001 then return false end
+    local mult = math.max(0.1, math.min(10.0, rawMult))
+
+    if config.UnlockUtilitySpells ~= false then
+        pcall(function() utilComp.bShouldBlockMovement = false end)
+        pcall(function() utilComp.MaxMovementSpeedDuringMontage = tonumber(config.MaxMoveSpeed) or 600.0 end)
+    end
+
+    local applied = false
+    pcall(function()
+        local mesh = pawn.Mesh
+        if mesh and mesh:IsValid() and mesh.GetAnimInstance then
+            local animInst = mesh:GetAnimInstance()
+            if animInst and animInst:IsValid() and animInst.GetCurrentActiveMontage and animInst.Montage_SetPlayRate then
+                local activeMont = animInst:GetCurrentActiveMontage()
+                if activeMont and activeMont:IsValid() then
+                    pcall(function()
+                        if tonumber(activeMont.RateScale) ~= 1.0 then activeMont.RateScale = 1.0 end
+                    end)
+                    animInst:Montage_SetPlayRate(activeMont, mult)
+                    applied = true
+                end
+            end
+        end
+    end)
+    return applied
+end
+
 -- Kept as alias for backwards compatibility
 CombatEngine.PrepareUtilitySpellForPlayer = CombatEngine.TriggerUtilitySpellForPlayer
 

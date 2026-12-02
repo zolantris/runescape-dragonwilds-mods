@@ -476,6 +476,72 @@ T.Suite("custom_spells + timeline_parser", function()
         T.AssertEq(#calls, 3)
     end)
 
+    T.Test("ApplyUtilitySpellSpeedIfActive scales only explicitly configured utility spells and clamps to [0.1, 10.0]", function()
+        Mock.Reset()
+        local CombatEngine = require("combat_engine")
+        local appliedRate = nil
+        local mont = Mock.MakeUObject("AnimMontage /Game/Art/AM_Rocksplosion.AM_Rocksplosion", { RateScale = 1.0 })
+        local animInst = Mock.MakeUObject("AnimInstance /Game/Test.AnimInst", {
+            GetCurrentActiveMontage = function() return mont end,
+            Montage_SetPlayRate = function(_, _, r) appliedRate = r end,
+        })
+        local mesh = Mock.MakeUObject("SkeletalMeshComponent /Game/Test.Mesh", {
+            GetAnimInstance = function() return animInst end,
+        })
+        local rockData = Mock.MakeUObject("UtilitySpellData /Game/Spells/USD_Rocksplosion.USD_Rocksplosion")
+        local utilComp = Mock.MakeUObject("PlayerUtilityMagicComponent /Game/Test.UtilMagic", {
+            SpellBeingPreparedOrCast = { SpellBeingPreparedOrCastData = rockData },
+            bShouldBlockMovement = true,
+        })
+        local pawn = Mock.MakeUObject("DominionPlayerCharacter /Game/Test.PlayerPawn", {
+            Mesh = mesh,
+            BP_Components_PlayerUtilityMagic = utilComp,
+        })
+
+        -- Unconfigured spell uses globalSpeed / config fallback (1.0x is no-op)
+        T.AssertFalse(CombatEngine.ApplyUtilitySpellSpeedIfActive({ UtilitySpellSpeedMultiplier = 1.0 }, { UtilitySpellSpeeds = {} }, pawn))
+        T.AssertNil(appliedRate)
+
+        -- 0 in per-spell map inherits globalSpeed
+        T.AssertTrue(CombatEngine.ApplyUtilitySpellSpeedIfActive({ UtilitySpellSpeedMultiplier = 1.0 }, { UtilityGlobalSpeed = 2.0, UtilitySpellSpeeds = { usd_rocksplosion = 0 } }, pawn))
+        T.AssertNear(appliedRate, 2.0, 1e-6)
+
+        -- Configured per-spell speed (> 0) overrides globalSpeed and clears movement lock
+        T.AssertTrue(CombatEngine.ApplyUtilitySpellSpeedIfActive({ UnlockUtilitySpells = true, UtilitySpellSpeedMultiplier = 1.5 }, { UtilityGlobalSpeed = 2.0, UtilitySpellSpeeds = { usd_rocksplosion = 3.2 } }, pawn))
+        T.AssertNear(appliedRate, 3.2, 1e-6)
+        T.AssertFalse(utilComp.bShouldBlockMovement)
+
+        -- Clamps upper bound to 10.0 and lower bound to 0.1
+        T.AssertTrue(CombatEngine.ApplyUtilitySpellSpeedIfActive({}, { UtilitySpellSpeeds = { usd_rocksplosion = 25.0 } }, pawn))
+        T.AssertNear(appliedRate, 10.0, 1e-6)
+        T.AssertTrue(CombatEngine.ApplyUtilitySpellSpeedIfActive({}, { UtilitySpellSpeeds = { usd_rocksplosion = 0.01 } }, pawn))
+        T.AssertNear(appliedRate, 0.1, 1e-6)
+    end)
+
+    T.Test("ConfigManager.LoadUtilitySpeedsFile loads and clamps per-spell utility speeds", function()
+        local ConfigManager = require("config_manager")
+        local tmpPath = os.tmpname()
+        local ok, err = pcall(function()
+            local f = io.open(tmpPath, "w")
+            f:write('{"schemaVersion":1,"speeds":{"USD_Rocksplosion":3.5,"USD_PhaseDash":0.01,"USD_Fast":99}}')
+            f:close()
+            local st = {}
+            ConfigManager.LoadUtilitySpeedsFile({ USER_UTILITY_SPEEDS_PATH = tmpPath }, st, nil, true)
+            T.AssertNear(st.UtilitySpellSpeeds["usd_rocksplosion"], 3.5, 1e-6)
+            T.AssertNear(st.UtilitySpellSpeeds["usd_phasedash"], 0.1, 1e-6)
+            T.AssertNear(st.UtilitySpellSpeeds["usd_fast"], 10.0, 1e-6)
+        end)
+        pcall(os.remove, tmpPath)
+        if not ok then error(err) end
+
+        -- Missing file seeds default 3.0x on USD_Splinter, USD_AxtralProjection, USD_Rocksplosion
+        local stDef = {}
+        ConfigManager.LoadUtilitySpeedsFile({ USER_UTILITY_SPEEDS_PATH = tmpPath .. "_nonexistent.json" }, stDef, nil, true)
+        T.AssertNear(stDef.UtilitySpellSpeeds["usd_splinter"], 3.0, 1e-6)
+        T.AssertNear(stDef.UtilitySpellSpeeds["usd_axtralprojection"], 3.0, 1e-6)
+        T.AssertNear(stDef.UtilitySpellSpeeds["usd_rocksplosion"], 3.0, 1e-6)
+    end)
+
     T.Test("regression: UtilitySpellData already returned by FindAllOf(DominionSpellData) is upgraded to isUtilitySpell=true", function()
         Mock.Reset()
         local SpellScanner = require("spell_scanner")

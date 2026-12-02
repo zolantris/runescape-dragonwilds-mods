@@ -597,6 +597,30 @@ try {
                 }
             }
 
+            if ($path -eq "/api/user/utility-speeds") {
+                $uUtilPath = Join-Path $UserDir "user_utility_speeds.json"
+                if ($method -eq "GET") {
+                    if (Test-Path -LiteralPath $uUtilPath -PathType Leaf) {
+                        Write-JsonResponse $res 200 (Get-Content -LiteralPath $uUtilPath -Raw -Encoding UTF8)
+                    } else {
+                        Write-JsonResponse $res 200 '{"schemaVersion":1,"format":"arcane-wilds.user_utility_speeds","globalSpeed":1.0,"speeds":{"USD_Splinter":3.0,"USD_AxtralProjection":3.0,"USD_Rocksplosion":3.0}}'
+                    }
+                    continue
+                } elseif ($method -eq "PUT" -or $method -eq "POST") {
+                    $body = Read-RequestBody $req
+                    Save-JsonAtomically -TargetPath $uUtilPath -JsonText $body
+                    $resp = [ordered]@{ ok = $true; path = $uUtilPath; savedAt = [DateTime]::UtcNow.ToString("o") } | ConvertTo-Json
+                    Write-JsonResponse $res 200 $resp
+                    continue
+                } elseif ($method -eq "DELETE") {
+                    if (Test-Path -LiteralPath $uUtilPath -PathType Leaf) {
+                        Remove-Item -LiteralPath $uUtilPath -Force
+                    }
+                    Write-JsonResponse $res 200 '{"ok":true,"reset":true}'
+                    continue
+                }
+            }
+
             if ($path -eq "/api/open-user-dir" -and $method -eq "POST") {
                 Start-Process "explorer.exe" -ArgumentList "`"$UserDir`"" | Out-Null
                 Write-JsonResponse $res 200 ([ordered]@{ ok = $true; path = $UserDir } | ConvertTo-Json)

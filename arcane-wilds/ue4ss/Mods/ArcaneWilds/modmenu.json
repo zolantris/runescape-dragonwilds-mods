@@ -277,6 +277,16 @@
       "default": true
     },
     {
+      "key": "UtilitySpellSpeedMultiplier",
+      "type": "slider",
+      "label": "Utility Spell Animation Speed (Global)",
+      "description": "Fallback playback speed multiplier for utility spells (0.1x to 10.0x) when no per-spell override is set in Arcane Wilds Studio.",
+      "min": 0.1,
+      "max": 10.0,
+      "step": 0.1,
+      "default": 1.0
+    },
+    {
       "key": "KeepGroundSmashAnchored",
       "type": "toggle",
       "label": "Anchor 4th Air Spell Movement",
