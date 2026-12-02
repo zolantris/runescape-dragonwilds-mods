@@ -198,7 +198,7 @@ Commands:
                                 -IncludeChangelog, -NoRepoBanner, -Copy
   changelog    <mod>   Update folder-scoped Git changelog in <mod>/README.md
                        Options: -Version <ver>, -MaxCommits <n>
-  test         <mod>   Validate JSON configs and run offline Lua unit/regression tests + coverage (alias: t)
+  test         [mod]   Validate JSON configs and run offline Lua unit/regression tests + coverage (default: all; alias: t)
                        Options: -LuaExe <path>, -NoCoverage, -CoverageDetails, -MinCoverage <pct>,
                                 -LcovPath <path>, -CoverageMarkdownPath <path>
   studio       <mod>   Launch the standalone Arcane Wilds Studio Web GUI (aliases: gui, studio-dev)
@@ -462,7 +462,7 @@ switch ($cmd) {
 
     { $_ -in @("test", "t") } {
         $parsed = Parse-CliArgs -RawArgs $RemainingArgs -SwitchNames @("NoCoverage", "CoverageDetails", "Verbose", "Debug")
-        $targets = Resolve-ModTargets -Named $parsed.Named -Positional $parsed.Positional -DefaultMod "arcane-wilds" -ExampleCommand "test arcane-wilds"
+        $targets = Resolve-ModTargets -Named $parsed.Named -Positional $parsed.Positional -DefaultMod "all" -ExampleCommand "test arcane-wilds"
         foreach ($modFolder in $targets) {
             $params = @{}
             foreach ($k in $parsed.Named.Keys) { $params[$k] = $parsed.Named[$k] }

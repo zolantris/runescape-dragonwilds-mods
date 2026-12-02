@@ -40,6 +40,7 @@ local CombatEngine   = require("combat_engine")
 local ProgressionScaling = require("progression_scaling")
 local InputBlocker   = require("input_blocker")
 local AssetCatalog   = require("asset_catalog")
+local AirMobility    = require("air_mobility")
 
 local UserPaths = ConfigManager.BuildUserPaths(ConfigManager.ResolveUserDir())
 Paths.USER_DIR             = UserPaths.USER_DIR
@@ -1041,6 +1042,7 @@ local function RunMainGameThreadTick()
         if not State._WasPlayerDead then
             State._WasPlayerDead = true
             InputBlocker.Clear(State, Log, DebugLog)
+            AirMobility.Reset(State, pawn)
             CombatEngine.RecoverFromDeathOrRespawn(Config, State, combatMagic, pawn, Log, DebugLog, "player-died")
         else
             InputBlocker.Clear(State, Log, DebugLog)
@@ -1069,6 +1071,7 @@ local function RunMainGameThreadTick()
     -- Safety guard: auto-recover if the player unequips their magic weapon or if a cast times out
     CombatEngine.EnforceCastingLockoutGuard(Config, State, pawn, combatMagic, now, Log, DebugLog)
     CombatEngine.ApplyUtilitySpellSpeedForAllPlayers(Config, State, pawn, now)
+    AirMobility.Tick(now, Config, State, pc, pawn, DebugLog)
 
     local modDown = CombatEngine.IsModifierDown(Config, pc)
     State.PrimaryAttackHeld = CombatEngine.IsPrimaryAttackDown(pc)

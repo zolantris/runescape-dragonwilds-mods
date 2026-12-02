@@ -78,6 +78,7 @@ end
 
 require("test_coverage")
 require("test_json")
+require("test_air_mobility")
 require("test_schema_migrator")
 require("test_asset_catalog")
 require("test_user_layer")

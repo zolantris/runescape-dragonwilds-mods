@@ -134,7 +134,7 @@ T.Suite("combo_rules + rule_parser + combat_engine", function()
 
     T.Test("regression: legacy single-stage DSL parses :speed :weight in consistent order", function()
         local byCat, globalMap = LoadDefaultNameMaps()
-        local macros, err = RuleParser.ParseWeightedMacros("Air@bolt_1,bolt_2,gust,vortex:2.2 :5;", byCat, globalMap, {})
+        local macros, err = RuleParser.ParseWeightedMacros("Air@bolt_1,bolt_2,gust_3,vortex_4:2.2 :5;", byCat, globalMap, {})
         T.AssertNil(err)
         T.AssertEq(#macros, 1)
         T.AssertNear(macros[1].stages[1].speed, 2.2, 1e-4, "single-stage token 2 must be speed")
@@ -294,7 +294,7 @@ T.Suite("combo_rules + rule_parser + combat_engine", function()
                     "enabled": true,
                     "weight": 5,
                     "stages": [
-                        { "category": "Earth", "spells": ["bolt_1", "bolt_2", "tunnel", "blast"], "speed": 2.0 }
+                        { "category": "Earth", "spells": ["bolt_1", "bolt_2", "tunnel_3", "blast_4"], "speed": 2.0 }
                     ]
                 }
             ]
@@ -306,11 +306,17 @@ T.Suite("combo_rules + rule_parser + combat_engine", function()
         T.AssertEq(macros[1].stages[1].steps[2].assetName, "DA_Spell_Primary_Earth_02")
         T.AssertEq(macros[1].stages[1].steps[3].assetName, "DA_Spell_Primary_Earth_03")
         T.AssertEq(macros[1].stages[1].steps[4].assetName, "DA_Spell_Primary_Earth_04_NEW")
-        T.AssertEq(byCat["earth"]["blast"], "DA_Spell_Primary_Earth_04_NEW")
-        T.AssertEq(byCat["air"]["gust"], "DA_Spell_Primary_Air_03")
-        T.AssertEq(byCat["air"]["vortex"], "DA_Spell_Primary_Air_04")
-        T.AssertEq(byCat["water"]["waterfall"], "DA_Spell_Primary_Water_03")
-        T.AssertEq(byCat["water"]["tsunami"], "DA_Spell_Primary_Water_04")
+        T.AssertEq(byCat["earth"]["blast_4"], "DA_Spell_Primary_Earth_04_NEW")
+        T.AssertEq(byCat["air"]["gust_3"], "DA_Spell_Primary_Air_03")
+        T.AssertEq(byCat["air"]["vortex_4"], "DA_Spell_Primary_Air_04")
+        T.AssertEq(byCat["water"]["waterfall_3"], "DA_Spell_Primary_Water_03")
+        T.AssertEq(byCat["water"]["tsunami_4"], "DA_Spell_Primary_Water_04")
+        T.AssertEq(byCat["fire"]["burst_3"], "DA_Spell_Primary_Fire_03")
+        T.AssertEq(byCat["fire"]["meteor_4"], "DA_Spell_Primary_Fire_04")
+        T.AssertEq(byCat["water"]["secondary"], "DA_Spell_Secondary_Water_HOLD")
+        T.AssertEq(byCat["fire"]["secondary"], "DA_Spell_Secondary_Fire_HOLD")
+        T.AssertEq(byCat["air"]["secondary"], "DA_Spell_Secondary_Air_HOLD")
+        T.AssertEq(byCat["earth"]["secondary"], "DA_Spell_Secondary_Earth_HOLD")
 
         -- Wands should not have aliases in spell_names.txt
         T.AssertNil(byCat["water_wand"])
