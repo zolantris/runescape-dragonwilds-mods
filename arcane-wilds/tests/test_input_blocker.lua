@@ -553,14 +553,13 @@ T.Suite("input_blocker", function()
         T.AssertEq(suppressed[1], "One")
     end)
 
-    T.Test("shared action BLOCK resolves to RMB + LT + LB and works as a key under RUN modifier", function()
+    T.Test("shared action BLOCK resolves to RMB + LT (excluding LB secondary attack) and works as a key under RUN modifier", function()
         T.AssertEq(InputBlocker.GetSharedActionName("block"), "BLOCK")
         T.AssertEq(InputBlocker.GetSharedActionName("  BLOCK "), "BLOCK")
         local keys = InputBlocker.ResolveSharedAction({}, "BLOCK")
-        T.AssertEq(#keys, 3)
+        T.AssertEq(#keys, 2)
         T.AssertEq(keys[1], "RightMouseButton")
         T.AssertEq(keys[2], "Gamepad_LeftTrigger")
-        T.AssertEq(keys[3], "Gamepad_LeftShoulder")
         keys[1] = "X"
         T.AssertEq(InputBlocker.DEFAULT_BLOCK_KEYS[1], "RightMouseButton")
 
@@ -576,11 +575,23 @@ T.Suite("input_blocker", function()
         local suppressed = InputBlocker.CollectActiveSuppressedKeys(
             config, env.pc, bindings, parseShared,
             function(_, m) return m == "RUN" end, NormalizeKey, {})
-        T.AssertEq(#suppressed, 3)
+        T.AssertEq(#suppressed, 2)
         local keySet = {}
         for _, k in ipairs(suppressed) do keySet[k] = true end
         T.AssertTrue(keySet["RightMouseButton"])
         T.AssertTrue(keySet["Gamepad_LeftTrigger"])
-        T.AssertTrue(keySet["Gamepad_LeftShoulder"])
+        T.AssertNil(keySet["Gamepad_LeftShoulder"])
+    end)
+
+    T.Test("regression: Gamepad_LeftShoulder (LB secondary attack) is never suppressed unless actively holding Block", function()
+        local env = SetupEnhancedInputEnvironment()
+        local config = ConfigManager.CreateDefaultConfig()
+        local bindings = {
+            { modifier = "RUN", keysRaw = "Gamepad_LeftShoulder", target = "AirBlast" }
+        }
+        local suppressed = InputBlocker.CollectActiveSuppressedKeys(
+            config, env.pc, bindings, ParseKeyList,
+            function(_, m) return m == "RUN" end, NormalizeKey, {})
+        T.AssertEq(#suppressed, 0)
     end)
 end)

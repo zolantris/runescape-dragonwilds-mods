@@ -1158,6 +1158,27 @@ local function RunMainGameThreadTick()
     if not quickCastFired then
         TickAutoAttack(now, pc, pawn, combatMagic)
     end
+
+    -- Restore shared UDominionSpellData.DamageAmount back to vanilla baseline once
+    -- no ArcaneWilds cast/macro/timeline/spell-actor is active, so vanilla basic attacks
+    -- never double-multiply on top of ArcaneWilds's scaling.
+    if SpellScanner.HasModifiedSpellDamage and SpellScanner.HasModifiedSpellDamage() then
+        local hasActiveSpellActor = false
+        if combatMagic and combatMagic:IsValid() then
+            pcall(function()
+                local sa = combatMagic.CurrentSpellActor
+                if sa and sa:IsValid() then hasActiveSpellActor = true end
+            end)
+        end
+        local modCastBusy = (State.ActiveMacro ~= nil)
+            or (State.StepInFlight == true)
+            or (State.ModCastInFlightSpellObj ~= nil)
+            or TimelineRunner.IsSpellTimelineBusy(State, nil, now)
+            or hasActiveSpellActor
+        if not modCastBusy then
+            SpellScanner.RestoreAllSpellDamage()
+        end
+    end
 end
 
 -- Persistent module-level GameThread callback (never creates per-tick closures that UE4SS Lua registry can GC!)

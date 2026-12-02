@@ -2788,7 +2788,39 @@ function TimelineRunner.Tick(now, config, state, pawn, combatMagic, customSpells
                     for i, cue in ipairs(cues) do
                         local cs = tlInst.cueStates[i]
                         if cs.status == "pending" then
-                            local shouldFire = EvaluateCueFireTime(tlInst, cue, tNow)
+                            local shouldFire, fireAt = EvaluateCueFireTime(tlInst, cue, tNow)
+                            local cueMode = cue.timing and cue.timing.mode or "abs"
+                            if shouldFire and cue.type == "spell" and cueMode ~= "after_end" and IsValidUObject(combatMagic) then
+                                -- Dragonwilds rejects TriggerModularAbilityForPlayer while another spell's
+                                -- CurrentSpellActor is still active on the pawn. Defer subsequent spell cues
+                                -- in the same timeline until the previous cast finishes (with a 1.5s safety cap).
+                                local hasPriorSpell = false
+                                local priorPendingExec = false
+                                for j = 1, i - 1 do
+                                    local prevCue = cues[j]
+                                    if prevCue and prevCue.type == "spell" then
+                                        local prevCs = tlInst.cueStates[j]
+                                        if prevCs and prevCs.status ~= "pending" then
+                                            hasPriorSpell = true
+                                            if not prevCs.executed then
+                                                priorPendingExec = true
+                                                break
+                                            end
+                                        end
+                                    end
+                                end
+                                if hasPriorSpell and (tNow - (fireAt or tNow)) < 1.5 then
+                                    local castActive = priorPendingExec
+                                    if not castActive then
+                                        pcall(function()
+                                            castActive = IsValidUObject(combatMagic.CurrentSpellActor)
+                                        end)
+                                    end
+                                    if castActive then
+                                        shouldFire = false
+                                    end
+                                end
+                            end
                             if shouldFire then
                                 cs.status = "active"
                                 cs.startedAt = tNow

@@ -9,12 +9,14 @@ local ERELATIVE_SPACE_TRACED_CAMERA_FORWARD = 2
 
 local _MovementSnapshots = {}
 local _DamageSnapshots = {}
+local _ModifiedDamageModules = {}
 local _AimSnapshots = {}
 local _LastAimPatchState = {}
 
 function SpellScanner.ClearSnapshots()
     _MovementSnapshots = {}
     _DamageSnapshots = {}
+    _ModifiedDamageModules = {}
     _AimSnapshots = {}
     _LastAimPatchState = {}
 end
@@ -512,6 +514,11 @@ function SpellScanner.ApplySpellDamageMultiplier(spellObj, mult, debugLogFn, bre
             local targetAmt = origAmt * m
             local okWrite = pcall(function() modObj.DamageAmount = targetAmt end)
             if okWrite then
+                if math.abs(m - 1.0) > 1e-4 then
+                    _ModifiedDamageModules[key] = modObj
+                else
+                    _ModifiedDamageModules[key] = nil
+                end
                 patched = patched + 1
                 local modShort = SpellScanner.ExtractShortObjectName(modFull)
                 results[#results + 1] = {
@@ -545,6 +552,28 @@ function SpellScanner.ApplySpellDamageMultiplier(spellObj, mult, debugLogFn, bre
     end)
 
     return patched, results
+end
+
+-- Restore all scaled USpellModule_Damage assets back to their snapshotted original DamageAmount
+-- so vanilla basic attacks never double-multiply on top of ArcaneWilds's scaling.
+function SpellScanner.RestoreAllSpellDamage()
+    local restored = 0
+    for key, modObj in pairs(_ModifiedDamageModules) do
+        local origAmt = _DamageSnapshots[key]
+        if origAmt ~= nil and modObj then
+            local okV, valid = pcall(function() return modObj:IsValid() end)
+            if okV and valid then
+                local okW = pcall(function() modObj.DamageAmount = origAmt end)
+                if okW then restored = restored + 1 end
+            end
+        end
+        _ModifiedDamageModules[key] = nil
+    end
+    return restored
+end
+
+function SpellScanner.HasModifiedSpellDamage()
+    return next(_ModifiedDamageModules) ~= nil
 end
 
 local function CollectAirReferenceAimConfig(chain)

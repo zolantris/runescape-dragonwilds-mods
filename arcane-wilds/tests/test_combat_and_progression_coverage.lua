@@ -1770,11 +1770,19 @@ T.Suite("combat_engine coverage", function()
         local n2 = SpellScanner.ApplySpellDamageMultiplier(spellObj, 2.0, logFn, brk)
         T.AssertEq(n2, 1)
         T.AssertNear(dmgMod.DamageAmount, 20.0, 0.001)
+        T.AssertTrue(SpellScanner.HasModifiedSpellDamage())
+
+        -- RestoreAllSpellDamage restores exact original 10.0 so vanilla basic attacks never double-multiply
+        local restored = SpellScanner.RestoreAllSpellDamage()
+        T.AssertEq(restored, 1)
+        T.AssertNear(dmgMod.DamageAmount, 10.0, 0.001)
+        T.AssertFalse(SpellScanner.HasModifiedSpellDamage())
 
         -- Restoring at 1.0x returns exact original 10.0
         local n3 = SpellScanner.ApplySpellDamageMultiplier(spellObj, 1.0, logFn, brk)
         T.AssertEq(n3, 1)
         T.AssertNear(dmgMod.DamageAmount, 10.0, 0.001)
+        T.AssertFalse(SpellScanner.HasModifiedSpellDamage())
     end)
 
     T.Test("CombatEngine.TriggerSpellEntryForPlayer applies ComputeDamageMultiplier to SpellData before firing", function()
@@ -1843,5 +1851,84 @@ T.Suite("combat_engine coverage", function()
             end
             T.AssertTrue(sawDmgLog, "expected SpellDamage orig->scaled debug log")
         end)
+    end)
+
+    T.Test("regression: IsModifierKeyPhysicallyDown ignores Gamepad_LeftShoulder (LB secondary attack)", function()
+        Mock.Reset()
+        local pressed = {}
+        local pc = Mock.MakeUObject("DominionPlayerController /Game/PC.PC", {
+            IsInputKeyDown = function(_, keyStruct)
+                local name = keyStruct and keyStruct.KeyName
+                if type(name) == "table" and name.ToString then name = name:ToString() end
+                return pressed[tostring(name)] == true
+            end
+        })
+        local cfg = { ModifierKey = "RMB" }
+
+        -- LB alone must NOT trigger Block/RMB modifier
+        pressed["Gamepad_LeftShoulder"] = true
+        T.AssertFalse(CombatEngine.IsModifierKeyPhysicallyDown(cfg, pc))
+
+        -- LT (Block) and RMB must trigger Block/RMB modifier
+        pressed["Gamepad_LeftShoulder"] = false
+        pressed["Gamepad_LeftTrigger"] = true
+        T.AssertTrue(CombatEngine.IsModifierKeyPhysicallyDown(cfg, pc))
+
+        pressed["Gamepad_LeftTrigger"] = false
+        pressed["RightMouseButton"] = true
+        T.AssertTrue(CombatEngine.IsModifierKeyPhysicallyDown(cfg, pc))
+    end)
+
+    T.Test("regression: ClearStuckCastingLockout drains reference-counted CastingTag and EnforceCastingLockoutGuard clears lingering melee lockout", function()
+        Mock.Reset()
+        local tagCount = 4
+        local cancelCalls = 0
+        local bpRemoveCalls = 0
+        local tagsComp = Mock.MakeUObject("GameplayTagsComponent /Game/Tags.Tags", {
+            GetTagCount = function(_, tag) return tagCount end,
+            ClearLocalTag = function(_, tag)
+                if tagCount > 0 then tagCount = tagCount - 1 end
+            end
+        })
+        local bpLib = Mock.MakeUObject("BPLib", {
+            RemoveTagFromPlayerCharacter = function(_, pawn, tag)
+                bpRemoveCalls = bpRemoveCalls + 1
+            end
+        })
+        Mock.RegisterPath("/Script/Dominion.Default__DominionRuntimeBlueprintLibrary", bpLib)
+
+        local combatMagic = Mock.MakeUObject("CombatMagicComponent /Game/CM.CM", {
+            CastingTag = { TagName = "Status.Casting" },
+            GameplayTagsComponent = tagsComp,
+            CurrentSpellActor = nil,
+            Server_CancelSpell = function() cancelCalls = cancelCalls + 1 end
+        })
+        local swordData = Mock.MakeUObject("HeldEquipmentData /Game/ITEM_Sword_Iron.ITEM_Sword_Iron", {
+            AmmoType = 0
+        })
+        local equipComp = Mock.MakeUObject("PlayerEquipmentComponent /Game/Eq.Eq", {
+            GetHeldEquipmentDataRight = function() return swordData end
+        })
+        local pawn = Mock.MakeUObject("DominionPlayerCharacter /Game/Pawn.Pawn", {
+            GetPlayerEquipmentComponent = function() return equipComp end
+        })
+
+        local hasTag, canQuery = CombatEngine.HasStuckCastingTag(combatMagic)
+        T.AssertTrue(canQuery)
+        T.AssertTrue(hasTag)
+
+        -- Holding melee weapon with no active spell actor or mod cast state: guard must drain all 4 stacks without calling Server_CancelSpell
+        local state = MakeState()
+        state.HasMagicWeaponEquipped = false
+        state._PrevHasMagicWeaponEquipped = false
+        local triggered, reason = CombatEngine.EnforceCastingLockoutGuard({}, state, pawn, combatMagic, 10.0, nil, nil)
+        T.AssertTrue(triggered)
+        T.AssertEq(reason, "stuck-casting-tag-non-magic")
+        T.AssertEq(tagCount, 0)
+        T.AssertEq(cancelCalls, 0)
+        T.AssertTrue(bpRemoveCalls >= 4)
+
+        local stillHasTag, _ = CombatEngine.HasStuckCastingTag(combatMagic)
+        T.AssertFalse(stillHasTag)
     end)
 end)

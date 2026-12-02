@@ -86,7 +86,6 @@ export function buildCustomSpellFromCombo(rule, catalogStore) {
 
   const stages = normalizeStages(rule);
   const cues = [];
-  let cursor = 0.0;
   let firstCategory = "Air";
   for (let sIdx = 0; sIdx < stages.length; sIdx++) {
     const st = stages[sIdx];
@@ -94,22 +93,23 @@ export function buildCustomSpellFromCombo(rule, catalogStore) {
       firstCategory = st.category;
     }
     const speed = Math.max(0.25, Number(st.speed) || 1.0);
-    const stepSpacing = Math.round((0.65 / speed) * 100) / 100;
     const spList = Array.isArray(st.spells) ? st.spells : [];
     for (const tok of spList) {
       const asset = resolveTokenToAsset(tok, st.category);
       if (!asset) continue;
+      const stepNum = cues.length + 1;
+      const cueId = `step_${stepNum}`;
+      const prevId = cues.length > 0 ? cues[cues.length - 1].id : null;
       cues.push({
-        at: Math.round(cursor * 100) / 100,
+        id: cueId,
+        at: prevId ? `>${prevId}` : "@0.00",
         type: "spell",
         asset,
         speed,
       });
-      cursor += Math.max(0.2, stepSpacing);
     }
   }
 
-  const totalDur = Math.round(Math.max(0.4, cursor) * 100) / 100;
   return {
     suggestedId: baseId,
     spellDef: {
@@ -126,7 +126,6 @@ export function buildCustomSpellFromCombo(rule, catalogStore) {
       suppressBaseSpell: true,
       timelineDuration: "auto",
       overlapPolicy: "replace",
-      stepAdvanceAt: totalDur,
       cues,
     },
   };

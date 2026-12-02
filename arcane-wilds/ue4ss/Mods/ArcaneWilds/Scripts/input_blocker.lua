@@ -310,8 +310,8 @@ function InputBlocker.GetSpecialActionKeys(state)
 end
 
 -- Shared actions: one name usable in quick-cast key lists / modifiers that expands to keyboard + controller keys.
--- BLOCK = RMB / LT / LB, RUN = Shift / L3 click, SPECIAL = IA_SpecialAction (MMB / RB / RT).
-InputBlocker.DEFAULT_BLOCK_KEYS = { "RightMouseButton", "Gamepad_LeftTrigger", "Gamepad_LeftShoulder" }
+-- BLOCK = RMB / LT, RUN = Shift / L3 click, SPECIAL = IA_SpecialAction (MMB / RB / RT).
+InputBlocker.DEFAULT_BLOCK_KEYS = { "RightMouseButton", "Gamepad_LeftTrigger" }
 InputBlocker.DEFAULT_RUN_KEYS = { "LeftShift", "RightShift", "Gamepad_LeftThumbstick" }
 
 function InputBlocker.GetBlockActionKeys(state)
@@ -461,13 +461,14 @@ function InputBlocker.CollectActiveSuppressedKeys(config, pc, bindings, parseKey
         end
     end
 
-    -- Primary (LMB / RT) and Secondary (MMB / RB) attack keys are distinct from Special actions
+    -- Primary (LMB / RT) and Secondary (MMB / RB / LB) attack keys are distinct from Special actions
     -- and must never be intercepted unless the user is actively holding Block.
     local primaryOrSecondaryAttackKeys = {
         LeftMouseButton = true,
         Gamepad_RightTrigger = true,
         MiddleMouseButton = true,
         Gamepad_RightShoulder = true,
+        Gamepad_LeftShoulder = true,
     }
     local isBlocking = isModifierSatisfiedFn(pc, "BLOCK") == true
 

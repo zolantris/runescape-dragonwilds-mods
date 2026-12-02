@@ -49,6 +49,47 @@ function CombatEngine.IsPlayerDead(pawn)
     return dead
 end
 
+-- Returns (hasTag, canQuery) for combatMagic.CastingTag on GameplayTagsComponent.
+-- canQuery is true when the component exposes a tag-presence or tag-count query method.
+function CombatEngine.HasStuckCastingTag(combatMagic)
+    if not combatMagic or not combatMagic:IsValid() then
+        return false, false
+    end
+    local hasTag, canQuery = false, false
+    pcall(function()
+        local castingTag = combatMagic.CastingTag
+        local tagsComp = combatMagic.GameplayTagsComponent
+        if castingTag == nil or not tagsComp or not tagsComp:IsValid() then
+            return
+        end
+        if tagsComp.GetTagCount then
+            local ok, cnt = pcall(function() return tonumber(tagsComp:GetTagCount(castingTag)) end)
+            if ok and cnt ~= nil then
+                canQuery = true
+                hasTag = cnt > 0
+                return
+            end
+        end
+        if tagsComp.HasTag then
+            local ok, present = pcall(function() return tagsComp:HasTag(castingTag) end)
+            if ok and type(present) == "boolean" then
+                canQuery = true
+                hasTag = present
+                return
+            end
+        end
+        if tagsComp.HasMatchingGameplayTag then
+            local ok, present = pcall(function() return tagsComp:HasMatchingGameplayTag(castingTag) end)
+            if ok and type(present) == "boolean" then
+                canQuery = true
+                hasTag = present
+                return
+            end
+        end
+    end)
+    return hasTag, canQuery
+end
+
 -- Clear any stuck Dragonwilds spell-casting lockouts (CurrentSpellActor / CastingTag)
 -- so PlayerActionPerformer::ActionBlockingQueries never permanently locks out Block, Attack, or tools (e.g. shovel).
 -- When tagOnly is true, only removes CastingTag without calling Server_CancelSpell (safe while using non-magic tools).
@@ -70,24 +111,38 @@ function CombatEngine.ClearStuckCastingLockout(combatMagic, pawn, debugLogFn, re
         local castingTag = combatMagic.CastingTag
         if castingTag ~= nil then
             local bpLib = StaticFindObject("/Script/Dominion.Default__DominionRuntimeBlueprintLibrary")
-            if bpLib and bpLib:IsValid() and bpLib.RemoveTagFromPlayerCharacter then
-                pcall(function()
-                    bpLib:RemoveTagFromPlayerCharacter(pawn, castingTag)
-                    clearedAny = true
-                end)
-            end
             local tagsComp = combatMagic.GameplayTagsComponent
-            if tagsComp and tagsComp:IsValid() then
-                if tagsComp.ClearLocalTag then
+            local maxPasses = 16
+            for pass = 1, maxPasses do
+                local stillPresent, canQuery = CombatEngine.HasStuckCastingTag(combatMagic)
+                if pass > 1 and (not canQuery or not stillPresent) then
+                    break
+                end
+                local removedThisPass = false
+                if bpLib and bpLib:IsValid() and bpLib.RemoveTagFromPlayerCharacter then
                     pcall(function()
-                        tagsComp:ClearLocalTag(castingTag)
+                        bpLib:RemoveTagFromPlayerCharacter(pawn, castingTag)
                         clearedAny = true
+                        removedThisPass = true
                     end)
-                elseif tagsComp.RemoveLocalTag then
-                    pcall(function()
-                        tagsComp:RemoveLocalTag(castingTag)
-                        clearedAny = true
-                    end)
+                end
+                if tagsComp and tagsComp:IsValid() then
+                    if tagsComp.ClearLocalTag then
+                        pcall(function()
+                            tagsComp:ClearLocalTag(castingTag)
+                            clearedAny = true
+                            removedThisPass = true
+                        end)
+                    elseif tagsComp.RemoveLocalTag then
+                        pcall(function()
+                            tagsComp:RemoveLocalTag(castingTag)
+                            clearedAny = true
+                            removedThisPass = true
+                        end)
+                    end
+                end
+                if not canQuery or not removedThisPass then
+                    break
                 end
             end
         end
@@ -483,6 +538,19 @@ function CombatEngine.EnforceCastingLockoutGuard(config, state, pawn, combatMagi
         CombatEngine.ClearStuckCastingLockout(combatMagic, pawn, debugLogFn, "post-unequip-tag-sweep", true)
     elseif hasMagicWeapon then
         state._PendingPostUnequipTagSweepAt = nil
+    end
+
+    -- Ongoing safety sweep: if holding a non-magic weapon (e.g. melee) with no active spell actor
+    -- or mod cast state, drain any lingering CastingTag so primary/secondary melee attacks never lock out.
+    if not hasMagicWeapon and not hasModCastState and curActor == nil then
+        local hasStuckTag, canQuery = CombatEngine.HasStuckCastingTag(combatMagic)
+        if canQuery and hasStuckTag then
+            CombatEngine.ClearStuckCastingLockout(combatMagic, pawn, debugLogFn, "stuck-casting-tag-non-magic", true)
+            if logFn then
+                logFn("Casting lockout guard triggered (stuck-casting-tag-non-magic) -> cleared lingering CastingTag")
+            end
+            return true, "stuck-casting-tag-non-magic"
+        end
     end
 
     -- 2. Timeout guard: clear any stuck in-flight mod state or stuck CurrentSpellActor
@@ -1300,7 +1368,6 @@ function CombatEngine.IsModifierKeyPhysicallyDown(config, pc)
         if mk == "RMB" or mk == "BLOCK" or mk == "RIGHTMOUSE" then
             down = pc:IsInputKeyDown({ KeyName = FName("RightMouseButton") })
                 or pc:IsInputKeyDown({ KeyName = FName("Gamepad_LeftTrigger") })
-                or pc:IsInputKeyDown({ KeyName = FName("Gamepad_LeftShoulder") })
         elseif mk == "SHIFT" then
             down = pc:IsInputKeyDown({ KeyName = FName("LeftShift") }) or pc:IsInputKeyDown({ KeyName = FName("RightShift") })
         elseif mk == "ALT" then
