@@ -551,6 +551,62 @@
           "ge": "GE_AddBurning"
         }
       ]
+    },
+    "RocksplosionBurst": {
+      "enabled": true,
+      "displayName": "Rocksplosion Burst",
+      "description": "Fast 1-button Rocksplosion custom spell using the Rocksplosion montage, charge VFX, stamina cost, per-weapon cue speed, and forward AoE hit.",
+      "category": "Earth",
+      "baseSpell": null,
+      "speed": 1.5,
+      "clamp": true,
+      "requiredMagicLevel": 0,
+      "scaleWithStaff": true,
+      "damageScaling": "full",
+      "runeCost": {
+        "type": "earth",
+        "count": 1
+      },
+      "timelineDuration": "auto",
+      "overlapPolicy": "replace",
+      "cues": [
+        {
+          "type": "stamina",
+          "at": "@0.00",
+          "cost": 12
+        },
+        {
+          "type": "anim",
+          "id": "cast",
+          "at": "@0.00",
+          "asset": "AM_PlayerM_Sorcery_Spellcast_Rocksplosion",
+          "rate": 1.5,
+          "staffRate": 1.2,
+          "wandRate": 1.5,
+          "slot": "FullBody"
+        },
+        {
+          "type": "vfx",
+          "at": "@0.10",
+          "asset": "/Game/Art/VFX/Library/Spells/Rocksplosion/NS_Rocksplosion_Charge.NS_Rocksplosion_Charge",
+          "target": "forward:300",
+          "scale": 1.0,
+          "duration": 1.2
+        },
+        {
+          "type": "hit",
+          "at": "@0.45",
+          "target": "forward:300",
+          "radius": 325,
+          "damage": [
+            60,
+            110
+          ],
+          "class": "Magical",
+          "force": 260,
+          "stun": 0.6
+        }
+      ]
     }
   }
 }

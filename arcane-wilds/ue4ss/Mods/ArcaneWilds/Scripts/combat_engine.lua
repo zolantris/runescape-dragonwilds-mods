@@ -460,7 +460,11 @@ function CombatEngine.EnforceCastingLockoutGuard(config, state, pawn, combatMagi
         return true, "weapon-swapped"
     end
 
-    if not hasMagicWeapon and (justUnequipped or (equipChecked and hasModCastState)) then
+    local hasWeaponBoundCastState = (state.ActiveMacro ~= nil)
+        or (state.PendingAnchorReturn == true)
+        or (hasModCastState and state.CastStartedWithMagicWeapon ~= false)
+
+    if not hasMagicWeapon and (justUnequipped or (equipChecked and hasWeaponBoundCastState)) then
         CombatEngine.ResetAllState(config, state, combatMagic, pawn, debugLogFn, "weapon-unequipped")
         CombatEngine.ClearStuckCastingLockout(combatMagic, pawn, debugLogFn, "weapon-unequipped")
         state._ObservedSpellActor = nil
@@ -1012,6 +1016,7 @@ function CombatEngine.TriggerSpellEntryForPlayer(config, state, pawn, entry, deb
         state.ModCastInFlightSpellObj = entry.spellObj
         state.ModCastInFlightStartedTime = now
         state.CastStartedWeaponName = state.LastKnownWeaponName
+        state.CastStartedWithMagicWeapon = (state.HasMagicWeaponEquipped == true)
         -- Apply stage play rate immediately on frame 0 via Montage_SetPlayRate (without squaring RateScale)
         local baseTargetSpd = tonumber(entry.customOverrideSpeed) or tonumber(state.ActiveStageTargetSpeed) or 1.0
         local targetSpd = CombatEngine.ComputeEffectiveStepSpeed(state, { speed = baseTargetSpd }, entry)
@@ -1025,6 +1030,7 @@ function CombatEngine.TriggerSpellEntryForPlayer(config, state, pawn, entry, deb
 
     if entry.isCustomSpell and entry.hasTimeline then
         local rate = tonumber(entry.customOverrideSpeed) or tonumber(state.ActiveStageTargetSpeed) or 1.0
+        state.CastStartedWithMagicWeapon = (state.HasMagicWeaponEquipped == true)
         local tlInst = TimelineRunner.StartSpellTimeline(
             config, state, pawn, combatMagic, entry, rate,
             CustomSpells, SpellScanner.SafeGetName, debugLogFn)

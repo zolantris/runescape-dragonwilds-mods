@@ -474,6 +474,30 @@ T.Suite("custom_spells + timeline_parser", function()
         T.AssertEq(entry.montageObj, mont, "SpellPlacementMontage should be populated")
     end)
 
+    T.Test("regression: EnforceCastingLockoutGuard does NOT cancel Quick-Cast/timeline cast started without a magic weapon", function()
+        Mock.Reset()
+        local CombatEngine = require("combat_engine")
+        local equipComp = Mock.MakeUObject("PlayerEquipmentComponent /Game/Test.Equip", {
+            GetHeldItemRight = function() return nil end,
+            GetHeldItemLeft = function() return nil end,
+        })
+        local pawn = Mock.MakeUObject("DominionPlayerCharacter /Game/Test.PlayerPawn", {
+            PlayerEquipmentComponent = equipComp,
+        })
+        local state = {
+            HasMagicWeaponEquipped = false,
+            _PrevHasMagicWeaponEquipped = false,
+            CastStartedWithMagicWeapon = false,
+            ActiveTimelines = { { finished = false } },
+            ModCastInFlightSpellObj = Mock.MakeUObject("DominionSpellData /Game/Spells/DA_Spell_Primary_Fire_01.DA_Spell_Primary_Fire_01"),
+            ModCastInFlightStartedTime = 10.0,
+        }
+        local triggered, reason = CombatEngine.EnforceCastingLockoutGuard({}, state, pawn, nil, 10.05, nil, nil)
+        T.AssertFalse(triggered, "must not cancel Quick-Cast started without a magic weapon")
+        T.AssertNil(reason)
+        T.AssertEq(#state.ActiveTimelines, 1, "active timeline must survive")
+    end)
+
     T.Test("BuildTimeline parses requireImpact=true on cues", function()
         local fixture = [[{
             "schemaVersion": 1,
