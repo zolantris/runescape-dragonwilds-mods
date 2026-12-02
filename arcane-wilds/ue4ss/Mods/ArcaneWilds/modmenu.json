@@ -119,8 +119,8 @@
       "key": "QuickCastSpell1",
       "type": "text",
       "label": "Quick-Cast Spell #1",
-      "description": "Spell name from custom_spells.json, spell_names.txt, or DA_Spell_* asset name (e.g. AirBlast).",
-      "default": "AirBlast"
+      "description": "Spell name from custom_spells.json, spell_names.txt, or DA_Spell_* asset name (e.g. FlamesOfZamorak).",
+      "default": "FlamesOfZamorak"
     },
     {
       "key": "QuickCastHotkey2",
@@ -133,8 +133,8 @@
       "key": "QuickCastSpell2",
       "type": "text",
       "label": "Quick-Cast Spell #2",
-      "description": "Spell name for Slot #2 (e.g. FlamesOfZamorak).",
-      "default": "FlamesOfZamorak"
+      "description": "Spell name for Slot #2 (e.g. StormOfArmadyl).",
+      "default": "StormOfArmadyl"
     },
     {
       "key": "QuickCastHotkey3",
@@ -147,8 +147,8 @@
       "key": "QuickCastSpell3",
       "type": "text",
       "label": "Quick-Cast Spell #3",
-      "description": "Spell name for Slot #3 (e.g. StormOfArmadyl).",
-      "default": "StormOfArmadyl"
+      "description": "Spell name for Slot #3 (e.g. SurgeDirectional).",
+      "default": "SurgeDirectional"
     },
     {
       "key": "QuickCastHotkey4",
@@ -161,8 +161,8 @@
       "key": "QuickCastSpell4",
       "type": "text",
       "label": "Quick-Cast Spell #4",
-      "description": "Spell name for Slot #4 (e.g. SaradominStrike).",
-      "default": "SaradominStrike"
+      "description": "Spell name for Slot #4 (e.g. USD_Windstep).",
+      "default": "USD_Windstep"
     },
     {
       "type": "header",

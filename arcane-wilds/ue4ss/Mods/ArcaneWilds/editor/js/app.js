@@ -38,6 +38,8 @@ const state = {
   },
   userQuickCast: {
     overrideDefaults: false,
+    disableAllDefaults: false,
+    disabledDefaults: [],
     bindings: [],
     defaultBindings: [],
   },
@@ -100,8 +102,8 @@ function switchTab(tab) {
   const tabs = [
     ["combos", el.tabBtnCombos, el.panelCombos],
     ["spells", el.tabBtnSpells, el.panelSpells],
-    ["quickcast", el.tabBtnQuickCast, el.panelQuickCast],
     ["utility", el.tabBtnUtility, el.panelUtility],
+    ["quickcast", el.tabBtnQuickCast, el.panelQuickCast],
   ];
   for (const [name, btn, panel] of tabs) {
     const active = name === tab;
@@ -131,9 +133,15 @@ function updateCountsAndStats() {
         return r.enabled !== false;
       }).length;
 
-  const activeQc = state.userQuickCast.overrideDefaults
-    ? state.userQuickCast.bindings.length
-    : state.defaults.quickCast.length;
+  const disabledQcSet = new Set((state.userQuickCast.disabledDefaults || []).map((x) => String(x).toLowerCase()));
+  const activeCustomQc = (state.userQuickCast.bindings || []).filter((b) => b && b.enabled !== false).length;
+  const activeDefaultQc = (state.userQuickCast.overrideDefaults || state.userQuickCast.disableAllDefaults)
+    ? 0
+    : (state.defaults.quickCast || []).filter((b, i) => {
+        const id = String(b?.id || `default.${i + 1}`).toLowerCase();
+        return b && b.enabled !== false && !disabledQcSet.has(id);
+      }).length;
+  const activeQc = activeCustomQc + activeDefaultQc;
 
   el.badgeCombosCount.textContent = String(state.userCombos.rules.length + activeDefaultCombos);
   el.badgeSpellsCount.textContent = String(stats.customSpells);
@@ -259,7 +267,9 @@ const importModal = new ImportModal({
     if (kind === "user_quick_cast" || (kind === "bundle" && doc.quickCast)) {
       const qcDoc = kind === "bundle" ? doc.quickCast : doc;
       if (Array.isArray(qcDoc.bindings)) {
-        state.userQuickCast.overrideDefaults = qcDoc.overrideDefaults !== false;
+        state.userQuickCast.overrideDefaults = qcDoc.overrideDefaults === true;
+        state.userQuickCast.disableAllDefaults = qcDoc.disableAllDefaults === true;
+        state.userQuickCast.disabledDefaults = Array.isArray(qcDoc.disabledDefaults) ? [...qcDoc.disabledDefaults] : [];
         state.userQuickCast.bindings =
           mode === "replace"
             ? structuredClone(qcDoc.bindings)
@@ -292,6 +302,8 @@ function saveWebDraft() {
       userCombos: state.userCombos,
       userQuickCast: {
         overrideDefaults: state.userQuickCast.overrideDefaults === true,
+        disableAllDefaults: state.userQuickCast.disableAllDefaults === true,
+        disabledDefaults: state.userQuickCast.disabledDefaults || [],
         bindings: state.userQuickCast.bindings,
       },
     };
@@ -319,6 +331,8 @@ function loadWebDraft() {
     }
     if (saved?.userQuickCast) {
       state.userQuickCast.overrideDefaults = saved.userQuickCast.overrideDefaults === true;
+      state.userQuickCast.disableAllDefaults = saved.userQuickCast.disableAllDefaults === true;
+      state.userQuickCast.disabledDefaults = Array.isArray(saved.userQuickCast.disabledDefaults) ? saved.userQuickCast.disabledDefaults : [];
       state.userQuickCast.bindings = Array.isArray(saved.userQuickCast.bindings) ? saved.userQuickCast.bindings : [];
     }
     return true;
@@ -463,6 +477,8 @@ async function bootstrap() {
       const uQcMig = migrateDocument("user_quick_cast", parseJsonc(userQcRaw));
       if (!uQcMig.error && uQcMig.doc) {
         state.userQuickCast.overrideDefaults = uQcMig.doc.overrideDefaults === true;
+        state.userQuickCast.disableAllDefaults = uQcMig.doc.disableAllDefaults === true;
+        state.userQuickCast.disabledDefaults = Array.isArray(uQcMig.doc.disabledDefaults) ? uQcMig.doc.disabledDefaults : [];
         state.userQuickCast.bindings = Array.isArray(uQcMig.doc.bindings) ? uQcMig.doc.bindings : [];
       }
 
@@ -572,6 +588,8 @@ async function saveUserQuickCast() {
     schemaVersion: CURRENT_VERSIONS.user_quick_cast,
     format: FORMAT_IDS.user_quick_cast,
     overrideDefaults: state.userQuickCast.overrideDefaults === true,
+    disableAllDefaults: state.userQuickCast.disableAllDefaults === true,
+    disabledDefaults: state.userQuickCast.disabledDefaults || [],
     bindings: state.userQuickCast.bindings,
   };
   const jsonText = JSON.stringify(payload, null, 2);
@@ -598,6 +616,8 @@ async function saveUserQuickCast() {
 
 async function resetUserQuickCast() {
   state.userQuickCast.overrideDefaults = false;
+  state.userQuickCast.disableAllDefaults = false;
+  state.userQuickCast.disabledDefaults = [];
   state.userQuickCast.bindings = [];
   if (state.connected) {
     try {
@@ -633,22 +653,31 @@ async function exportAndReveal(kind) {
     filename = `user_combos-${stamp}.json`;
   } else if (kind === "user_quick_cast") {
     envelope = buildExportEnvelope("user_quick_cast", {
-      overrideDefaults: state.userQuickCast.overrideDefaults,
+      overrideDefaults: state.userQuickCast.overrideDefaults === true,
+      disableAllDefaults: state.userQuickCast.disableAllDefaults === true,
+      disabledDefaults: state.userQuickCast.disabledDefaults || [],
       bindings: state.userQuickCast.bindings,
     }, state.modVersion);
     filename = `user_quick_cast-${stamp}.json`;
   } else {
+    const hasCustomQc =
+      state.userQuickCast.overrideDefaults ||
+      state.userQuickCast.disableAllDefaults ||
+      (state.userQuickCast.disabledDefaults && state.userQuickCast.disabledDefaults.length > 0) ||
+      (state.userQuickCast.bindings && state.userQuickCast.bindings.length > 0);
     envelope = buildExportEnvelope("bundle", {
       disabledDefaults: state.userSpells.disabledDefaults,
       spells: state.userSpells.spells,
       disableAllDefaults: state.userCombos.disableAllDefaults,
       disabledDefaultIds: state.userCombos.disabledDefaultIds,
       rules: state.userCombos.rules.map(cleanRuleForSave),
-      quickCast: state.userQuickCast.overrideDefaults
+      quickCast: hasCustomQc
         ? {
             schemaVersion: CURRENT_VERSIONS.user_quick_cast,
             format: FORMAT_IDS.user_quick_cast,
-            overrideDefaults: true,
+            overrideDefaults: state.userQuickCast.overrideDefaults === true,
+            disableAllDefaults: state.userQuickCast.disableAllDefaults === true,
+            disabledDefaults: state.userQuickCast.disabledDefaults || [],
             bindings: state.userQuickCast.bindings,
           }
         : undefined,

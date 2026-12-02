@@ -413,6 +413,99 @@ function ProgressionScaling.CheckMacroUnlocked(config, pc, pawn, state, macro, r
     return true, nil
 end
 
+-- Resolve the effective target for a QuickCast binding, applying optional progression upgrades.
+-- Returns: effectiveTarget (string), isCombo (bool), upgradedFrom (string or nil), upgradeTier (table or nil)
+function ProgressionScaling.ResolveQuickCastTarget(config, pc, pawn, state, binding, resolveQuickCastFn, parseMacroFn, resolveStepFn)
+    local baseTarget = Trim(binding and binding.target or "")
+    local baseIsCombo = (binding and binding.isCombo == true)
+        or (baseTarget:find("@", 1, true) ~= nil)
+        or (baseTarget:find("->", 1, true) ~= nil)
+
+    if not binding or type(binding.upgrades) ~= "table" or #binding.upgrades == 0 then
+        return baseTarget, baseIsCombo, nil, nil
+    end
+
+    local enforce = not (config and config.EnforceSpellLevelRequirements == false)
+    local bestTier = nil
+    local bestLevel = -1
+
+    for _, tier in ipairs(binding.upgrades) do
+        if type(tier) == "table" then
+            local tTarget = Trim(tier.target or "")
+            if tTarget ~= "" then
+                local tIsCombo = (tier.isCombo == true)
+                    or (tTarget:find("@", 1, true) ~= nil)
+                    or (tTarget:find("->", 1, true) ~= nil)
+                local tierReq = tonumber(tier.requiredMagicLevel)
+                if tierReq and tierReq > 0 then
+                    tierReq = math.floor(tierReq)
+                else
+                    tierReq = 0
+                end
+
+                local unlocked = true
+                local effectiveReq = tierReq
+
+                if enforce then
+                    if tierReq > 0 then
+                        local curLevel = ProgressionScaling.GetPlayerSkillLevel(pc, pawn, tier.skill or "magic")
+                        if curLevel == nil or curLevel < tierReq then
+                            unlocked = false
+                        end
+                    end
+
+                    if unlocked then
+                        if tIsCombo and parseMacroFn then
+                            local parsed = parseMacroFn(tTarget)
+                            if parsed and parsed[1] then
+                                local ok = ProgressionScaling.CheckMacroUnlocked(config, pc, pawn, state, parsed[1], resolveStepFn)
+                                if not ok then
+                                    unlocked = false
+                                end
+                            end
+                        elseif not tIsCombo and resolveQuickCastFn then
+                            local ent = resolveQuickCastFn(state, tTarget)
+                            if ent then
+                                local spellReq = ProgressionScaling.GetSpellRequirement(config, ent)
+                                if spellReq > effectiveReq then
+                                    effectiveReq = spellReq
+                                end
+                                local ok = ProgressionScaling.CheckSpellUnlocked(config, pc, pawn, ent)
+                                if not ok then
+                                    unlocked = false
+                                end
+                            end
+                        end
+                    end
+                elseif not tIsCombo and resolveQuickCastFn then
+                    local ent = resolveQuickCastFn(state, tTarget)
+                    if ent then
+                        local spellReq = ProgressionScaling.GetSpellRequirement(config, ent)
+                        if spellReq > effectiveReq then
+                            effectiveReq = spellReq
+                        end
+                    end
+                end
+
+                if unlocked and effectiveReq >= bestLevel then
+                    bestLevel = effectiveReq
+                    bestTier = {
+                        target = tTarget,
+                        isCombo = tIsCombo,
+                        requiredMagicLevel = effectiveReq,
+                        skill = tier.skill or "magic",
+                    }
+                end
+            end
+        end
+    end
+
+    if bestTier then
+        return bestTier.target, bestTier.isCombo, baseTarget, bestTier
+    end
+    return baseTarget, baseIsCombo, nil, nil
+end
+
 local function MakeFTextSafe(strVal)
     local s = tostring(strVal or "")
     local ft = nil

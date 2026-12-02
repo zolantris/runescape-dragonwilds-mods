@@ -14,8 +14,19 @@
     "exportedAt": { "type": "string" },
     "overrideDefaults": {
       "type": "boolean",
-      "default": true,
-      "description": "When true, replaces the mod's default quick_cast.json bindings with the bindings listed here."
+      "default": false,
+      "description": "Legacy full-replace mode: when true, replaces the mod's default quick_cast.json bindings entirely. When false (default), merges active mod defaults with custom bindings."
+    },
+    "disableAllDefaults": {
+      "type": "boolean",
+      "default": false,
+      "description": "When true (in layered mode), disables all mod default quick-cast bindings while keeping custom bindings active."
+    },
+    "disabledDefaults": {
+      "type": "array",
+      "default": [],
+      "items": { "type": "string", "minLength": 1 },
+      "description": "IDs of mod default quick-cast bindings explicitly disabled by the player."
     },
     "bindings": {
       "type": "array",
@@ -24,6 +35,11 @@
         "required": ["keys", "target"],
         "additionalProperties": false,
         "properties": {
+          "id": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Optional stable identifier for a binding (used by mod defaults so players can disable individual defaults)."
+          },
           "enabled": { "type": "boolean", "default": true },
           "modifier": {
             "type": "string",
@@ -44,7 +60,35 @@
           "target": {
             "type": "string",
             "minLength": 1,
-            "description": "Spell ID, detected spell name, or inline combo chain."
+            "description": "Base spell ID, detected spell name, or inline combo chain (cast when no higher upgrade tier is unlocked)."
+          },
+          "upgrades": {
+            "type": "array",
+            "default": [],
+            "description": "Optional progression upgrade tiers. When the player meets a tier's skill requirement, the highest unlocked upgrade replaces the base target.",
+            "items": {
+              "type": "object",
+              "required": ["target"],
+              "additionalProperties": false,
+              "properties": {
+                "target": {
+                  "type": "string",
+                  "minLength": 1,
+                  "description": "Upgraded spell ID, detected spell name, or inline combo chain."
+                },
+                "requiredMagicLevel": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "description": "Optional minimum Magic level required to upgrade to this target. If omitted, uses the target spell's own requiredMagicLevel."
+                },
+                "skill": {
+                  "type": "string",
+                  "minLength": 1,
+                  "default": "magic",
+                  "description": "Optional skill name for requiredMagicLevel (defaults to magic)."
+                }
+              }
+            }
           }
         }
       }

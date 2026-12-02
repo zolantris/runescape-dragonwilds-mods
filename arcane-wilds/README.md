@@ -30,11 +30,12 @@
 ### Quick-Cast Hotkeys & EnhancedInput Suppression
 * **Direct Spell & Combo Hotkeys (`quick_cast.json` & Mod Menu)**:
   * Cast any custom spell, native `DA_Spell_*` asset, or inline combo chain instantly—even without a magic weapon equipped—using keyboard and controller bindings with `Block`, `Run` (`Shift` / `L3`), `Special` (`MMB` / `RB` / `RT`), `Shift`, `Alt`, `Ctrl`, or `None` modifiers (plus `GP_L3`, `GP_R3`, D-Pad aliases, and per-binding `controllerModifier` overrides).
-  * Ships with 4 default bindings (editable in `quick_cast.json` for unlimited slots, or via Slots #1–#4 in Mod Menu / `config.txt`):
-    * `Block + 1` / `GP_X` -> **Saradomin Godsword**
-    * `Block + 2` / `GP_Y` -> **Flames of Zamorak**
-    * `Block + 3` / `GP_B` -> **Storm of Armadyl**
-    * `Block + 4` / `GP_A` -> **Saradomin Strike**
+  * Ships with 8 default bindings in `quick_cast.json` (Slots #1–#4 also editable in Mod Menu / `config.txt`, or customize unlimited slots in Arcane Wilds Studio):
+    * `Block + 1` / `GP_X` -> **Flames of Zamorak**
+    * `Block + 2` / `GP_Y` -> **Air Blast (`DA_Spell_Secondary_Air_HOLD`)** below Magic 77, auto-upgrading to **Storm of Armadyl** at Magic 77+
+    * `Block + 3` / `GP_B` -> **Surge Directional** *(directional surge dodge)*
+    * `Block + 4` / `GP_A` -> **Windstep** (`USD_Windstep` utility spell — requires Windstep on hotbar/radial)
+    * `Block + 5–8` / `D-Pad` -> **Fire Surge Combo**, **Tidal Surge Combo**, **Rocksplosion Burst**, **Saradomin Strike**
 * **Conflict-Free Input Suppression (`QuickCastSuppressGameActions=true`)**: Dynamically constructs a high-priority `UInputMappingContext` and `UInputAction` at runtime while holding your Quick-Cast modifier so vanilla Hotbar 1–4 and controller face-button actions do not trigger alongside Quick-Cast, restoring normal bindings immediately on release.
 
 ### Animation Pacing, Special Abilities & Rune Accuracy
@@ -55,8 +56,7 @@ Define complete custom spells in `custom_spells.json` (JSONC comments and traili
 | `FlamesOfZamorak` | Flames of Zamorak | Magic 20 | 2× Fire | Powered by `DA_ZamorakStaff_Special` with speed scaling and finisher clamp. |
 | `SaradominStrike` | Saradomin Strike | Magic 30 | 2× Air | Line-of-sight `chainstrike` lightning barrage that scales strike count with Magic level, prioritizes unique nearby enemies, stuns targets, and scales with staff & Magic stats. |
 | `StormOfArmadyl` | Storm of Armadyl | Magic 77 | 2× Air | Fires an Air Bolt with projectile impact tracking (`trackImpact`), erupting a windstorm AoE on impact with pushback, knockup, stun, and staff/Magic damage scaling. |
-| `SaradominGodsword` | Saradomin Godsword | — | 1× Air | Spawns `BP_Godsword_Special_Saradomin_C` with the 2H Greatsword secondary montage and melee spin AoE hitbox. |
-| `ArcaneDodgeDirection` / `SurgeDirectional` | Arcane Dodge / Surge Directional | — | 1× Air / — | Directional surge dodge selecting Forward, Back, Right, or Left animations from live movement input (defaulting to Back). |
+| `SurgeDirectional` | Surge Directional | — | — | Directional surge dodge selecting Forward, Back, Right, or Left animations from live movement input (defaulting to Back). |
 | `DemoDoubleFireImpactEffect` | Demo Double Fire Impact Effect | — | 1× Fire | Two-stage Fire projectile showcasing multi-ID impact triggers (`>proj1,proj2`), `requireImpact`, AoE damage, knockback, and stun. |
 | `RocksplosionBurst` | Rocksplosion Burst | — | 1× Earth | 1-button Earth AoE showcasing `stamina` cue cost, per-weapon playback multipliers (`staffRate`/`wandRate`), and stun. |
 | `SaradominTempest` *(disabled)* | Saradomin Tempest | — | 2× Air | Reference template demonstrating layered multi-slot animations, ring-pattern VFX, `GE_AddBurning`, and target hit-react cues. |

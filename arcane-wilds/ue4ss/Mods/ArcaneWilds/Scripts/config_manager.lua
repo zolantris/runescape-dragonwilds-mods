@@ -165,14 +165,14 @@ local DEFAULT_QUICK_CAST_JSON_CONTENT = table.concat({
     '  "$schema": "./schemas/user_quick_cast.schema.json",',
     '  "schemaVersion": 1,',
     '  "bindings": [',
-    '    { "enabled": true, "modifier": "BLOCK", "keys": ["1", "GP_X"], "target": "AirBlast" },',
-    '    { "enabled": true, "modifier": "BLOCK", "keys": ["2", "GP_Y"], "target": "FlamesOfZamorak" },',
-    '    { "enabled": true, "modifier": "BLOCK", "keys": ["3", "GP_B"], "target": "StormOfArmadyl" },',
-    '    { "enabled": true, "modifier": "BLOCK", "keys": ["4", "GP_A"], "target": "SaradominStrike" },',
-    '    { "enabled": true, "modifier": "BLOCK", "keys": ["5", "GP_UP"], "target": "FireSurgeCombo" },',
-    '    { "enabled": true, "modifier": "BLOCK", "keys": ["6", "GP_RIGHT"], "target": "TidalSurgeCombo" },',
-    '    { "enabled": true, "modifier": "BLOCK", "keys": ["7", "GP_DOWN"], "target": "SaradominGodsword" },',
-    '    { "enabled": true, "modifier": "BLOCK", "keys": ["8", "GP_LEFT"], "target": "SaradominTempest" }',
+    '    { "id": "default.flames_of_zamorak", "enabled": true, "modifier": "BLOCK", "keys": ["1", "GP_X"], "target": "FlamesOfZamorak" },',
+    '    { "id": "default.storm_of_armadyl", "enabled": true, "modifier": "BLOCK", "keys": ["2", "GP_Y"], "target": "StormOfArmadyl" },',
+    '    { "id": "default.surge_directional", "enabled": true, "modifier": "BLOCK", "keys": ["3", "GP_B"], "target": "SurgeDirectional" },',
+    '    { "id": "default.windstep", "enabled": true, "modifier": "BLOCK", "keys": ["4", "GP_A"], "target": "USD_Windstep" },',
+    '    { "id": "default.fire_surge_combo", "enabled": true, "modifier": "BLOCK", "keys": ["5", "GP_UP"], "target": "FireSurgeCombo" },',
+    '    { "id": "default.tidal_surge_combo", "enabled": true, "modifier": "BLOCK", "keys": ["6", "GP_RIGHT"], "target": "TidalSurgeCombo" },',
+    '    { "id": "default.rocksplosion_burst", "enabled": true, "modifier": "BLOCK", "keys": ["7", "GP_DOWN"], "target": "RocksplosionBurst" },',
+    '    { "id": "default.saradomin_strike", "enabled": true, "modifier": "BLOCK", "keys": ["8", "GP_LEFT"], "target": "SaradominStrike" }',
     '  ]',
     '}'
 }, "\n") .. "\n"
@@ -182,10 +182,10 @@ local DEFAULT_QUICK_CAST_CONTENT = table.concat({
     "# Syntax: [Modifier +] Key1, Key2 = SpellName (or Category@spell:speed -> ...)",
     "# Modifiers: Block (RMB / LT / RB), Run (Shift / L3), Special (MMB / RB / RT), Shift, Alt, Ctrl, None",
     "# Controller Aliases: GP_X, GP_Y, GP_B, GP_A, GP_LB, GP_RB, GP_LT, GP_RT, GP_L3, GP_R3, GP_UP/DOWN/LEFT/RIGHT",
-    "Block + 1, GP_X = AirBlast",
-    "Block + 2, GP_Y = FlamesOfZamorak",
-    "Block + 3, GP_B = StormOfArmadyl",
-    "Block + 4, GP_A = SaradominStrike"
+    "Block + 1, GP_X = FlamesOfZamorak",
+    "Block + 2, GP_Y = StormOfArmadyl",
+    "Block + 3, GP_B = SurgeDirectional",
+    "Block + 4, GP_A = USD_Windstep"
 }, "\n") .. "\n"
 
 local ORDERED_CONFIG_KEYS = {
@@ -239,13 +239,13 @@ function ConfigManager.CreateDefaultConfig()
         QuickCastSuppressGameActions = true,
         ActiveQuickCastCount = "Loading quick_cast.json...",
         QuickCastHotkey1 = "1,GP_X",
-        QuickCastSpell1 = "AirBlast",
+        QuickCastSpell1 = "FlamesOfZamorak",
         QuickCastHotkey2 = "2,GP_Y",
-        QuickCastSpell2 = "FlamesOfZamorak",
+        QuickCastSpell2 = "StormOfArmadyl",
         QuickCastHotkey3 = "3,GP_B",
-        QuickCastSpell3 = "StormOfArmadyl",
+        QuickCastSpell3 = "SurgeDirectional",
         QuickCastHotkey4 = "4,GP_A",
-        QuickCastSpell4 = "SaradominStrike",
+        QuickCastSpell4 = "USD_Windstep",
         TriggerComboOnModifierHold = false,
         EnableAutoAttackHold = true,
         AutoAttackAllCombos = true,
@@ -984,10 +984,25 @@ local function ParseUserQuickCastJson(rawJson, defaultRequireMod)
     if migErr or type(migrated) ~= "table" then
         return nil, nil, tostring(migErr or "migration error")
     end
-    local overrideDefaults = (migrated.overrideDefaults ~= false)
+    local overrideDefaults
+    if migrated.overrideDefaults ~= nil then
+        overrideDefaults = (migrated.overrideDefaults == true)
+    elseif migrated.disabledDefaults ~= nil or migrated.disableAllDefaults ~= nil then
+        overrideDefaults = false
+    else
+        overrideDefaults = true
+    end
+    local disableAllDefaults = (migrated.disableAllDefaults == true)
+    local disabledDefaults = {}
+    if type(migrated.disabledDefaults) == "table" then
+        for _, id in ipairs(migrated.disabledDefaults) do
+            local cid = ConfigManager.Trim(tostring(id or ""))
+            if cid ~= "" then table.insert(disabledDefaults, cid) end
+        end
+    end
     local bindings = {}
     if type(migrated.bindings) == "table" then
-        for _, item in ipairs(migrated.bindings) do
+        for idx, item in ipairs(migrated.bindings) do
             if type(item) == "table" and item.enabled ~= false then
                 local target = ConfigManager.Trim(tostring(item.target or ""))
                 local rawKeys = {}
@@ -1009,13 +1024,46 @@ local function ParseUserQuickCastJson(rawJson, defaultRequireMod)
                         elseif cm == "OFF" or cm == "FALSE" then cm = "NONE" end
                         if cm ~= "" then ctrlMod = cm end
                     end
+                    local itemId = item.id ~= nil and ConfigManager.Trim(tostring(item.id)) or nil
+                    if itemId == "" then itemId = nil end
+                    local upgrades = nil
+                    if type(item.upgrades) == "table" and #item.upgrades > 0 then
+                        local parsedUpgrades = {}
+                        for _, u in ipairs(item.upgrades) do
+                            if type(u) == "table" then
+                                local uTarget = ConfigManager.Trim(tostring(u.target or ""))
+                                if uTarget ~= "" then
+                                    local uReq = tonumber(u.requiredMagicLevel)
+                                    if uReq and uReq > 0 then
+                                        uReq = math.floor(uReq)
+                                    else
+                                        uReq = nil
+                                    end
+                                    local uSkill = u.skill ~= nil and ConfigManager.Trim(tostring(u.skill)) or nil
+                                    if uSkill == "" then uSkill = nil end
+                                    table.insert(parsedUpgrades, {
+                                        target = uTarget,
+                                        isCombo = (uTarget:find("@", 1, true) ~= nil) or (uTarget:find("->", 1, true) ~= nil),
+                                        requiredMagicLevel = uReq,
+                                        skill = uSkill or "magic",
+                                    })
+                                end
+                            end
+                        end
+                        if #parsedUpgrades > 0 then
+                            upgrades = parsedUpgrades
+                        end
+                    end
                     local keysRaw = table.concat(rawKeys, ", ")
                     table.insert(bindings, {
+                        id = itemId,
+                        defaultIndex = idx,
                         modifier = mod,
                         controllerModifier = ctrlMod,
                         keysRaw = keysRaw,
                         rawKeys = rawKeys,
                         target = target,
+                        upgrades = upgrades,
                         isCombo = (target:find("@", 1, true) ~= nil) or (target:find("->", 1, true) ~= nil),
                         raw = mod .. (ctrlMod and ("/" .. ctrlMod) or "") .. " + " .. keysRaw .. " = " .. target,
                     })
@@ -1023,7 +1071,75 @@ local function ParseUserQuickCastJson(rawJson, defaultRequireMod)
             end
         end
     end
-    return bindings, overrideDefaults, nil
+    return bindings, {
+        overrideDefaults = overrideDefaults,
+        disableAllDefaults = disableAllDefaults,
+        disabledDefaults = disabledDefaults,
+    }, nil
+end
+
+local function NormalizeConflictMod(m)
+    local up = ConfigManager.Trim(tostring(m or "NONE")):upper()
+    if up == "" or up == "OFF" or up == "FALSE" then return "NONE" end
+    if up == "RMB" or up == "MODIFIER" or up == "MOD" then return "BLOCK" end
+    return up
+end
+
+local function IsGamepadKeyToken(k)
+    local up = ConfigManager.Trim(tostring(k or "")):upper()
+    return up:sub(1, 3) == "GP_" or up:sub(1, 8) == "GAMEPAD_"
+end
+
+function ConfigManager.DetectQuickCastConflicts(bindings)
+    local byChord = {}
+    local order = {}
+    if type(bindings) ~= "table" then return {} end
+
+    for idx, b in ipairs(bindings) do
+        if type(b) == "table" and b.enabled ~= false then
+            local baseMod = NormalizeConflictMod(b.modifier)
+            local ctrlMod = (b.controllerModifier and b.controllerModifier ~= "")
+                and NormalizeConflictMod(b.controllerModifier)
+                or baseMod
+            local keys = b.rawKeys
+            if type(keys) ~= "table" and type(b.keys) == "table" then
+                keys = b.keys
+            end
+            if type(keys) == "table" then
+                local seenInBinding = {}
+                for _, rawK in ipairs(keys) do
+                    local nk = ConfigManager.Trim(tostring(rawK or "")):upper()
+                    if nk ~= "" then
+                        local effMod = IsGamepadKeyToken(nk) and ctrlMod or baseMod
+                        local chord = effMod .. " + " .. nk
+                        if not seenInBinding[chord] then
+                            seenInBinding[chord] = true
+                            if not byChord[chord] then
+                                byChord[chord] = { chord = chord, modifier = effMod, key = nk, bindings = {} }
+                                table.insert(order, chord)
+                            end
+                            table.insert(byChord[chord].bindings, {
+                                index = idx,
+                                id = b.id,
+                                source = b.source or "user",
+                                target = b.target or "",
+                            })
+                        end
+                    end
+                end
+            end
+        end
+    end
+
+    table.sort(order)
+    local conflicts = {}
+    for _, chord in ipairs(order) do
+        local entry = byChord[chord]
+        if #entry.bindings > 1 then
+            table.insert(conflicts, entry)
+        end
+    end
+    return conflicts
 end
 
 local function SerializeQuickCastJsonFromConfig(config)
@@ -1157,36 +1273,76 @@ function ConfigManager.LoadQuickCastFile(paths, config, state, logFn, forceReloa
         local isInitial = (state.LastQuickCastRaw == nil)
         state.LastQuickCastRaw = combinedKey
 
+        local defaultBindings = nil
+        if useJson then
+            local jBindings, _, jErr = ParseUserQuickCastJson(raw, config.QuickCastRequireModifier ~= false)
+            if jErr then
+                if logFn then
+                    logFn("[ERROR] Failed to parse " .. baseLabel .. " (" .. tostring(jErr) .. ") - keeping previous quick-cast bindings")
+                end
+                defaultBindings = state.QuickCastBindings or {}
+            else
+                defaultBindings = jBindings
+            end
+        else
+            defaultBindings = ParseQuickCastBindings(raw, config.QuickCastRequireModifier ~= false)
+        end
+        for idx, db in ipairs(defaultBindings) do
+            db.source = "default"
+            if not db.id then db.id = "default." .. tostring(db.defaultIndex or idx) end
+        end
+
         local activeBindings = nil
         local sourceLabel = baseLabel
         if userQcRaw and ConfigManager.Trim(userQcRaw) ~= "" then
-            local uBindings, overrideDefaults, uErr = ParseUserQuickCastJson(userQcRaw, config.QuickCastRequireModifier ~= false)
+            local uBindings, uOpts, uErr = ParseUserQuickCastJson(userQcRaw, config.QuickCastRequireModifier ~= false)
             if uErr then
                 if logFn then
                     logFn("[ERROR] Failed to parse user_quick_cast.json (" .. tostring(uErr) .. ") - falling back to " .. baseLabel)
                 end
-            elseif overrideDefaults then
+            elseif uOpts and uOpts.overrideDefaults then
+                for _, ub in ipairs(uBindings) do ub.source = "user" end
                 activeBindings = uBindings
                 sourceLabel = "user_quick_cast.json"
+            else
+                local disabledSet = {}
+                if uOpts and type(uOpts.disabledDefaults) == "table" then
+                    for _, did in ipairs(uOpts.disabledDefaults) do
+                        disabledSet[tostring(did):lower()] = true
+                    end
+                end
+                local merged = {}
+                if not (uOpts and uOpts.disableAllDefaults) then
+                    for _, db in ipairs(defaultBindings) do
+                        local keyId = tostring(db.id or ""):lower()
+                        if not disabledSet[keyId] then
+                            table.insert(merged, db)
+                        end
+                    end
+                end
+                for _, ub in ipairs(uBindings) do
+                    ub.source = "user"
+                    table.insert(merged, ub)
+                end
+                activeBindings = merged
+                sourceLabel = baseLabel .. " + user_quick_cast.json"
             end
         end
 
         if activeBindings == nil then
-            if useJson then
-                local jBindings, _, jErr = ParseUserQuickCastJson(raw, config.QuickCastRequireModifier ~= false)
-                if jErr then
-                    if logFn then
-                        logFn("[ERROR] Failed to parse " .. baseLabel .. " (" .. tostring(jErr) .. ") - keeping previous quick-cast bindings")
-                    end
-                    activeBindings = state.QuickCastBindings or {}
-                else
-                    activeBindings = jBindings
-                end
-            else
-                activeBindings = ParseQuickCastBindings(raw, config.QuickCastRequireModifier ~= false)
-            end
+            activeBindings = defaultBindings
         end
         state.QuickCastBindings = activeBindings
+        state.QuickCastConflicts = ConfigManager.DetectQuickCastConflicts(activeBindings)
+        if #state.QuickCastConflicts > 0 and logFn then
+            for _, c in ipairs(state.QuickCastConflicts) do
+                local targets = {}
+                for _, b in ipairs(c.bindings) do
+                    table.insert(targets, tostring(b.target) .. " (" .. tostring(b.source) .. ")")
+                end
+                logFn(string.format("[WARN] Quick-Cast conflict on [%s]: %s", c.chord, table.concat(targets, " vs ")))
+            end
+        end
 
         -- Sync first 4 entries back into config.txt so Mod Menu reflects quick-cast edits
         local changedCfg = false

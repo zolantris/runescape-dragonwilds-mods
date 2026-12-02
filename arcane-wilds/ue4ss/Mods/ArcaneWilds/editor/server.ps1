@@ -491,10 +491,25 @@ try {
                                 $keys = @($item.keys | ForEach-Object { ([string]$_).Trim() } | Where-Object { $_ -ne "" })
                                 $target = if ($item.target) { ([string]$item.target).Trim() } else { "" }
                                 $enabled = if ($null -ne $item.enabled) { [bool]$item.enabled } else { $true }
+                                $id = if ($item.id) { ([string]$item.id).Trim() } else { "" }
                                 $ctrlMod = if ($item.controllerModifier) { ([string]$item.controllerModifier).Trim().ToUpperInvariant() } else { "" }
                                 if ($keys.Count -gt 0 -and $target -ne "") {
                                     $entry = [ordered]@{ enabled = $enabled; modifier = $mod; keys = $keys; target = $target }
+                                    if ($id -ne "") { $entry.id = $id }
                                     if ($ctrlMod -ne "") { $entry.controllerModifier = $ctrlMod }
+                                    if ($item.upgrades -and @($item.upgrades).Count -gt 0) {
+                                        $ups = @()
+                                        foreach ($u in @($item.upgrades)) {
+                                            $uTarget = if ($u.target) { ([string]$u.target).Trim() } else { "" }
+                                            if ($uTarget -ne "") {
+                                                $uObj = [ordered]@{ target = $uTarget }
+                                                if ($null -ne $u.requiredMagicLevel) { $uObj.requiredMagicLevel = [int]$u.requiredMagicLevel }
+                                                if ($u.skill) { $uObj.skill = ([string]$u.skill).Trim() }
+                                                $ups += $uObj
+                                            }
+                                        }
+                                        if ($ups.Count -gt 0) { $entry.upgrades = $ups }
+                                    }
                                     $qcBindings += $entry
                                 }
                             }

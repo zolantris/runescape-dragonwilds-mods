@@ -551,4 +551,36 @@ T.Suite("input_blocker", function()
             function(_, m) return m == "RUN" end, NormalizeKey, {})
         T.AssertEq(#suppressed, 1)
         T.AssertEq(suppressed[1], "One")
-    end)end)
+    end)
+
+    T.Test("shared action BLOCK resolves to RMB + LT + LB and works as a key under RUN modifier", function()
+        T.AssertEq(InputBlocker.GetSharedActionName("block"), "BLOCK")
+        T.AssertEq(InputBlocker.GetSharedActionName("  BLOCK "), "BLOCK")
+        local keys = InputBlocker.ResolveSharedAction({}, "BLOCK")
+        T.AssertEq(#keys, 3)
+        T.AssertEq(keys[1], "RightMouseButton")
+        T.AssertEq(keys[2], "Gamepad_LeftTrigger")
+        T.AssertEq(keys[3], "Gamepad_LeftShoulder")
+        keys[1] = "X"
+        T.AssertEq(InputBlocker.DEFAULT_BLOCK_KEYS[1], "RightMouseButton")
+
+        local env = SetupEnhancedInputEnvironment()
+        local config = ConfigManager.CreateDefaultConfig()
+        local bindings = {
+            { modifier = "RUN", keysRaw = "BLOCK", target = "AirBlast" }
+        }
+        local function parseShared(raw)
+            local resolved = InputBlocker.ResolveSharedAction({}, raw)
+            return resolved or ParseKeyList(raw)
+        end
+        local suppressed = InputBlocker.CollectActiveSuppressedKeys(
+            config, env.pc, bindings, parseShared,
+            function(_, m) return m == "RUN" end, NormalizeKey, {})
+        T.AssertEq(#suppressed, 3)
+        local keySet = {}
+        for _, k in ipairs(suppressed) do keySet[k] = true end
+        T.AssertTrue(keySet["RightMouseButton"])
+        T.AssertTrue(keySet["Gamepad_LeftTrigger"])
+        T.AssertTrue(keySet["Gamepad_LeftShoulder"])
+    end)
+end)
