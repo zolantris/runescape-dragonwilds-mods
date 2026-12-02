@@ -3419,7 +3419,7 @@ function TimelineRunner.ExportLoadedVfxFile(outPath, logFn, existingLookup)
             table.insert(buckets[3].items, entry)
         elseif low:find("air", 1, true) or low:find("wind", 1, true) or low:find("gust", 1, true) or low:find("vortex", 1, true) then
             table.insert(buckets[4].items, entry)
-        elseif low:find("earth", 1, true) or low:find("rock", 1, true) or low:find("stone", 1, true) or low:find("boulder", 1, true) or low:find("vine", 1, true) or low:find("guthix", 1, true) then
+        elseif low:find("earth", 1, true) or low:find("rock", 1, true) or low:find("stone", 1, true) or low:find("blast", 1, true) or low:find("vine", 1, true) or low:find("guthix", 1, true) then
             table.insert(buckets[5].items, entry)
         elseif low:find("spell", 1, true) or low:find("magic", 1, true) or low:find("godsword", 1, true) or low:find("saradomin", 1, true) or low:find("special", 1, true) or low:find("hit", 1, true) or low:find("impact", 1, true) or low:find("slash", 1, true) or low:find("aoe", 1, true) then
             table.insert(buckets[6].items, entry)

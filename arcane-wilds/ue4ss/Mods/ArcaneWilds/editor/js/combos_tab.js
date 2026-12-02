@@ -178,7 +178,7 @@ export class CombosTab {
       enabled: true,
       weight: 5,
       stages: [
-        { category: "Air", spells: ["bolt", "gust"], speed: 2.0 },
+        { category: "Air", spells: ["bolt_1", "bolt_2"], speed: 2.0 },
       ],
     };
     uState.rules.push(newRule);

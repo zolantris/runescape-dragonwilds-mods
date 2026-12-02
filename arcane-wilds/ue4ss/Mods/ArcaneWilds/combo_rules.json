@@ -11,10 +11,10 @@
         {
           "category": "Air",
           "spells": [
-            "bolt",
+            "bolt_1",
+            "bolt_2",
             "gust",
-            "vortex",
-            "slam"
+            "vortex"
           ],
           "speed": 2.2
         }
@@ -29,9 +29,9 @@
         {
           "category": "Water",
           "spells": [
-            "bolt",
+            "bolt_1",
+            "bolt_2",
             "waterfall",
-            "wave",
             "tsunami"
           ],
           "speed": 2.2
@@ -71,9 +71,9 @@
         {
           "category": "Earth",
           "spells": [
-            "bolt",
-            "spike",
-            "shatter"
+            "bolt_1",
+            "bolt_2",
+            "tunnel"
           ],
           "speed": 2.0
         },
@@ -106,8 +106,8 @@
         {
           "category": "Air",
           "spells": [
-            "bolt",
-            "gust"
+            "bolt_1",
+            "bolt_2"
           ],
           "speed": 2.2
         },
@@ -162,8 +162,8 @@
         {
           "category": "Water",
           "spells": [
-            "bolt",
-            "waterfall"
+            "bolt_1",
+            "bolt_2"
           ],
           "speed": 2.2
         },
@@ -181,7 +181,7 @@
         {
           "category": "Water",
           "spells": [
-            "bolt"
+            "bolt_1"
           ],
           "speed": 2.2
         },
@@ -200,7 +200,7 @@
         {
           "category": "Air",
           "spells": [
-            "slam"
+            "vortex"
           ],
           "speed": 1.5
         },
@@ -214,7 +214,7 @@
         {
           "category": "Earth",
           "spells": [
-            "boulder"
+            "blast"
           ],
           "speed": 1.5
         },
@@ -236,8 +236,8 @@
         {
           "category": "Air",
           "spells": [
-            "bolt",
-            "gust",
+            "bolt_1",
+            "bolt_2",
             "hold"
           ],
           "speed": 1.8

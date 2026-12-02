@@ -60,7 +60,7 @@ T.Suite("combo_rules + rule_parser + combat_engine", function()
                     "enabled": true,
                     "weight": 5,
                     "stages": [
-                        { "category": "Air", "spells": ["bolt"], "speed": 1.5 },
+                        { "category": "Air", "spells": ["bolt_1"], "speed": 1.5 },
                         { "spell": "SaradominGodsword", "speed": 1.0 }
                     ]
                 }
@@ -91,8 +91,8 @@ T.Suite("combo_rules + rule_parser + combat_engine", function()
 
         -- Verify default QuickCast slots #1-#4
         local defCfg = ConfigManager.CreateDefaultConfig()
-        T.AssertEq(defCfg.QuickCastSpell1, "FlamesOfZamorak")
-        T.AssertEq(defCfg.QuickCastSpell2, "StormOfArmadyl")
+        T.AssertEq(defCfg.QuickCastSpell1, "FireBlast")
+        T.AssertEq(defCfg.QuickCastSpell2, "AirBlast")
         T.AssertEq(defCfg.QuickCastSpell3, "SurgeDirectional")
         T.AssertEq(defCfg.QuickCastSpell4, "USD_Windstep")
 
@@ -134,7 +134,7 @@ T.Suite("combo_rules + rule_parser + combat_engine", function()
 
     T.Test("regression: legacy single-stage DSL parses :speed :weight in consistent order", function()
         local byCat, globalMap = LoadDefaultNameMaps()
-        local macros, err = RuleParser.ParseWeightedMacros("Air@bolt,gust,vortex,slam:2.2 :5;", byCat, globalMap, {})
+        local macros, err = RuleParser.ParseWeightedMacros("Air@bolt_1,bolt_2,gust,vortex:2.2 :5;", byCat, globalMap, {})
         T.AssertNil(err)
         T.AssertEq(#macros, 1)
         T.AssertNear(macros[1].stages[1].speed, 2.2, 1e-4, "single-stage token 2 must be speed")
@@ -266,7 +266,7 @@ T.Suite("combo_rules + rule_parser + combat_engine", function()
                     "enabled": true,
                     "weight": 5,
                     "stages": [
-                        { "category": "Air", "spells": ["bolt"], "speed": 1.5 },
+                        { "category": "Air", "spells": ["bolt_1"], "speed": 1.5 },
                         { "spell": "SaradominGodsword", "speed": 1.0 }
                     ]
                 }
@@ -285,7 +285,7 @@ T.Suite("combo_rules + rule_parser + combat_engine", function()
         T.AssertContains(err, "missing 'stages' array or 'chain' string")
     end)
 
-    T.Test("Earth.boulder resolves to DA_Spell_Primary_Earth_04_NEW and spell_names.txt has no duplicate aliases", function()
+    T.Test("Earth, Air, Water aliases match attack slots, no wand aliases, and no duplicate aliases", function()
         local byCat, globalMap = LoadDefaultNameMaps()
         local raw = [[{
             "rules": [
@@ -294,7 +294,7 @@ T.Suite("combo_rules + rule_parser + combat_engine", function()
                     "enabled": true,
                     "weight": 5,
                     "stages": [
-                        { "category": "Earth", "spells": ["bolt", "spike", "shatter", "boulder"], "speed": 2.0 }
+                        { "category": "Earth", "spells": ["bolt_1", "bolt_2", "tunnel", "blast"], "speed": 2.0 }
                     ]
                 }
             ]
@@ -302,8 +302,21 @@ T.Suite("combo_rules + rule_parser + combat_engine", function()
         local macros, err = RuleParser.ParseWeightedMacros(raw, byCat, globalMap, {})
         T.AssertNil(err)
         T.AssertEq(#macros, 1)
+        T.AssertEq(macros[1].stages[1].steps[1].assetName, "DA_Spell_Primary_Earth_01")
+        T.AssertEq(macros[1].stages[1].steps[2].assetName, "DA_Spell_Primary_Earth_02")
+        T.AssertEq(macros[1].stages[1].steps[3].assetName, "DA_Spell_Primary_Earth_03")
         T.AssertEq(macros[1].stages[1].steps[4].assetName, "DA_Spell_Primary_Earth_04_NEW")
-        T.AssertEq(byCat["earth"]["boulder"], "DA_Spell_Primary_Earth_04_NEW")
+        T.AssertEq(byCat["earth"]["blast"], "DA_Spell_Primary_Earth_04_NEW")
+        T.AssertEq(byCat["air"]["gust"], "DA_Spell_Primary_Air_03")
+        T.AssertEq(byCat["air"]["vortex"], "DA_Spell_Primary_Air_04")
+        T.AssertEq(byCat["water"]["waterfall"], "DA_Spell_Primary_Water_03")
+        T.AssertEq(byCat["water"]["tsunami"], "DA_Spell_Primary_Water_04")
+
+        -- Wands should not have aliases in spell_names.txt
+        T.AssertNil(byCat["water_wand"])
+        T.AssertNil(byCat["fire_wand"])
+        T.AssertNil(byCat["air_wand"])
+        T.AssertNil(byCat["earth_wand"])
 
         -- Ensure every asset in spell_names.txt has at most one alias (no duplicate synonyms)
         local seenAssets = {}
