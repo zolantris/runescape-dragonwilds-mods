@@ -1443,6 +1443,11 @@ export class SpellsTab {
         cue.gravityScale = v;
         this.onDirty();
       }, false, 5.0));
+      grid.appendChild(makeNumberField("Hold Loop Interval (sec, 0=once)", cue.loopInterval ?? 0, 0, 0.05, (v) => {
+        if (v === null || v <= 0) delete cue.loopInterval;
+        else cue.loopInterval = v;
+        this.onDirty();
+      }, true, 5.0));
       grid.appendChild(makeCheckboxField("Air Only", cue.airOnly === true, (v) => {
         cue.airOnly = v;
         this.onDirty();

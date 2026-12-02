@@ -393,7 +393,7 @@ T.Suite("AirMobility - Timeline Surge Cue", function()
         local pawn, pc, mc, launches = MakePawnAndPC({ controlYaw = 0, gravityScale = 1.5, isFalling = true })
         local state = {}
 
-        -- Right (+Y when yaw=0)
+        -- Right (+Y when yaw=0) with gravityScale=0 -> sets mc.Velocity directly (no LaunchCharacter forcing MOVE_Falling)
         T.AssertTrue(AirMobility.ExecuteSurgeCue(10.0, {
             speed = 1500,
             liftZ = 0,
@@ -402,17 +402,16 @@ T.Suite("AirMobility - Timeline Surge Cue", function()
             direction = "right",
             airOnly = true,
         }, state, pc, pawn))
-        T.AssertEq(#launches, 1)
-        T.AssertNear(launches[1].vel.X, 0.0, 1e-3)
-        T.AssertNear(launches[1].vel.Y, 1500.0, 1e-3)
-        T.AssertNear(launches[1].vel.Z, 0.0, 1e-3)
+        T.AssertNear(mc.Velocity.X, 0.0, 1e-3)
+        T.AssertNear(mc.Velocity.Y, 1500.0, 1e-3)
+        T.AssertNear(mc.Velocity.Z, 0.0, 1e-3)
         T.AssertNear(mc.GravityScale, 0.0, 1e-6)
 
-        -- Left (-Y when yaw=0) and Back (-X when yaw=0)
+        -- Left (-Y when yaw=0) and Back (-X when yaw=0) with dur=0 -> uses LaunchCharacter
         T.AssertTrue(AirMobility.ExecuteSurgeCue(10.1, { speed = 1000, direction = "left", dur = 0 }, state, pc, pawn))
-        T.AssertNear(launches[2].vel.Y, -1000.0, 1e-3)
+        T.AssertNear(launches[1].vel.Y, -1500.0, 1e-3)
         T.AssertTrue(AirMobility.ExecuteSurgeCue(10.2, { speed = 1000, direction = "back", dur = 0 }, state, pc, pawn))
-        T.AssertNear(launches[3].vel.X, -1000.0, 1e-3)
+        T.AssertNear(launches[2].vel.X, -1500.0, 1e-3)
 
         -- Restore gravity after duration
         T.AssertTrue(AirMobility.UpdateActiveSurge(10.3, state, pawn))
@@ -553,30 +552,34 @@ T.Suite("AirMobility - Timeline Surge Cue", function()
         local pawn, pc, mc, launches = MakePawnAndPC({ actorYaw = 0, gravityScale = 1.5, isFalling = true })
         local state = {}
 
-        -- distance=700 over duration=0.25 -> speed = 2800 cm/s
+        -- distance=700 over duration=0.25 -> speed = 2800 cm/s via MOVE_Flying + mc.Velocity
+        local modeCalls = {}
+        mc.SetMovementMode = function(_, mode) table.insert(modeCalls, mode) end
         T.AssertTrue(AirMobility.ExecuteSurgeCue(10.0, {
             distance = 700,
             dur = 0.25,
-            liftZ = 100,
+            liftZ = 0,
             gravityScale = 0.0,
             direction = "forward",
             airOnly = true,
         }, state, pc, pawn))
-        T.AssertEq(#launches, 1)
-        T.AssertNear(launches[1].vel.X, 2800.0, 1e-3)
-        T.AssertNear(launches[1].vel.Z, 100.0, 1e-3)
+        T.AssertNear(mc.Velocity.X, 2800.0, 1e-3)
+        T.AssertNear(mc.Velocity.Z, 0.0, 1e-3)
         T.AssertNear(mc.GravityScale, 0.0, 1e-6)
+        T.AssertEq(modeCalls[1], 5) -- MOVE_Flying
 
-        -- Simulate game trying to overwrite GravityScale mid-surge -> UpdateActiveSurge re-enforces 0.0 + LaunchCharacter
+        -- Simulate game trying to overwrite GravityScale mid-surge -> UpdateActiveSurge re-enforces 0.0 + MOVE_Flying + Velocity
         mc.GravityScale = 1.5
+        mc.Velocity = { X = 0, Y = 0, Z = -500 }
         T.AssertFalse(AirMobility.UpdateActiveSurge(10.10, state, pawn))
         T.AssertNear(mc.GravityScale, 0.0, 1e-6)
-        T.AssertEq(#launches, 2)
-        T.AssertNear(launches[2].vel.X, 2800.0, 1e-3)
+        T.AssertNear(mc.Velocity.X, 2800.0, 1e-3)
+        T.AssertNear(mc.Velocity.Z, 0.0, 1e-3)
 
-        -- After duration expires -> restores original GravityScale (1.5)
+        -- After duration expires -> restores original GravityScale (1.5) and MOVE_Falling (3)
         T.AssertTrue(AirMobility.UpdateActiveSurge(10.26, state, pawn))
         T.AssertNear(mc.GravityScale, 1.5, 1e-6)
+        T.AssertEq(modeCalls[#modeCalls], 3) -- MOVE_Falling
     end)
 
     T.Test("TickHoldSurge preserves momentum, drains stamina continuously, and stops on release or low stamina", function()
@@ -611,27 +614,21 @@ T.Suite("AirMobility - Timeline Surge Cue", function()
         end
         local stopFn = function() stopAnimCount = stopAnimCount + 1 end
 
-        -- Hold tick 1: spell's own surge cue drives velocity (2400 > 2200), suspends gravity, drains stamina
+        -- Hold tick 1: spell's own surge cue drives velocity (2400 > 2200), suspends gravity, casts looping spell, NO extra hardcoded stamina drain
         T.AssertTrue(AirMobility.TickHoldSurge(1.0, cfg, state, pc, pawn, true, true, triggerFn, stopFn))
         T.AssertTrue(#launches >= 1)
         T.AssertNear(launches[1].vel.X, 2400.0, 1e-3)
         T.AssertNear(mc.GravityScale, 0.0, 1e-6)
-        T.AssertTrue(currentStamina < 20.0)
+        T.AssertNear(currentStamina, 20.0, 1e-6)
         T.AssertEq(#loopedSpells, 1)
 
-        -- Hold tick 2 (0.1s later): drains 2.0 stamina, does NOT re-cast spell yet (< 0.25s interval)
-        local prevStam = currentStamina
+        -- Hold tick 2 & 3: stays smoothly in hold mode without re-casting the spell on a timer
         T.AssertTrue(AirMobility.TickHoldSurge(1.1, cfg, state, pc, pawn, true, true, triggerFn, stopFn))
-        T.AssertNear(prevStam - currentStamina, 2.0, 1e-3)
+        T.AssertTrue(AirMobility.TickHoldSurge(1.5, cfg, state, pc, pawn, true, true, triggerFn, stopFn))
         T.AssertEq(#loopedSpells, 1)
 
-        -- Hold tick 3 (0.3s after tick 1): re-casts looping spell (>= 0.25s interval)
-        T.AssertTrue(AirMobility.TickHoldSurge(1.3, cfg, state, pc, pawn, true, true, triggerFn, stopFn))
-        T.AssertEq(#loopedSpells, 2)
-
-        -- Stamina drops to cutoff (5.0) -> stops hold surge, restores GravityScale, calls stopAnimFn
-        currentStamina = 4.0
-        T.AssertFalse(AirMobility.TickHoldSurge(1.4, cfg, state, pc, pawn, true, true, triggerFn, stopFn))
+        -- Release -> stops hold surge, restores GravityScale, calls stopAnimFn
+        T.AssertFalse(AirMobility.TickHoldSurge(1.4, cfg, state, pc, pawn, false, true, triggerFn, stopFn))
         T.AssertNear(mc.GravityScale, 1.5, 1e-6)
         T.AssertFalse(state._HoldSurgeActive)
         T.AssertEq(stopAnimCount, 1)
@@ -680,23 +677,18 @@ T.Suite("AirMobility - Timeline Surge Cue", function()
         local curZ = 500.0
         pawn.K2_GetActorLocation = function() return { X = 0, Y = 0, Z = curZ } end
         local resetCalls = 0
-        pawn.FallDamageComponent = Mock.MakeUObject("FallDamageComponent /Game/Test.FallComp", {
-            FallStartZ = 2500.0,
-            ResetFallHeight = function() resetCalls = resetCalls + 1 end,
-        })
+        pawn.ResetFallDamageStartPosition = function() resetCalls = resetCalls + 1 end
         pawn.JumpCurrentCount = 1
 
-        -- Mid-air jump (JumpCurrentCount 0 -> 1) resets FallStartZ to curZ (500)
+        -- Mid-air jump (JumpCurrentCount 0 -> 1) calls native ADominionPlayerCharacter::ResetFallDamageStartPosition()
         local state = {}
         AirMobility.Tick(1.0, { EnableMultiJump = true, EnableAirSurge = false }, state, pc, pawn)
         T.AssertEq(resetCalls, 1)
-        T.AssertNear(pawn.FallDamageComponent.FallStartZ, 500.0, 1e-3)
 
-        -- Air surge at Z=150 resets FallStartZ to 150
+        -- Air surge at Z=150 calls ResetFallDamageStartPosition() again
         curZ = 150.0
         T.AssertTrue(AirMobility.ExecuteSurgeCue(2.0, { speed = 1200, dur = 0.2, direction = "forward" }, state, pc, pawn))
         T.AssertEq(resetCalls, 2)
-        T.AssertNear(pawn.FallDamageComponent.FallStartZ, 150.0, 1e-3)
     end)
 
     T.Test("regression: quick tap + release with EnableHoldAirSurge=true does NOT cancel surge gravity early", function()

@@ -362,6 +362,8 @@ function TimelineParser.ParseCueLine(cueType, rawVal, defaultTarget)
                 params.direction = tostring(val):lower()
             elseif kl == "aironly" then
                 params.airOnly = (val:lower() == "true" or val == "1" or val:lower() == "yes")
+            elseif kl == "loopinterval" or kl == "repeatinterval" then
+                params.loopInterval = math.max(0.0, tonumber(val) or 0.0)
             elseif kl == "start" or kl == "starttime" then
                 params.start = tonumber(val) or 0.0
             elseif kl == "dur" or kl == "duration" then
@@ -742,6 +744,7 @@ function TimelineParser.ParseJsonCue(cueObj)
     if cueObj.gravityScale ~= nil then params.gravityScale = tonumber(cueObj.gravityScale) end
     if cueObj.direction ~= nil then params.direction = tostring(cueObj.direction):lower() end
     if cueObj.airOnly ~= nil then params.airOnly = cueObj.airOnly == true end
+    if cueObj.loopInterval ~= nil then params.loopInterval = math.max(0.0, tonumber(cueObj.loopInterval) or 0.0) end
     local rawDur = cueObj.duration ~= nil and cueObj.duration or cueObj.dur
     if rawDur ~= nil then
         if type(rawDur) == "string" and rawDur:lower() == "auto" then

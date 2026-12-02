@@ -54,6 +54,7 @@ function ConfigManager.BuildUserPaths(userDir)
         USER_COMBOS_PATH     = norm .. "user_combos.json",
         USER_QUICK_CAST_PATH = norm .. "user_quick_cast.json",
         USER_UTILITY_SPEEDS_PATH = norm .. "user_utility_speeds.json",
+        USER_CONFIG_PATH     = norm .. "user_config.txt",
     }
 end
 
@@ -296,13 +297,24 @@ function ConfigManager.CreateDefaultConfig()
     }
 end
 
-function ConfigManager.SaveConfigFile(paths, config)
-    local f = io.open(paths.CONFIG_PATH, "w")
-    if not f then return end
+local function WriteConfigToPath(path, config)
+    if not path or path == "" then return false end
+    local f = io.open(path, "w")
+    if not f then return false end
     for _, k in ipairs(ORDERED_CONFIG_KEYS) do
         f:write(k .. "=" .. tostring(config[k]) .. "\n")
     end
     f:close()
+    return true
+end
+
+function ConfigManager.SaveConfigFile(paths, config)
+    if paths.CONFIG_PATH then
+        WriteConfigToPath(paths.CONFIG_PATH, config)
+    end
+    if paths.USER_CONFIG_PATH then
+        WriteConfigToPath(paths.USER_CONFIG_PATH, config)
+    end
 end
 
 function ConfigManager.ResolveStepEntry(state, stage, stepDescriptor)
@@ -1392,18 +1404,19 @@ function ConfigManager.LoadQuickCastFile(paths, config, state, logFn, forceReloa
     end
 end
 
-function ConfigManager.LoadConfigFile(paths, config, state, logFn, forceRebuildMacros)
+local function ReadFileRaw(path)
+    if not path or path == "" then return nil end
+    local f = io.open(path, "r")
+    if not f then return nil end
+    local content = f:read("*a")
+    f:close()
+    return content
+end
+
+local function ApplyKvTextToConfig(content, config)
     local legacyWeightedRules = nil
-    local f = io.open(paths.CONFIG_PATH, "r")
-    if not f then
-        ConfigManager.SaveConfigFile(paths, config)
-        ConfigManager.LoadComboRulesFile(paths, config, state, logFn, true, nil)
-        return
-    end
-
-    local prevDebug = config.AllowDebugCommands
-
-    for line in f:lines() do
+    if type(content) ~= "string" then return nil end
+    for line in (content .. "\n"):gmatch("([^\r\n]*)\r?\n") do
         local clean = ConfigManager.Trim(line)
         if clean ~= "" and not clean:match("^#") and not clean:match("^;") then
             local k, v = clean:match("^([^=]+)=(.*)$")
@@ -1496,7 +1509,57 @@ function ConfigManager.LoadConfigFile(paths, config, state, logFn, forceRebuildM
             end
         end
     end
-    f:close()
+    return legacyWeightedRules
+end
+
+function ConfigManager.LoadConfigFile(paths, config, state, logFn, forceRebuildMacros)
+    local modText = ReadFileRaw(paths.CONFIG_PATH)
+    local userText = paths.USER_CONFIG_PATH and ReadFileRaw(paths.USER_CONFIG_PATH) or nil
+
+    if not modText and not userText then
+        ConfigManager.SaveConfigFile(paths, config)
+        ConfigManager.LoadComboRulesFile(paths, config, state, logFn, true, nil)
+        return
+    end
+
+    local prevDebug = config.AllowDebugCommands
+    local legacyWeightedRules = nil
+
+    local isInitial = (state._LastModConfigText == nil and state._LastUserConfigText == nil)
+    if isInitial or forceRebuildMacros then
+        if modText then
+            legacyWeightedRules = ApplyKvTextToConfig(modText, config) or legacyWeightedRules
+        end
+        if userText then
+            legacyWeightedRules = ApplyKvTextToConfig(userText, config) or legacyWeightedRules
+            -- Re-sync persistent user_config.txt back to mod config.txt so Mod Menu reflects
+            -- preserved user settings even right after a mod rebuild/redeploy/update.
+            if paths.CONFIG_PATH and modText ~= userText then
+                WriteConfigToPath(paths.CONFIG_PATH, config)
+                modText = ReadFileRaw(paths.CONFIG_PATH)
+            end
+        end
+        state._LastModConfigText = modText
+        state._LastUserConfigText = userText
+    elseif userText ~= nil and userText ~= state._LastUserConfigText then
+        -- Persistent user_config.txt was updated (e.g. by Arcane Wilds Studio)
+        legacyWeightedRules = ApplyKvTextToConfig(userText, config)
+        if paths.CONFIG_PATH then
+            WriteConfigToPath(paths.CONFIG_PATH, config)
+            modText = ReadFileRaw(paths.CONFIG_PATH)
+        end
+        state._LastUserConfigText = userText
+        state._LastModConfigText = modText
+    elseif modText ~= nil and modText ~= state._LastModConfigText then
+        -- Mod folder config.txt was updated (e.g. by Mod Menu) -> apply and persist to user_config.txt
+        legacyWeightedRules = ApplyKvTextToConfig(modText, config)
+        if paths.USER_CONFIG_PATH then
+            WriteConfigToPath(paths.USER_CONFIG_PATH, config)
+            userText = ReadFileRaw(paths.USER_CONFIG_PATH)
+        end
+        state._LastModConfigText = modText
+        state._LastUserConfigText = userText
+    end
 
     if prevDebug ~= config.AllowDebugCommands then
         if config.AllowDebugCommands then
@@ -1517,6 +1580,10 @@ function ConfigManager.LoadConfigFile(paths, config, state, logFn, forceRebuildM
     ConfigManager.LoadComboRulesFile(paths, config, state, logFn, forceRebuildMacros, legacyWeightedRules)
     ConfigManager.LoadQuickCastFile(paths, config, state, logFn, forceRebuildMacros, modMenuQuickCastChanged)
     ConfigManager.LoadUtilitySpeedsFile(paths, state, logFn, forceRebuildMacros)
+
+    -- Refresh cached config snapshots after any internal SaveConfigFile calls above
+    state._LastModConfigText = ReadFileRaw(paths.CONFIG_PATH)
+    state._LastUserConfigText = paths.USER_CONFIG_PATH and ReadFileRaw(paths.USER_CONFIG_PATH) or nil
 end
 
 return ConfigManager

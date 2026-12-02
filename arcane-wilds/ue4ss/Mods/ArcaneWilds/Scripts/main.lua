@@ -47,6 +47,7 @@ Paths.USER_DIR             = UserPaths.USER_DIR
 Paths.USER_SPELLS_PATH     = UserPaths.USER_SPELLS_PATH
 Paths.USER_COMBOS_PATH     = UserPaths.USER_COMBOS_PATH
 Paths.USER_QUICK_CAST_PATH = UserPaths.USER_QUICK_CAST_PATH
+Paths.USER_CONFIG_PATH     = UserPaths.USER_CONFIG_PATH
 
 local Config = ConfigManager.CreateDefaultConfig()
 
@@ -1126,7 +1127,7 @@ local function RunMainGameThreadTick()
         State.InFlightSpellObj = nil
         State.SpecialPostPauseUntil = 0
         State.AnimPadUntil = 0
-        if State.LastForcedMontageObj ~= nil and not TimelineRunner.IsSpellTimelineBusy(State, nil, now) then
+        if State.LastForcedMontageObj ~= nil and not State._HoldSurgeActive and not TimelineRunner.IsSpellTimelineBusy(State, nil, now) then
             CustomSpells.StopForcedMontage(State, pawn)
         end
     end
@@ -1183,13 +1184,23 @@ LoopAsync(25, function()
     return false
 end)
 
+local function OnDeferredSpellRefreshGameThread()
+    pcall(RefreshSpells)
+end
+
+local function OnDeferredSpellRefreshDelay()
+    State._PendingSpellScan = false
+    if type(ExecuteInGameThread) == "function" then
+        pcall(function() ExecuteInGameThread(OnDeferredSpellRefreshGameThread) end)
+    else
+        OnDeferredSpellRefreshGameThread()
+    end
+end
+
 NotifyOnNewObject("/Script/Dominion.DominionSpellData", function()
     if State._PendingSpellScan then return end
     State._PendingSpellScan = true
-    ExecuteWithDelay(400, function()
-        State._PendingSpellScan = false
-        ExecuteInGameThread(function() RefreshSpells() end)
-    end)
+    ExecuteWithDelay(400, OnDeferredSpellRefreshDelay)
 end)
 
 ConfigManager.LoadConfigFile(Paths, Config, State, Log, true)

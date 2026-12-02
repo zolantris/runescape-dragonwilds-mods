@@ -331,7 +331,7 @@
       "type": "text",
       "label": "Air Surge Spell Name",
       "description": "Custom spell from Spell Studio cast on mid-air dodge (default: AirSurgeDirectional). Clear to use built-in raw launch.",
-      "default": "AirSurgeDirectional"
+      "default": "AirSurgeHold"
     },
     {
       "key": "AirSurgeAirOnly",
@@ -355,7 +355,7 @@
       "min": 0,
       "max": 20,
       "step": 1,
-      "default": 1
+      "default": 15
     },
     {
       "key": "AirSurgeAgilityLevelsPerCharge",
@@ -375,7 +375,7 @@
       "min": 0,
       "max": 50,
       "step": 1,
-      "default": 0
+      "default": 20
     },
     {
       "key": "EnableHoldAirSurge",

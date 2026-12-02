@@ -845,7 +845,7 @@ const configTab = new ConfigTab({
   getSpellNames: () => {
     const names = new Set();
     for (const k of Object.keys(state.userSpells?.spells || {})) names.add(k);
-    for (const k of Object.keys(state.defaultSpells?.spells || {})) names.add(k);
+    for (const k of Object.keys(state.defaults?.spells || {})) names.add(k);
     return Array.from(names).sort((a, b) => a.localeCompare(b));
   },
   onDirty: () => {

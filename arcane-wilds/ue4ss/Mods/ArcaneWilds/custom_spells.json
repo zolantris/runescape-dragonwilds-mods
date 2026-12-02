@@ -471,6 +471,7 @@
           "liftZ": 0,
           "duration": 0.35,
           "gravityScale": 0.0,
+          "loopInterval": 0.35,
           "airOnly": true
         },
         {

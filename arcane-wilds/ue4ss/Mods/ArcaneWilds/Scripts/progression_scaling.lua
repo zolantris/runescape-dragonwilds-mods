@@ -296,7 +296,7 @@ function ProgressionScaling.GetPlayerSkillLevel(pc, pawn, skillNameOrEnum, heldD
         if xp ~= nil then
             pcall(function()
                 local sub = FindFirstOf("SkillSubsystem")
-                if IsValidUObj(sub) and HasUFunc(sub, "GetLevelFromXp") then
+                if IsValidUObj(sub) and not SafeObjName(sub):find("Default__", 1, true) and HasUFunc(sub, "GetLevelFromXp") then
                     local lv = tonumber(sub:GetLevelFromXp(math.floor(xp)))
                     if lv ~= nil then level = math.floor(lv) end
                 end

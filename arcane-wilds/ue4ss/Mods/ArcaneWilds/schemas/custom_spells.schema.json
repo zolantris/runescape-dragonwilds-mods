@@ -212,6 +212,12 @@
           "type": "boolean",
           "description": "If true, a 'surge' cue only triggers while the player is airborne."
         },
+        "loopInterval": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 5,
+          "description": "Optional repeat interval (seconds) for re-triggering VFX/SFX/anim while holding Air Surge (0 = cast once and hold)."
+        },
         "staminaCost": {
           "type": "number",
           "minimum": 0,

@@ -563,6 +563,7 @@ try {
                         user_spells      = Get-FileMtimeIso (Join-Path $UserDir "user_spells.json")
                         user_combos      = Get-FileMtimeIso (Join-Path $UserDir "user_combos.json")
                         user_quick_cast  = Get-FileMtimeIso (Join-Path $UserDir "user_quick_cast.json")
+                        user_config_txt  = Get-FileMtimeIso (Join-Path $UserDir "user_config.txt")
                         config_txt       = Get-FileMtimeIso (Join-Path $ModDir "config.txt")
                         modmenu_json     = Get-FileMtimeIso (Join-Path $ModDir "modmenu.json")
                     }
@@ -589,16 +590,24 @@ try {
                     }
                 }
                 $cfgPath = Join-Path $ModDir $cfgFileName
+                $userCfgPath = Join-Path $UserDir "user_config.txt"
 
                 if ($method -eq "GET") {
                     $values = Read-KvConfigFile -Path $cfgPath
+                    if (Test-Path -LiteralPath $userCfgPath -PathType Leaf) {
+                        $userValues = Read-KvConfigFile -Path $userCfgPath
+                        foreach ($k in $userValues.Keys) {
+                            $values[$k] = $userValues[$k]
+                        }
+                    }
                     $respObj = [ordered]@{
-                        ok         = $true
-                        configFile = $cfgFileName
-                        configPath = $cfgPath
-                        mtime      = Get-FileMtimeIso $cfgPath
-                        schema     = $schemaObj
-                        values     = $values
+                        ok             = $true
+                        configFile     = $cfgFileName
+                        configPath     = $cfgPath
+                        userConfigPath = $userCfgPath
+                        mtime          = $(if (Test-Path -LiteralPath $userCfgPath -PathType Leaf) { Get-FileMtimeIso $userCfgPath } else { Get-FileMtimeIso $cfgPath })
+                        schema         = $schemaObj
+                        values         = $values
                     }
                     Write-JsonResponse $res 200 ($respObj | ConvertTo-Json -Depth 10)
                     continue
@@ -612,14 +621,18 @@ try {
                             $updates[$prop.Name] = $prop.Value
                         }
                     }
+                    # Save persistently to UserDir\user_config.txt (survives mod rebuilds/updates)
+                    # AND sync to ModDir\config.txt (for Mod Menu & immediate runtime parity).
+                    Save-KvConfigFileAtomically -TargetPath $userCfgPath -Updates $updates
                     Save-KvConfigFileAtomically -TargetPath $cfgPath -Updates $updates
-                    $savedValues = Read-KvConfigFile -Path $cfgPath
+                    $savedValues = Read-KvConfigFile -Path $userCfgPath
                     $respObj = [ordered]@{
-                        ok         = $true
-                        configFile = $cfgFileName
-                        path       = $cfgPath
-                        savedAt    = [DateTime]::UtcNow.ToString("o")
-                        values     = $savedValues
+                        ok             = $true
+                        configFile     = $cfgFileName
+                        path           = $userCfgPath
+                        modConfigPath  = $cfgPath
+                        savedAt        = [DateTime]::UtcNow.ToString("o")
+                        values         = $savedValues
                     }
                     Write-JsonResponse $res 200 ($respObj | ConvertTo-Json -Depth 10)
                     continue
