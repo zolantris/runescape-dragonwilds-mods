@@ -1,6 +1,6 @@
-# Arcane Wilds (`ArcaneWilds` v1.2.0)
+# Arcane Wilds (`ArcaneWilds` v1.3.0)
 
-**Arcane Wilds** is a script-driven **UE4SS** magic combat overhaul and custom spell framework for *RuneScape: Dragonwilds*. It unlocks move-while-casting, adds weighted cross-element and Ancient Magicks combo chaining, provides Block/Modifier Quick-Cast hotkeys with EnhancedInput action suppression, introduces a JSON-schema-validated custom spell timeline engine with crowd control, progression gating, and staff/Magic damage scaling, and fixes vanilla Air finisher aim—all with **zero vanilla asset overrides**.
+**Arcane Wilds** is a script-driven **UE4SS** magic combat & utility overhaul and custom spell framework for *RuneScape: Dragonwilds*. It unlocks move-while-casting for combat and utility magic, lets you **rapidly speed up utility magic casting (`0.1x–10.0x` globally or per-spell) to save tons of time**, adds weighted cross-element and Ancient Magicks combo chaining, provides Block/Modifier Quick-Cast hotkeys with EnhancedInput action suppression, introduces a JSON-schema-validated custom spell timeline engine with directional routing, stamina costs, crowd control, progression gating, and Staff/Wand/Magic damage scaling, and fixes vanilla Air finisher aim—all with **zero vanilla asset overrides**.
 
 * **Discord:** [Join our Discord](https://discord.gg/QwktYjdbtx)
 * **Support:** [Support on Ko-fi](https://ko-fi.com/zolantris)
@@ -9,9 +9,12 @@
 
 ## Core Gameplay Features
 
-### Movement Unlock (Freecast) & Vanilla Fixes
+### Movement Unlock (Freecast), Fast Utility Magic & Vanilla Fixes
 * **Move-While-Casting (`UnlockAir` / `Fire` / `Water` / `Earth`)**: Removes movement locks and root-motion anchoring during supported Staff and Wand spell montages, with configurable `MaxMoveSpeed` (default `600`).
-* **Third-Party & Utility Spell Support**: Automatically discovers and unlocks modded combat spells (`UnlockModdedCombat=true`, e.g., *HydraAncientMagicks*, *Conjurer*, *Ancient Staff*) and optionally utility spells (`UnlockUtilitySpells=false`).
+* **Fast Utility Spell Casting & Movement (`UnlockUtilitySpells=true`, `UtilitySpellSpeedMultiplier`)**:
+  * **Save tons of time casting utility magics**—unlocks move-while-casting on utility perk spells (`USD_*`) out of the box and lets you **rapidly speed up utility spell casting (`0.1x–10.0x`)** using the global `UtilitySpellSpeedMultiplier` slider in Mod Menu (`Esc > MODS > Arcane Wilds`) / `config.txt`, or set **per-spell speed overrides** in Arcane Wilds Studio's **Utility Spells** tab (`user_utility_speeds.json`), applied across all players in singleplayer and multiplayer.
+  * **Hotbar Requirement**: To trigger/cast a utility spell via Quick-Cast or custom spell timelines, **that utility magic must be placed somewhere on your hotbar** (or spell radial).
+* **Third-Party Modded Spell Support**: Automatically discovers and unlocks modded combat spells (`UnlockModdedCombat=true`, e.g., *HydraAncientMagicks*, *Conjurer*, *Ancient Staff*).
 * **4th Air Spell Freedom & Vertical Aim Fix (`FixAir4thVerticalAim=true`)**:
   * Leaves the 4th Air combo unlocked by default (`KeepGroundSmashAnchored=false`; toggle ON to restore rooted vanilla behavior).
   * Runtime-patches `DA_Spell_Primary_Air_04` (and `Air_Wand_04` if present) so `SpellModule_Transform` and `SpellModule_Movement` trigger at cast start (`Immediate` instead of `FinishedCasting`), track `TracedPlayerCameraForward` vertical pitch/rotation like hits 1–3, and raise ground-level spawn offsets to torso height so sloped and elevated shots connect cleanly.
@@ -26,7 +29,7 @@
 
 ### Quick-Cast Hotkeys & EnhancedInput Suppression
 * **Direct Spell & Combo Hotkeys (`quick_cast.json` & Mod Menu)**:
-  * Cast any custom spell, native `DA_Spell_*` asset, or inline combo chain instantly using keyboard and controller bindings (with `Block`, `Shift`, `Alt`, `Ctrl`, or `None` modifiers).
+  * Cast any custom spell, native `DA_Spell_*` asset, or inline combo chain instantly—even without a magic weapon equipped—using keyboard and controller bindings with `Block`, `Run` (`Shift` / `L3`), `Special` (`MMB` / `RB` / `RT`), `Shift`, `Alt`, `Ctrl`, or `None` modifiers (plus `GP_L3`, `GP_R3`, D-Pad aliases, and per-binding `controllerModifier` overrides).
   * Ships with 4 default bindings (editable in `quick_cast.json` for unlimited slots, or via Slots #1–#4 in Mod Menu / `config.txt`):
     * `Block + 1` / `GP_X` -> **Saradomin Godsword**
     * `Block + 2` / `GP_Y` -> **Flames of Zamorak**
@@ -36,8 +39,9 @@
 
 ### Animation Pacing, Special Abilities & Rune Accuracy
 * **Notify-Safe Speed Clamping (`EnableFinisherSpeedClamp=true`)**: Drives live speed via `Montage_SetPlayRate` (keeping `RateScale=1.0` so rates are never squared) and clamps delayed/multi-stage finishers (`Meteor`, `Volcano`, `Air Slam`, `Boulder`, or `clamp: true` custom spells) to `MaxFinisherSpeedClamp` (`5.0x` default) so `AnimNotify` damage and projectile spawns are never skipped.
+* **Wand-on-Staff Speed Boost**: Casting Wand-category spells while wielding a Staff automatically applies a `1.35x` speed boost (floor `1.5x` for base speeds ≥ `1.0`) so wand combos stay snappy on staves.
 * **Special Ability & Repeat-Animation Pacing**: Supports special energy bar injection/checks (`InjectSpecialBarOnSpecials`, `RequireSpecialEnergyForSpecials`), special cast speed capping (`MaxSpecialCastRate`), post-special cooldown pauses (`PostSpecialPauseSec`), and repeat-montage padding (`AnimRepeatPadSec`).
-* **Rune-Accurate Consumption (`ConsumeRunesOnSwappedCasts=true`)**: Detects equipped staves/wands and `MagicAmmo1` runes via `PlayerEquipmentComponent` / `LoadoutComponent` hooks and deducts matching runes or spell cost items from inventory on swapped and custom casts.
+* **Rune-Accurate Consumption (`ConsumeRunesOnSwappedCasts=true`)**: Detects equipped staves/wands and `MagicAmmo1` runes via `PlayerEquipmentComponent` / `LoadoutComponent` hooks and deducts matching runes or spell cost items across both equipped loadout slots and inventory on swapped and custom casts.
 
 ---
 
@@ -52,22 +56,25 @@ Define complete custom spells in `custom_spells.json` (JSONC comments and traili
 | `SaradominStrike` | Saradomin Strike | Magic 30 | 2× Air | Line-of-sight `chainstrike` lightning barrage that scales strike count with Magic level, prioritizes unique nearby enemies, stuns targets, and scales with staff & Magic stats. |
 | `StormOfArmadyl` | Storm of Armadyl | Magic 77 | 2× Air | Fires an Air Bolt with projectile impact tracking (`trackImpact`), erupting a windstorm AoE on impact with pushback, knockup, stun, and staff/Magic damage scaling. |
 | `SaradominGodsword` | Saradomin Godsword | — | 1× Air | Spawns `BP_Godsword_Special_Saradomin_C` with the 2H Greatsword secondary montage and melee spin AoE hitbox. |
+| `ArcaneDodgeDirection` / `SurgeDirectional` | Arcane Dodge / Surge Directional | — | 1× Air / — | Directional surge dodge selecting Forward, Back, Right, or Left animations from live movement input (defaulting to Back). |
+| `DemoDoubleFireImpactEffect` | Demo Double Fire Impact Effect | — | 1× Fire | Two-stage Fire projectile showcasing multi-ID impact triggers (`>proj1,proj2`), `requireImpact`, AoE damage, knockback, and stun. |
+| `RocksplosionBurst` | Rocksplosion Burst | — | 1× Earth | 1-button Earth AoE showcasing `stamina` cue cost, per-weapon playback multipliers (`staffRate`/`wandRate`), and stun. |
 | `SaradominTempest` *(disabled)* | Saradomin Tempest | — | 2× Air | Reference template demonstrating layered multi-slot animations, ring-pattern VFX, `GE_AddBurning`, and target hit-react cues. |
 
 ### Timeline Cue Engine & Combat Effects
-* **Cue Types**: `anim`, `weaponAnim`, `targetAnim`, `vfx` (Niagara with float/vector user parameters and `point`/`ring`/`line`/`arc` spawn patterns), `sfx`, `actor`, `spell` (with optional projectile `trackImpact`), `hit`, `decal`, `shake`, and `chainstrike`.
-* **Synchronization & Layering**: Anchor cues with absolute timestamps (`@0.35`), simultaneous/synced starts (`&`, `&id+0.15`), or chained after-end triggers (`>`, `>id-0.10`), slot-layered montages (`FullBody`, `LeftArm`, `RightArm`, etc.), `overlapPolicy` (`replace` / `parallel` / `ignore`), `stepAdvanceAt`, and `cancelOnRelease`.
+* **Cue Types**: `anim`, `weaponAnim`, `targetAnim`, `vfx` (Niagara with float/vector user parameters and `point`/`ring`/`line`/`arc` spawn patterns), `sfx` (with `SfxAutoPitchVariance` pitch randomization), `actor`, `spell` (with optional projectile `trackImpact`), `custom_spell` (nest/chain custom spells), `stamina` (or `staminaCost` on any cue via native `UStaminaComponent`), `hit`, `decal`, `shake`, and `chainstrike`.
+* **Synchronization, Layering & Directional Routing**: Anchor cues with absolute timestamps (`@0.35`), simultaneous/synced starts (`&`, `&id+0.15`), chained after-end triggers (`>`, `>id-0.10`), or multi-ID triggers (`>proj1,proj2`), with `requireImpact`, per-cue `enabled` toggles, `staffRate`/`wandRate` weapon multipliers (clamped to `[0.1, 10.0]`), `directional` anim / `directionalSpells` movement routing, slot-layered montages (`FullBody`, `LeftArm`, `RightArm`, etc.), `overlapPolicy` (`replace` / `parallel` / `ignore`), `stepAdvanceAt`, and `cancelOnRelease`.
 * **Crowd Control & Hit Effects**: `hit` and `chainstrike` cues support damage ranges, damage classes (`Magical`, `Melee`, `Ranged`), hit-reaction force, **Stun** (with montage interrupt), **Root/Snare**, **Slow** (multiplier + duration), **Pushback / Pull**, **Knockup (`launchZ`)**, and GameplayEffects (e.g., `GE_AddBurning`).
-* **Auto-Targeting & Target Lock-On**: Respects active lock-on, reticle hover, and configurable crosshair-cone acquisition (`AutoTargetMaxDistance`, `AutoTargetConeDeg`, `RequireLockOnForChainSpells`, plus per-spell `autoTarget` overrides).
+* **Auto-Targeting & Target Lock-On**: Respects active lock-on, reticle hover, spatial targets (`impact`, `nearest_enemy`, `aimed_enemy`, `hit_area`, `auto_target`, `forward:<dist>`, etc.), and configurable crosshair-cone acquisition (`AutoTargetMaxDistance`, `AutoTargetConeDeg`, `RequireLockOnForChainSpells`, plus per-spell `autoTarget` overrides).
 
-### Progression Gating & Staff / Magic Damage Scaling
+### Progression Gating & Staff / Wand / Magic Damage Scaling
 * **Skill Level Gating (`EnforceSpellLevelRequirements=true`)**: Checks `requiredMagicLevel` (or any `requiredSkill`) against native `USkillComponent` levels for both Quick-Cast and combo rules, displaying native in-game HUD notifications (`UNotificationsSubsystem`) when a player attempts to cast a locked spell.
-* **Dynamic Damage Scaling (`EnableStaffDamageScaling=true`)**: Supports `damageScaling` modes (`full`, `staff`, `magic`, `none`) combining equipped staff tier, weapon damage multipliers, Masterwork bonus, per-staff keyword bonuses (`staffBonus`), Magic skill damage modifier, and live player Magic/Staff/Elemental attributes.
+* **Dynamic Damage Scaling (`EnableStaffDamageScaling=true`)**: Custom spells default to `damageScaling: "full"` (opt out with `scaleWithStaff: false` / `damageScaling: "none"`), combining equipped weapon tier, weapon damage multipliers, Masterwork bonus, per-staff keyword bonuses (`staffBonus`), Wand vs. Staff balance (`WandDamageMultiplier` default `0.75`, plus per-spell `staffDamageMultiplier` / `wandDamageMultiplier`), Magic skill damage modifier, and live player Magic/Staff/Elemental attributes.
 
 ### Companion Damage Bridge (`.pak`) & Runtime Safety
 * **Zero Vanilla Asset Overrides**: All core gameplay patches run in Lua at runtime—patch-safe and compatible with `.pak` mods.
 * **Optional Companion `ArcaneWildsDamageBridge_P.pak`**: Bundled in release archives (`Content/Paks/~mods/`), this tiny cooked Blueprint Function Library (`/Game/Mods/ArcaneWilds/BFL_ArcaneWildsDamage`) routes custom spell hits cleanly through native `UDamageComponent::PredictDamage` and `UDamageFunctionLibrary::ApplyDamage` for native damage floaties and hit reactions. If omitted, Arcane Wilds automatically falls back to direct Lua calls.
-* **Stability Guards**: Executes all UObject/input/timeline logic on a single serialized Game-Thread tick (~40 Hz with watchdog recovery), validates UE asset classes before playing cues, and automatically clears casting tags, active timelines, and input blockers on player death, respawn, or pawn change.
+* **Stability & Lockout Guards**: Executes all UObject/input/timeline logic on a single serialized Game-Thread tick (~40 Hz with watchdog recovery), validates UE asset classes before playing cues, protects input hooks from GC, and uses a casting lockout guard with timeout recovery and weapon-switch release (safely ignoring farming/non-magic tools) alongside automatic cleanup on player death, respawn, or pawn change.
 
 ---
 
@@ -84,12 +91,12 @@ Define complete custom spells in `custom_spells.json` (JSONC comments and traili
 
 ## Arcane Wilds Studio (Visual Config Editor)
 
-Use **Arcane Wilds Studio** to visually build and edit **Spell Combos**, **Custom Spells**, and **Quick-Cast Hotkeys** without hand-editing JSON.
+Use **Arcane Wilds Studio** to visually build and edit **Spell Combos**, **Custom Spells** (with a dedicated projectile impact tracking panel and built-in cue timing guide), **Quick-Cast Hotkeys**, and **Utility Spell Speeds** without hand-editing JSON.
 
 * **Web Studio (GitHub Pages — no install required):** [https://zolantris.github.io/runescape-dragonwilds-mods/](https://zolantris.github.io/runescape-dragonwilds-mods/)
   * Edit configs in your browser, then click **Export & Reveal** (or **Bundle**) and drop the exported `user_*.json` files into `%LOCALAPPDATA%\RSDragonwilds\Saved\Config\ArcaneWilds\`.
   * Also publishes [`llms.txt`](https://zolantris.github.io/runescape-dragonwilds-mods/llms.txt), JSON schemas, and the asset catalog so you can generate spells/combos with an AI assistant and paste them via **Import JSON**.
-* **Local Mode (1-click Save & live hot-reload):** Double-click `Launch-ArcaneWilds-Editor.bat` inside `ue4ss/Mods/ArcaneWilds/` (or run `.\mod.ps1 editor arcane-wilds`) to save directly to `%LOCALAPPDATA%\RSDragonwilds\Saved\Config\ArcaneWilds\` and hot-reload changes in-game immediately.
+* **Local Mode (1-click Save & live hot-reload):** Double-click `Launch-ArcaneWilds-Editor.bat` inside `ue4ss/Mods/ArcaneWilds/` (or run `.\mod.ps1 studio arcane-wilds`) to save directly to `%LOCALAPPDATA%\RSDragonwilds\Saved\Config\ArcaneWilds\` and hot-reload changes in-game immediately. The local server automatically watches the game PID so it exits cleanly on game restart.
 
 > **Full step-by-step tutorial:** See [`docs/studio-guide.md`](./docs/studio-guide.md).
 
@@ -110,11 +117,12 @@ Most runtime settings can be edited live in-game via **Mod Menu** (`Esc > MODS >
 
 | File | Purpose |
 | :--- | :--- |
-| `config.txt` | Core toggles, modifier key, Quick-Cast slots #1–#4, Freecast movement toggles, speed clamps, auto-targeting, staff scaling, progression gating, and debug flags. |
+| `config.txt` | Core toggles, modifier key, Quick-Cast slots #1–#4, Freecast & utility movement/speed toggles (`UtilitySpellSpeedMultiplier`), speed clamps, auto-targeting, Staff/Wand scaling (`WandDamageMultiplier`), SFX pitch variance, progression gating, and debug flags. |
 | `modmenu.json` | Mod Menu UI schema exposing runtime settings under `Esc > MODS`. |
 | `combo_rules.json` | Active weighted combo chains (validated by `schemas/combo_rules.schema.json`; templates in `combo_rules_examples.json`). |
 | `custom_spells.json` | Custom spell definitions, requirements, scaling, and cue timelines (validated by `schemas/custom_spells.schema.json`). |
 | `quick_cast.json` | Unlimited Quick-Cast spell & inline combo hotkey bindings. |
+| `user_utility_speeds.json` | Saved in `%LOCALAPPDATA%\RSDragonwilds\Saved\Config\ArcaneWilds\` via Arcane Wilds Studio for global + per-spell utility casting speed overrides (`0.1x–10.0x`). |
 | `spell_names.txt` | Friendly name-to-asset aliases (e.g., `Air.slam = DA_Spell_Primary_Air_04`, Ancient Magicks, Conjurer). |
 | `detected_spells.txt` / `detected_vfx.txt` | Auto-exported catalogs of loaded `DominionSpellData` assets, montages, and Niagara VFX paths (plus optional user-created `vfx_names.txt` aliases). |
 
