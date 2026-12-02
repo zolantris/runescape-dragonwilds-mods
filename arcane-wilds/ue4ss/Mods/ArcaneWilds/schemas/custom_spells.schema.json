@@ -143,6 +143,18 @@
         }
       ]
     },
+    "DirectionalMap": {
+      "type": "object",
+      "description": "Maps controller movement direction (forward, back, right, left) to an animation montage or spell name, with an optional default direction or fallback value.",
+      "properties": {
+        "forward": { "type": "string" },
+        "back": { "type": "string" },
+        "right": { "type": "string" },
+        "left": { "type": "string" },
+        "default": { "type": "string", "default": "back" }
+      },
+      "additionalProperties": false
+    },
     "TimelineCue": {
       "type": "object",
       "required": ["type"],
@@ -157,12 +169,24 @@
             "sfx",
             "actor",
             "spell",
+            "custom_spell",
             "hit",
             "decal",
             "shake",
-            "chainstrike"
+            "chainstrike",
+            "stamina"
           ],
           "description": "Cue action type executed on the spell timeline."
+        },
+        "staminaCost": {
+          "type": "number",
+          "minimum": 0,
+          "description": "Stamina drained when this cue fires (any cue type). For type 'stamina' cues, 'cost' is accepted as an alias."
+        },
+        "cost": {
+          "type": "number",
+          "minimum": 0,
+          "description": "Alias of staminaCost for type 'stamina' cues."
         },
         "id": {
           "type": "string",
@@ -171,13 +195,24 @@
         "at": {
           "$ref": "#/definitions/Timing"
         },
+        "enabled": {
+          "type": "boolean",
+          "default": true,
+          "description": "Set to false to temporarily disable/skip this cue without deleting it."
+        },
+        "requireImpact": {
+          "type": "boolean",
+          "default": false,
+          "description": "If true, cancel/skip this cue when no real projectile impact occurred."
+        },
         "asset": {
           "type": "string",
           "description": "UE asset path, short name, or keyword (e.g. 'DA_Spell_Primary_Air_01', 'lightning', or '/Game/...')."
         },
         "target": {
           "type": "string",
-          "description": "Spatial target: 'player', 'impact', 'hit_targets', 'targets', 'lock', 'weapon_right', 'weapon_left', 'world', '2d', 'forward:<dist>', or 'actor:<id>'."
+          "pattern": "^(player|impact|lock|locked|lockon|auto_target|aim|crosshair|look|aimed_enemy|hit_targets|hit_area|targets|nearest_enemy|weapon_right|weapon_left|weapon|world|2d|forward:-?[0-9]+(\\.[0-9]+)?|actor:[A-Za-z0-9_-]+)$",
+          "description": "Spatial target: 'player', 'impact', 'hit_targets', 'targets', 'nearest_enemy', 'lock', 'weapon_right', 'weapon_left', 'world', '2d', 'forward:<dist>', or 'actor:<id>'."
         },
         "duration": {
           "description": "Cue duration in seconds, or 'auto'.",
@@ -193,7 +228,9 @@
             { "type": "string", "enum": ["auto"] }
           ]
         },
-        "rate": { "type": "number", "minimum": 0.1, "description": "Animation playback rate multiplier." },
+        "rate": { "type": "number", "minimum": 0.1, "maximum": 10, "default": 1.0, "description": "Animation playback rate multiplier (0.1 to 10.0, defaults to 1.0)." },
+        "staffRate": { "type": "number", "minimum": 0.1, "maximum": 10, "description": "Optional playback rate multiplier applied on top of rate when holding a Staff (rate * staffRate, 0.1 to 10.0)." },
+        "wandRate": { "type": "number", "minimum": 0.1, "maximum": 10, "description": "Optional playback rate multiplier applied on top of rate when holding a Wand (rate * wandRate, 0.1 to 10.0)." },
         "start": { "type": "number", "minimum": 0, "description": "Start time offset in seconds for Anim/SFX." },
         "slot": {
           "type": "string",
@@ -269,7 +306,7 @@
         "ge": { "type": "string", "description": "Optional GameplayEffect class applied to hit targets (e.g. 'GE_AddBurning')." },
         "vfx": { "type": "string", "description": "Optional secondary VFX triggered by a Hit or ChainStrike cue." },
         "sfx": { "type": "string", "description": "Optional secondary SFX triggered by a Hit or ChainStrike cue." },
-        "trackImpact": { "type": "boolean", "description": "For Spell cues: track projectile collision point so later '>id' cues fire on impact." },
+        "trackImpact": { "type": "boolean", "description": "For Spell cues: tracks the projectile until collision (or impactTimeout), recording the impact spot & struck enemy so later cues using At '>id' fire on impact and Target 'impact' cues (hit, vfx, sfx, targetAnim, decal, actor, shake, chainstrike) trigger at the impact point." },
         "impactTimeout": { "type": "number", "minimum": 0.1, "description": "Max seconds to wait for projectile impact before falling back to auto-target." },
         "scaleWithSpeed": { "type": "boolean" },
         "allowUnsafeSpawn": { "type": "boolean" },
@@ -295,6 +332,10 @@
           "type": "object",
           "description": "Map of Niagara vector user parameter names to Vec3 values.",
           "additionalProperties": { "$ref": "#/definitions/Vec3" }
+        },
+        "directional": {
+          "$ref": "#/definitions/DirectionalMap",
+          "description": "For anim cues: maps controller movement direction (forward, back, right, left) to AnimMontage assets with a default fallback."
         }
       },
       "allOf": [
@@ -308,7 +349,16 @@
           }
         },
         {
-          "if": { "properties": { "type": { "enum": ["vfx", "sfx", "anim", "weaponAnim", "targetAnim", "spell", "actor", "decal", "shake"] } } },
+          "if": { "properties": { "type": { "const": "anim" } } },
+          "then": {
+            "anyOf": [
+              { "required": ["asset"] },
+              { "required": ["directional"] }
+            ]
+          }
+        },
+        {
+          "if": { "properties": { "type": { "enum": ["vfx", "sfx", "weaponAnim", "targetAnim", "spell", "actor", "decal", "shake"] } } },
           "then": {
             "required": ["asset"]
           }
@@ -348,7 +398,8 @@
         "speed": {
           "type": "number",
           "minimum": 0.1,
-          "description": "Playback rate multiplier override for this spell."
+          "maximum": 10,
+          "description": "Playback rate multiplier override for this spell (0.1 to 10.0)."
         },
         "clamp": {
           "type": "boolean",
@@ -406,6 +457,18 @@
           "type": "integer",
           "minimum": 1,
           "description": "Staff tier where tier multiplier = 1.0x (defaults to config.txt StaffBaselineTier)."
+        },
+        "staffDamageMultiplier": {
+          "type": "number",
+          "minimum": 0.05,
+          "maximum": 10.0,
+          "description": "Optional per-spell damage multiplier when cast with a Staff (defaults to 1.0)."
+        },
+        "wandDamageMultiplier": {
+          "type": "number",
+          "minimum": 0.05,
+          "maximum": 10.0,
+          "description": "Optional per-spell damage multiplier when cast with a Wand (defaults to global WandDamageMultiplier, 0.75)."
         },
         "staffTierStep": {
           "type": "number",
@@ -467,6 +530,10 @@
           "items": {
             "$ref": "#/definitions/TimelineCue"
           }
+        },
+        "directionalSpells": {
+          "$ref": "#/definitions/DirectionalMap",
+          "description": "Optional directional spell router: maps controller movement direction (forward, back, right, left) to spell IDs/names to cast, with a default fallback."
         },
         "spawnActor": { "type": "string", "description": "Legacy flat field: Blueprint/Actor class to spawn." },
         "allowUnsafeSpawn": { "type": "boolean" },

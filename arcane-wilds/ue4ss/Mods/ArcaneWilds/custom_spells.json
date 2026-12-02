@@ -169,10 +169,10 @@
         "count": 1
       }
     },
-    "ArcaneDodgeForward": {
+    "ArcaneDodgeDirection": {
       "enabled": true,
-      "displayName": "Arcane Dodge Forward",
-      "description": "Forward dodge surge using animation, burst VFX, and haptic SFX (no damage).",
+      "displayName": "Arcane Dodge Direction",
+      "description": "Directional dodge surge using controller movement direction (Forward, Back, Right, Left; defaults to Back), burst VFX, and haptic SFX (no damage).",
       "category": "Air",
       "baseSpell": null,
       "speed": 1.5,
@@ -190,9 +190,15 @@
         {
           "type": "anim",
           "at": "@0.00",
-          "asset": "AM_PlayerM_Dodge_Surge_Fwd",
-          "rate": 5,
-          "slot": "FullBody"
+          "directional": {
+            "forward": "AM_PlayerM_Dodge_Surge_Fwd",
+            "back": "AM_PlayerM_Dodge_Surge_Bck",
+            "right": "AM_PlayerM_Dodge_Surge_Rt",
+            "left": "AM_PlayerM_Dodge_Surge_Lf",
+            "default": "back"
+          },
+          "rate": 1,
+          "slot": "auto"
         },
         {
           "type": "sfx",
@@ -299,7 +305,6 @@
         "count": 2
       },
       "timelineDuration": "auto",
-      "stepAdvanceAt": 2.55,
       "cancelOnRelease": false,
       "overlapPolicy": "replace",
       "cues": [
@@ -312,19 +317,19 @@
         {
           "type": "spell",
           "id": "water_tsunami",
-          "at": "@0.65",
+          "at": ">air_slam",
           "asset": "DA_Spell_Primary_Water_04"
         },
         {
           "type": "spell",
           "id": "earth_boulder",
-          "at": "@1.30",
+          "at": ">water_tsunami",
           "asset": "DA_Spell_Primary_Earth_04_NEW"
         },
         {
           "type": "spell",
           "id": "fire_explosion",
-          "at": "@1.95",
+          "at": ">earth_boulder",
           "asset": "DA_Spell_Primary_Fire_04"
         }
       ]
@@ -451,6 +456,155 @@
           "asset": "AM_AI_HitReact_Heavy",
           "radius": 450,
           "rate": 1.0
+        }
+      ]
+    },
+    "SurgeDirectional": {
+      "enabled": true,
+      "displayName": "Surge Directional",
+      "description": "Directional surge dodge animation that selects Forward, Back, Right, or Left based on controller movement input, defaulting to Back when neutral or tied.",
+      "baseSpell": null,
+      "category": "Custom",
+      "speed": 1.0,
+      "timelineDuration": "auto",
+      "overlapPolicy": "replace",
+      "cues": [
+        {
+          "type": "anim",
+          "at": "@0.00",
+          "directional": {
+            "forward": "AM_PlayerM_Dodge_Surge_Fwd",
+            "back": "AM_PlayerM_Dodge_Surge_Bck",
+            "right": "AM_PlayerM_Dodge_Surge_Rt",
+            "left": "AM_PlayerM_Dodge_Surge_Lf",
+            "default": "back"
+          },
+          "rate": 1.0
+        }
+      ]
+    },
+    "DemoDoubleFireImpactEffect": {
+      "enabled": true,
+      "displayName": "Demo Double Fire Impact Effect",
+      "description": "Two-stage Fire projectile demo with multi-ID impact explosion VFX, SFX, AoE damage, knockback, and stun.",
+      "category": "Fire",
+      "baseSpell": null,
+      "speed": 1.5,
+      "clamp": true,
+      "requiredMagicLevel": 0,
+      "scaleWithStaff": true,
+      "damageScaling": "full",
+      "runeCost": {
+        "type": "fire",
+        "count": 1
+      },
+      "timelineDuration": "auto",
+      "overlapPolicy": "parallel",
+      "cues": [
+        {
+          "type": "spell",
+          "id": "proj1",
+          "at": "@0.00",
+          "asset": "DA_Spell_Primary_Fire_01",
+          "trackImpact": true,
+          "impactTimeout": 1.8
+        },
+        {
+          "type": "spell",
+          "id": "proj2",
+          "at": ">proj1",
+          "asset": "DA_Spell_Primary_Fire_02",
+          "trackImpact": true,
+          "impactTimeout": 1.8
+        },
+        {
+          "type": "vfx",
+          "at": ">proj1,proj2",
+          "asset": "/UmbralSands/Art/VFX/AI/Kothaar/TokXil/Projectiles/NS_TokXil_Fireball_AoE.NS_TokXil_Fireball_AoE",
+          "target": "impact",
+          "requireImpact": true,
+          "scale": 1,
+          "duration": 0.8
+        },
+        {
+          "type": "sfx",
+          "at": ">proj1,proj2",
+          "asset": "/Game/Audio/SoundWaves/SFX/Player/Local/Pl_Combat/Magic/FireMagic/AW_Co_Magic_Fireball_Impact_04.AW_Co_Magic_Fireball_Impact_04",
+          "target": "impact",
+          "requireImpact": true,
+          "volume": 1,
+          "pitch": 1
+        },
+        {
+          "type": "hit",
+          "at": ">proj1,proj2",
+          "target": "impact",
+          "requireImpact": true,
+          "radius": 300,
+          "damage": [
+            45,
+            85
+          ],
+          "class": "Magical",
+          "force": 220,
+          "stun": 0.5,
+          "ge": "GE_AddBurning"
+        }
+      ]
+    },
+    "RocksplosionBurst": {
+      "enabled": true,
+      "displayName": "Rocksplosion Burst",
+      "description": "Fast 1-button Rocksplosion custom spell using the Rocksplosion montage, charge VFX, stamina cost, per-weapon cue speed, and forward AoE hit.",
+      "category": "Earth",
+      "baseSpell": null,
+      "speed": 1.5,
+      "clamp": true,
+      "requiredMagicLevel": 0,
+      "scaleWithStaff": true,
+      "damageScaling": "full",
+      "runeCost": {
+        "type": "earth",
+        "count": 1
+      },
+      "timelineDuration": "auto",
+      "overlapPolicy": "replace",
+      "cues": [
+        {
+          "type": "stamina",
+          "at": "@0.00",
+          "cost": 12
+        },
+        {
+          "type": "anim",
+          "id": "cast",
+          "at": "@0.00",
+          "asset": "AM_PlayerM_Sorcery_Spellcast_Rocksplosion",
+          "rate": 1.5,
+          "staffRate": 1.2,
+          "wandRate": 1.5,
+          "slot": "FullBody"
+        },
+        {
+          "type": "vfx",
+          "at": "@0.10",
+          "asset": "/Game/Art/VFX/Library/Spells/Rocksplosion/NS_Rocksplosion_Charge.NS_Rocksplosion_Charge",
+          "target": "forward:300",
+          "scale": 1.0,
+          "duration": 1.2
+        },
+        {
+          "type": "hit",
+          "at": "@0.45",
+          "target": "forward:300",
+          "radius": 325,
+          "damage": [
+            60,
+            110
+          ],
+          "class": "Magical",
+          "force": 260,
+          "stun": 0.6
         }
       ]
     }

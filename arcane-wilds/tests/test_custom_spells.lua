@@ -27,7 +27,7 @@ T.Suite("custom_spells + timeline_parser", function()
         T.AssertNotNil(defs["airblast"], "AirBlast should be loaded")
         T.AssertNotNil(defs["fireblast"], "FireBlast should be loaded")
         T.AssertNotNil(defs["waterwave"], "WaterWave should be loaded")
-        T.AssertNotNil(defs["arcanedodgeforward"], "ArcaneDodgeForward should be loaded")
+        T.AssertNotNil(defs["arcanedodgedirection"], "ArcaneDodgeDirection should be loaded")
         T.AssertNotNil(defs["firesurgecombo"], "FireSurgeCombo should be loaded")
         T.AssertNotNil(defs["tidalsurgecombo"], "TidalSurgeCombo should be loaded")
         T.AssertNil(defs["saradomingodsword"], "Disabled SaradominGodsword tester must be skipped")
@@ -95,9 +95,9 @@ T.Suite("custom_spells + timeline_parser", function()
         T.AssertEq(ww.category, "Water")
         T.AssertEq(ww.runeCost, "water")
 
-        -- ArcaneDodgeForward (animation + sfx + vfx dodge surge)
-        local adf = defs["arcanedodgeforward"]
-        T.AssertEq(adf.displayName, "Arcane Dodge Forward")
+        -- ArcaneDodgeDirection (directional animation + sfx + vfx dodge surge)
+        local adf = defs["arcanedodgedirection"]
+        T.AssertEq(adf.displayName, "Arcane Dodge Direction")
         T.AssertTrue(adf.suppressBaseSpell)
         T.AssertNil(adf.baseSpell)
         T.AssertEq(adf.category, "Air")
@@ -113,7 +113,14 @@ T.Suite("custom_spells + timeline_parser", function()
         T.AssertEq(#adfWarn, 0)
         T.AssertEq(#adfTl.cues, 3)
         T.AssertEq(adfTl.cues[1].type, "anim")
-        T.AssertEq(adfTl.cues[1].asset, "AM_PlayerM_Dodge_Surge_Fwd")
+        T.AssertEq(adfTl.cues[1].asset, "AM_PlayerM_Dodge_Surge_Bck")
+        T.AssertNotNil(adfTl.cues[1].directional)
+        T.AssertEq(adfTl.cues[1].directional.forward, "AM_PlayerM_Dodge_Surge_Fwd")
+        T.AssertEq(adfTl.cues[1].directional.back, "AM_PlayerM_Dodge_Surge_Bck")
+        T.AssertEq(adfTl.cues[1].directional.right, "AM_PlayerM_Dodge_Surge_Rt")
+        T.AssertEq(adfTl.cues[1].directional.left, "AM_PlayerM_Dodge_Surge_Lf")
+        T.AssertNear(adfTl.cues[1].params.rate, 1.0)
+        T.AssertEq(adfTl.cues[1].params.slot, "auto")
         T.AssertEq(adfTl.cues[2].type, "sfx")
         T.AssertEq(adfTl.cues[3].type, "vfx")
 
@@ -275,6 +282,429 @@ T.Suite("custom_spells + timeline_parser", function()
         T.AssertNear(tl.cues[2].timing.offset, 0.35)
         T.AssertEq(tl.cues[2].params.dmgMin, 85)
         T.AssertEq(tl.cues[2].params.dmgMax, 165)
+    end)
+
+    T.Test("regression: secondary magic montage keyword does not hijack to 2H Greatsword spin montage", function()
+        Mock.Reset()
+        CustomSpells.ClearCache()
+
+        local gsSpin = Mock.MakeUObject("AnimMontage /Game/Art/Animation/PlayerM/Greatsword/AM_PlayerM_Attack_2H_Greatsword_Secondary.AM_PlayerM_Attack_2H_Greatsword_Secondary")
+        local fireSec = Mock.MakeUObject("AnimMontage /Game/Art/Animation/PlayerM/Staff/AM_PlayerM_Spell_Secondary_Fire.AM_PlayerM_Spell_Secondary_Fire")
+        Mock.RegisterPath("/Game/Art/Animation/PlayerM/Greatsword/AM_PlayerM_Attack_2H_Greatsword_Secondary.AM_PlayerM_Attack_2H_Greatsword_Secondary", gsSpin)
+        Mock.RegisterClassInstance("AnimMontage", gsSpin)
+        Mock.RegisterClassInstance("AnimMontage", fireSec)
+
+        local safeName = function(o) return o:GetFullName() end
+        local resolvedFire = CustomSpells.FindAssetByKeyword("AnimMontage", "AM_PlayerM_Spell_Secondary_Fire", safeName)
+        T.AssertEq(resolvedFire, fireSec, "Secondary magic montage must resolve to Staff Secondary Fire, not 2H Greatsword spin")
+
+        local resolvedGs = CustomSpells.FindAssetByKeyword("AnimMontage", "greatsword", safeName)
+        T.AssertEq(resolvedGs, gsSpin, "Greatsword keyword should still resolve to 2H Greatsword secondary spin")
+    end)
+
+    T.Test("BuildTimeline skips cues with enabled=false while keeping enabled cues", function()
+        local fixture = [[{
+            "schemaVersion": 1,
+            "spells": {
+                "SkipCueTest": {
+                    "enabled": true,
+                    "category": "Air",
+                    "cues": [
+                        { "type": "spell", "at": "@0.00", "asset": "DA_Spell_Primary_Air_01", "enabled": true },
+                        { "type": "vfx",   "at": "@0.10", "asset": "NS_Skipped_VFX",          "enabled": false },
+                        { "type": "sfx",   "at": "@0.20", "asset": "S_Kept_SFX" }
+                    ]
+                }
+            }
+        }]]
+        local defs, err = CustomSpells.ParseDefinitions(fixture)
+        T.AssertNil(err)
+        local tl, warnings = TimelineParser.BuildTimeline(defs["skipcuetest"])
+        T.AssertNotNil(tl)
+        T.AssertEq(#warnings, 0)
+        T.AssertEq(#tl.cues, 2)
+        T.AssertEq(tl.cues[1].type, "spell")
+        T.AssertEq(tl.cues[2].type, "sfx")
+    end)
+
+    T.Test("BuildTimeline keeps per-cue rate on spell cues and round-trips it", function()
+        local fixture = [[{
+            "schemaVersion": 1,
+            "spells": {
+                "SpellCueRate": {
+                    "enabled": true,
+                    "category": "Fire",
+                    "cues": [
+                        { "type": "spell", "id": "a", "at": "@0.00", "asset": "DA_Spell_Primary_Fire_01", "rate": 2.5 },
+                        { "type": "spell", "id": "b", "at": ">a", "asset": "DA_Spell_Primary_Fire_02" }
+                    ]
+                }
+            }
+        }]]
+        local defs, err = CustomSpells.ParseDefinitions(fixture)
+        T.AssertNil(err)
+        local tl = TimelineParser.BuildTimeline(defs["spellcuerate"])
+        T.AssertNotNil(tl)
+        T.AssertNear(tl.cues[1].params.rate, 2.5, 1e-6)
+        T.AssertTrue(tl.cues[2].params.rate == nil or tl.cues[2].params.rate == 1.0, "unset rate defaults to 1.0")
+        local text = TimelineParser.SerializeCue(tl.cues[1])
+        T.AssertContains(text, "rate=2.5")
+    end)
+
+    T.Test("per-cue staffRate and wandRate parse, serialize, and resolve by equipped weapon", function()
+        local fixture = [[{
+            "schemaVersion": 1,
+            "spells": {
+                "WeaponCueRates": {
+                    "enabled": true,
+                    "category": "Fire",
+                    "cues": [
+                        { "type": "spell", "id": "a", "at": "@0.00", "asset": "DA_Spell_Primary_Fire_01", "rate": 1.2, "staffRate": 1.6, "wandRate": 2.4 },
+                        { "type": "anim", "at": "@0.00", "asset": "AM_Test", "rate": 1.1, "staffRate": 0, "wandRate": -1 }
+                    ]
+                }
+            }
+        }]]
+        local defs, err = CustomSpells.ParseDefinitions(fixture)
+        T.AssertNil(err)
+        local tl = TimelineParser.BuildTimeline(defs["weaponcuerates"])
+        T.AssertNotNil(tl)
+        local p1 = tl.cues[1].params
+        T.AssertNear(p1.staffRate, 1.6, 1e-6)
+        T.AssertNear(p1.wandRate, 2.4, 1e-6)
+        T.AssertNil(tl.cues[2].params.staffRate, "zero staffRate is ignored")
+        T.AssertNil(tl.cues[2].params.wandRate, "negative wandRate is ignored")
+
+        local ser = TimelineParser.SerializeCue(tl.cues[1])
+        T.AssertContains(ser, "staffRate=1.6")
+        T.AssertContains(ser, "wandRate=2.4")
+
+        -- Text format round-trip
+        local textDefs, textErr = CustomSpells.ParseDefinitions("[TextRates]\nCategory = Fire\nSpell = @0.00 | DA_Spell_Primary_Fire_01 | rate=1.2 | staffRate=1.8 | wandRate=2.2\n")
+        T.AssertNil(textErr)
+        local textTl = TimelineParser.BuildTimeline(textDefs["textrates"])
+        T.AssertNear(textTl.cues[1].params.staffRate, 1.8, 1e-6)
+        T.AssertNear(textTl.cues[1].params.wandRate, 2.2, 1e-6)
+
+        -- Runtime resolution
+        local TimelineRunner = require("timeline_runner")
+        local staffState = { HasMagicWeaponEquipped = true, LastKnownWeaponSuffix = "Staff", LastKnownEquippedElement = "fire" }
+        local wandState = { HasMagicWeaponEquipped = true, LastKnownWeaponSuffix = "Wand", LastKnownEquippedElement = "fire_wand" }
+        local noWeapon = { HasMagicWeaponEquipped = false }
+
+        T.AssertNear(TimelineRunner.ResolveCueRate(p1, staffState, 1.0), 1.2 * 1.6, 1e-6)
+        T.AssertNear(TimelineRunner.ResolveCueRate(p1, wandState, 1.0), 1.2 * 2.4, 1e-6)
+        T.AssertNear(TimelineRunner.ResolveCueRate(p1, noWeapon, 1.0), 1.2, 1e-6)
+        -- Fallback when only one weapon mult is set
+        T.AssertNear(TimelineRunner.ResolveCueRate({ rate = 1.3, wandRate = 2.0 }, staffState, 1.0), 1.3, 1e-6)
+        T.AssertNear(TimelineRunner.ResolveCueRate({ staffRate = 1.7 }, wandState, 1.5), 1.5, 1e-6)
+        -- Bounds: clamped to [0.1, 10.0]
+        T.AssertNear(TimelineRunner.ResolveCueRate({ rate = 0.01 }, noWeapon, 1.0), 0.1, 1e-6)
+        T.AssertNear(TimelineRunner.ResolveCueRate({ rate = 5.0, wandRate = 4.0 }, wandState, 1.0), 10.0, 1e-6)
+        T.AssertNear(TimelineRunner.ResolveCueRate({ rate = 0.2, staffRate = 0.05 }, staffState, 1.0), 0.1, 1e-6)
+        local clampDefs = CustomSpells.ParseDefinitions([[{"schemaVersion":1,"spells":{"ClampTest":{"enabled":true,"category":"Fire","cues":[{"type":"anim","at":"@0","asset":"AM_X","rate":0.01,"staffRate":25,"wandRate":0.02}]}}}]])
+        local clampTl = TimelineParser.BuildTimeline(clampDefs["clamptest"])
+        T.AssertNear(clampTl.cues[1].params.rate, 0.1, 1e-6)
+        T.AssertNear(clampTl.cues[1].params.staffRate, 10.0, 1e-6)
+        T.AssertNear(clampTl.cues[1].params.wandRate, 0.1, 1e-6)
+
+        -- Schema and editor expose per-cue staffRate / wandRate
+        local schemaRaw = ReadFile(MOD_ROOT .. "/schemas/custom_spells.schema.json")
+        T.AssertContains(schemaRaw, '"staffRate"')
+        T.AssertContains(schemaRaw, '"wandRate"')
+        local editorRaw = ReadFile(MOD_ROOT .. "/editor/js/spells_tab.js")
+        T.AssertContains(editorRaw, "Staff Rate Mult (optional)")
+        T.AssertContains(editorRaw, "Wand Rate Mult (optional)")
+    end)
+
+    T.Test("utility spells trigger via SpellRadialWidget (OnSpellRadialChanged/HighlightSlice/SelectSlice) and unlock movement", function()
+        Mock.Reset()
+        local CombatEngine = require("combat_engine")
+        local calls = {}
+        local otherSpell = Mock.MakeUObject("UtilitySpellData /Game/Spells/USD_Other.USD_Other")
+        local utilSpell = Mock.MakeUObject("UtilitySpellData /Game/Spells/USD_PhaseDash.USD_PhaseDash")
+        local combatSpell = Mock.MakeUObject("DominionSpellData /Game/Spells/DA_Spell_Primary_Fire_01.DA_Spell_Primary_Fire_01")
+
+        -- Place utilSpell at 0-based index 14 (page 1, slice 2)
+        local selected = {}
+        for i = 1, 14 do selected[i] = otherSpell end
+        selected[15] = utilSpell
+        local selectedTArray = {
+            ForEach = function(_, fn)
+                for i, v in ipairs(selected) do
+                    fn(i, { get = function() return v end })
+                end
+            end
+        }
+        local radial = Mock.MakeUObject("SpellRadialWidget /Game/UI.Radial", {
+            OnSpellRadialChanged = function(_, page) table.insert(calls, { fn = "page", v = page }) end,
+            HighlightSlice = function(_, slice) table.insert(calls, { fn = "slice", v = slice }) end,
+            SelectSlice = function() table.insert(calls, { fn = "select" }) end,
+        })
+        local panel = Mock.MakeUObject("WBP_Spellcasting_MainPanel_C /Game/UI.Panel", {
+            SpellRadialWidget = radial,
+        })
+        Mock.RegisterClassInstance("WBP_Spellcasting_MainPanel_C", panel)
+
+        local scComp = Mock.MakeUObject("SpellcastingComponent /Game/Test.Spellcasting", {
+            SelectedSpells = selectedTArray,
+        })
+        local pc = Mock.MakeUObject("DominionPlayerController /Game/Test.PC", {
+            BP_Components_Spellcasting = scComp,
+        })
+        local utilComp = Mock.MakeUObject("PlayerUtilityMagicComponent /Game/Test.UtilMagic", {
+            bShouldBlockMovement = true,
+            MaxMovementSpeedDuringMontage = 0.0,
+        })
+        local pawn = Mock.MakeUObject("DominionPlayerCharacter /Game/Test.PlayerPawn", {
+            Controller = pc,
+            BP_Components_PlayerUtilityMagic = utilComp,
+        })
+
+        T.AssertTrue(CombatEngine.TriggerUtilitySpellForPlayer(pawn, { shortName = "USD_PhaseDash", spellObj = utilSpell, isUtilitySpell = true }, nil, { UnlockUtilitySpells = true, MaxMoveSpeed = 600.0 }))
+        T.AssertEq(#calls, 3)
+        T.AssertEq(calls[1].fn, "page")
+        T.AssertEq(calls[1].v, 1)
+        T.AssertEq(calls[2].fn, "slice")
+        T.AssertEq(calls[2].v, 2)
+        T.AssertEq(calls[3].fn, "select")
+        T.AssertFalse(utilComp.bShouldBlockMovement, "utility movement lock should be cleared")
+        T.AssertNear(utilComp.MaxMovementSpeedDuringMontage, 600.0, 1e-6)
+
+        -- Non-utility spells must not trigger utility path
+        T.AssertFalse(CombatEngine.TriggerUtilitySpellForPlayer(pawn, { shortName = "DA_Spell_Primary_Fire_01", spellObj = combatSpell, isUtilitySpell = false }))
+        T.AssertEq(#calls, 3)
+    end)
+
+    T.Test("ApplyUtilitySpellSpeedIfActive scales only explicitly configured utility spells and clamps to [0.1, 10.0]", function()
+        Mock.Reset()
+        local CombatEngine = require("combat_engine")
+        local appliedRate = nil
+        local mont = Mock.MakeUObject("AnimMontage /Game/Art/AM_Rocksplosion.AM_Rocksplosion", { RateScale = 1.0 })
+        local animInst = Mock.MakeUObject("AnimInstance /Game/Test.AnimInst", {
+            GetCurrentActiveMontage = function() return mont end,
+            Montage_SetPlayRate = function(_, _, r) appliedRate = r end,
+        })
+        local mesh = Mock.MakeUObject("SkeletalMeshComponent /Game/Test.Mesh", {
+            GetAnimInstance = function() return animInst end,
+        })
+        local rockData = Mock.MakeUObject("UtilitySpellData /Game/Spells/USD_Rocksplosion.USD_Rocksplosion")
+        local utilComp = Mock.MakeUObject("PlayerUtilityMagicComponent /Game/Test.UtilMagic", {
+            SpellBeingPreparedOrCast = { SpellBeingPreparedOrCastData = rockData },
+            bShouldBlockMovement = true,
+        })
+        local pawn = Mock.MakeUObject("DominionPlayerCharacter /Game/Test.PlayerPawn", {
+            Mesh = mesh,
+            BP_Components_PlayerUtilityMagic = utilComp,
+        })
+
+        -- Unconfigured spell uses globalSpeed / config fallback (1.0x is no-op)
+        T.AssertFalse(CombatEngine.ApplyUtilitySpellSpeedIfActive({ UtilitySpellSpeedMultiplier = 1.0 }, { UtilitySpellSpeeds = {} }, pawn))
+        T.AssertNil(appliedRate)
+
+        -- 0 in per-spell map inherits globalSpeed
+        T.AssertTrue(CombatEngine.ApplyUtilitySpellSpeedIfActive({ UtilitySpellSpeedMultiplier = 1.0 }, { UtilityGlobalSpeed = 2.0, UtilitySpellSpeeds = { usd_rocksplosion = 0 } }, pawn))
+        T.AssertNear(appliedRate, 2.0, 1e-6)
+
+        -- Configured per-spell speed (> 0) overrides globalSpeed and clears movement lock
+        T.AssertTrue(CombatEngine.ApplyUtilitySpellSpeedIfActive({ UnlockUtilitySpells = true, UtilitySpellSpeedMultiplier = 1.5 }, { UtilityGlobalSpeed = 2.0, UtilitySpellSpeeds = { usd_rocksplosion = 3.2 } }, pawn))
+        T.AssertNear(appliedRate, 3.2, 1e-6)
+        T.AssertFalse(utilComp.bShouldBlockMovement)
+
+        -- Clamps upper bound to 10.0 and lower bound to 0.1
+        T.AssertTrue(CombatEngine.ApplyUtilitySpellSpeedIfActive({}, { UtilitySpellSpeeds = { usd_rocksplosion = 25.0 } }, pawn))
+        T.AssertNear(appliedRate, 10.0, 1e-6)
+        T.AssertTrue(CombatEngine.ApplyUtilitySpellSpeedIfActive({}, { UtilitySpellSpeeds = { usd_rocksplosion = 0.01 } }, pawn))
+        T.AssertNear(appliedRate, 0.1, 1e-6)
+    end)
+
+    T.Test("ApplyUtilitySpellSpeedForAllPlayers scales local and remote players, deduplicates, skips CDOs, and refreshes cache", function()
+        Mock.Reset()
+        local CombatEngine = require("combat_engine")
+
+        local function makePlayer(fullName, spellShort, montName)
+            local calls = {}
+            local mont = Mock.MakeUObject("AnimMontage /Game/Art/" .. montName .. "." .. montName, { RateScale = 1.0 })
+            local animInst = Mock.MakeUObject("AnimInstance /Game/Test." .. montName .. "_Anim", {
+                GetCurrentActiveMontage = function() return mont end,
+                Montage_SetPlayRate = function(_, _, r) calls[#calls + 1] = r end,
+            })
+            local mesh = Mock.MakeUObject("SkeletalMeshComponent /Game/Test." .. montName .. "_Mesh", {
+                GetAnimInstance = function() return animInst end,
+            })
+            local spellData = spellShort and Mock.MakeUObject("UtilitySpellData /Game/Spells/" .. spellShort .. "." .. spellShort) or nil
+            local utilComp = Mock.MakeUObject("PlayerUtilityMagicComponent /Game/Test." .. montName .. "_Util", {
+                SpellBeingPreparedOrCast = { SpellBeingPreparedOrCastData = spellData },
+                bShouldBlockMovement = true,
+            })
+            local pawn = Mock.MakeUObject(fullName, {
+                Mesh = mesh,
+                BP_Components_PlayerUtilityMagic = utilComp,
+            })
+            return pawn, calls
+        end
+
+        local localPawn, localCalls = makePlayer("DominionPlayerCharacter /Game/Test.LocalPlayer", "USD_Rocksplosion", "AM_Rock")
+        local remotePawn, remoteCalls = makePlayer("DominionPlayerCharacter /Game/Test.RemotePlayer1", "USD_Splinter", "AM_Splinter")
+        local idleRemote, idleCalls = makePlayer("DominionPlayerCharacter /Game/Test.RemotePlayerIdle", nil, "AM_Idle")
+        local cdoPawn, cdoCalls = makePlayer("DominionPlayerCharacter /Script/Dominion.Default__DominionPlayerCharacter", "USD_Splinter", "AM_CDO")
+
+        -- Register all of them in FindAllOf("DominionPlayerCharacter"), including localPawn (to verify deduplication) and CDO
+        Mock.RegisterClassInstance("DominionPlayerCharacter", cdoPawn)
+        Mock.RegisterClassInstance("DominionPlayerCharacter", localPawn)
+        Mock.RegisterClassInstance("DominionPlayerCharacter", remotePawn)
+        Mock.RegisterClassInstance("DominionPlayerCharacter", idleRemote)
+
+        local st = {
+            UtilityGlobalSpeed = 1.0,
+            UtilitySpellSpeeds = { usd_rocksplosion = 2.5, usd_splinter = 3.0 },
+        }
+
+        -- Initial call scans FindAllOf, applies once to localPawn + remotePawn, skips idle & CDO
+        local count1 = CombatEngine.ApplyUtilitySpellSpeedForAllPlayers({ UnlockUtilitySpells = true }, st, localPawn, 10.0)
+        T.AssertEq(count1, 2)
+        T.AssertEq(#localCalls, 1)
+        T.AssertNear(localCalls[1], 2.5, 1e-6)
+        T.AssertEq(#remoteCalls, 1)
+        T.AssertNear(remoteCalls[1], 3.0, 1e-6)
+        T.AssertEq(#idleCalls, 0)
+        T.AssertEq(#cdoCalls, 0)
+
+        -- New player joins at t=10.5 (within 1.5s cache window -> not yet scanned)
+        local latePawn, lateCalls = makePlayer("DominionPlayerCharacter /Game/Test.RemotePlayer2", "USD_Splinter", "AM_Late")
+        Mock.RegisterClassInstance("DominionPlayerCharacter", latePawn)
+        local count2 = CombatEngine.ApplyUtilitySpellSpeedForAllPlayers({ UnlockUtilitySpells = true }, st, localPawn, 10.5)
+        T.AssertEq(count2, 2)
+        T.AssertEq(#lateCalls, 0)
+
+        -- At t=12.0 (>= 1.5s elapsed -> cache refreshes and picks up latePawn)
+        local count3 = CombatEngine.ApplyUtilitySpellSpeedForAllPlayers({ UnlockUtilitySpells = true }, st, localPawn, 12.0)
+        T.AssertEq(count3, 3)
+        T.AssertEq(#lateCalls, 1)
+        T.AssertNear(lateCalls[1], 3.0, 1e-6)
+    end)
+
+    T.Test("ConfigManager.LoadUtilitySpeedsFile loads and clamps per-spell utility speeds", function()
+        local ConfigManager = require("config_manager")
+        local tmpPath = os.tmpname()
+        local ok, err = pcall(function()
+            local f = io.open(tmpPath, "w")
+            f:write('{"schemaVersion":1,"speeds":{"USD_Rocksplosion":3.5,"USD_PhaseDash":0.01,"USD_Fast":99}}')
+            f:close()
+            local st = {}
+            ConfigManager.LoadUtilitySpeedsFile({ USER_UTILITY_SPEEDS_PATH = tmpPath }, st, nil, true)
+            T.AssertNear(st.UtilitySpellSpeeds["usd_rocksplosion"], 3.5, 1e-6)
+            T.AssertNear(st.UtilitySpellSpeeds["usd_phasedash"], 0.1, 1e-6)
+            T.AssertNear(st.UtilitySpellSpeeds["usd_fast"], 10.0, 1e-6)
+        end)
+        pcall(os.remove, tmpPath)
+        if not ok then error(err) end
+
+        -- Missing file seeds default 3.0x on USD_Splinter, USD_AxtralProjection, USD_Rocksplosion
+        local stDef = {}
+        ConfigManager.LoadUtilitySpeedsFile({ USER_UTILITY_SPEEDS_PATH = tmpPath .. "_nonexistent.json" }, stDef, nil, true)
+        T.AssertNear(stDef.UtilitySpellSpeeds["usd_splinter"], 3.0, 1e-6)
+        T.AssertNear(stDef.UtilitySpellSpeeds["usd_axtralprojection"], 3.0, 1e-6)
+        T.AssertNear(stDef.UtilitySpellSpeeds["usd_rocksplosion"], 3.0, 1e-6)
+    end)
+
+    T.Test("regression: UtilitySpellData already returned by FindAllOf(DominionSpellData) is upgraded to isUtilitySpell=true", function()
+        Mock.Reset()
+        local SpellScanner = require("spell_scanner")
+        SpellScanner.ClearSnapshots()
+        local mont = Mock.MakeUObject("AnimMontage /Game/Art/AM_PlayerM_Sorcery_Spellcast_Rocksplosion.AM_PlayerM_Sorcery_Spellcast_Rocksplosion")
+        local usp = Mock.MakeUObject("UtilitySpellData /Game/Gameplay/UtilityMagic/USD_Rocksplosion.USD_Rocksplosion", {
+            SpellPlacementMontage = mont,
+        })
+        -- In UE4SS, FindAllOf("DominionSpellData") includes subclasses like UtilitySpellData
+        Mock.RegisterClassInstance("DominionSpellData", usp)
+        Mock.RegisterClassInstance("UtilitySpellData", usp)
+
+        local _, _, reg = SpellScanner.ScanAndPatchSpells({ Enabled = true, UnlockUtilitySpells = false, MaxMoveSpeed = 600.0 }, "test", nil, {}, {}, nil)
+        local entry = reg["usd_rocksplosion"]
+        T.AssertNotNil(entry, "USD_Rocksplosion should be registered")
+        T.AssertTrue(entry.isUtilitySpell, "entry must be upgraded to isUtilitySpell=true")
+        T.AssertEq(entry.categoryTag, "Utility")
+        T.AssertEq(entry.montageObj, mont, "SpellPlacementMontage should be populated")
+    end)
+
+    T.Test("regression: EnforceCastingLockoutGuard does NOT cancel Quick-Cast/timeline cast started without a magic weapon", function()
+        Mock.Reset()
+        local CombatEngine = require("combat_engine")
+        local equipComp = Mock.MakeUObject("PlayerEquipmentComponent /Game/Test.Equip", {
+            GetHeldItemRight = function() return nil end,
+            GetHeldItemLeft = function() return nil end,
+        })
+        local pawn = Mock.MakeUObject("DominionPlayerCharacter /Game/Test.PlayerPawn", {
+            PlayerEquipmentComponent = equipComp,
+        })
+        local state = {
+            HasMagicWeaponEquipped = false,
+            _PrevHasMagicWeaponEquipped = false,
+            CastStartedWithMagicWeapon = false,
+            ActiveTimelines = { { finished = false } },
+            ModCastInFlightSpellObj = Mock.MakeUObject("DominionSpellData /Game/Spells/DA_Spell_Primary_Fire_01.DA_Spell_Primary_Fire_01"),
+            ModCastInFlightStartedTime = 10.0,
+        }
+        local triggered, reason = CombatEngine.EnforceCastingLockoutGuard({}, state, pawn, nil, 10.05, nil, nil)
+        T.AssertFalse(triggered, "must not cancel Quick-Cast started without a magic weapon")
+        T.AssertNil(reason)
+        T.AssertEq(#state.ActiveTimelines, 1, "active timeline must survive")
+    end)
+
+    T.Test("BuildTimeline parses requireImpact=true on cues", function()
+        local fixture = [[{
+            "schemaVersion": 1,
+            "spells": {
+                "RequireImpactTest": {
+                    "enabled": true,
+                    "category": "Air",
+                    "cues": [
+                        { "type": "spell", "id": "proj", "at": "@0.00", "asset": "DA_Spell_Primary_Air_01", "trackImpact": true },
+                        { "type": "vfx",   "at": ">proj", "asset": "lightning", "target": "impact", "requireImpact": true }
+                    ]
+                }
+            }
+        }]]
+        local defs, err = CustomSpells.ParseDefinitions(fixture)
+        T.AssertNil(err)
+        local tl, warnings = TimelineParser.BuildTimeline(defs["requireimpacttest"])
+        T.AssertNotNil(tl)
+        T.AssertEq(#warnings, 0)
+        T.AssertEq(#tl.cues, 2)
+        T.AssertTrue(tl.cues[1].params.trackImpact)
+        T.AssertTrue(tl.cues[2].params.requireImpact)
+    end)
+
+    T.Test("BuildTimeline expands multi-ID cue triggers (>proj1,proj2+0.05) into one cue per ID", function()
+        local fixture = [[{
+            "schemaVersion": 1,
+            "spells": {
+                "MultiImpactTest": {
+                    "enabled": true,
+                    "category": "Air",
+                    "cues": [
+                        { "type": "spell", "id": "proj1", "at": "@0.00", "asset": "DA_Spell_Primary_Air_01", "trackImpact": true },
+                        { "type": "spell", "id": "proj2", "at": "@0.20", "asset": "DA_Spell_Primary_Fire_02", "trackImpact": true },
+                        { "type": "vfx",   "at": ">proj1,proj2+0.05", "asset": "lightning", "target": "impact", "requireImpact": true }
+                    ]
+                }
+            }
+        }]]
+        local defs, err = CustomSpells.ParseDefinitions(fixture)
+        T.AssertNil(err)
+        local tl, warnings = TimelineParser.BuildTimeline(defs["multiimpacttest"])
+        T.AssertNotNil(tl)
+        T.AssertEq(#warnings, 0)
+        T.AssertEq(#tl.cues, 4)
+        T.AssertEq(tl.cues[3].type, "vfx")
+        T.AssertEq(tl.cues[3].timing.anchorId, "proj1")
+        T.AssertEq(tl.cues[3].anchorIndex, 1)
+        T.AssertNear(tl.cues[3].timing.offset, 0.05)
+        T.AssertEq(tl.cues[4].type, "vfx")
+        T.AssertEq(tl.cues[4].timing.anchorId, "proj2")
+        T.AssertEq(tl.cues[4].anchorIndex, 2)
+        T.AssertNear(tl.cues[4].timing.offset, 0.05)
     end)
 
     T.Test("regression: DominionSpellData asset in montage/anim cue is rejected safely without AnimSequence scan", function()
@@ -496,5 +926,113 @@ VFX   = &     | lightning | target=impact | scale=0.35,0.35,0.45 | dur=1.10
         T.AssertNil(defs)
         T.AssertNotNil(err)
         T.AssertContains(err, "line 1")
+    end)
+
+    T.Test("custom_spell cue validation detects cycles, missing refs, empty refs, and valid DAGs", function()
+        -- Valid diamond DAG: Combo -> Left & Right; Left -> Leaf; Right -> Leaf
+        local dagJson = [[{
+            "spells": {
+                "Leaf": { "category": "Fire", "cues": [{ "type": "vfx", "at": "@0.00", "asset": "fire" }] },
+                "Left": { "category": "Fire", "cues": [{ "type": "custom_spell", "at": "@0.00", "asset": "Leaf" }] },
+                "Right": { "category": "Fire", "cues": [{ "type": "custom_spell", "at": "@0.00", "asset": "Leaf" }] },
+                "Combo": {
+                    "category": "Fire",
+                    "cues": [
+                        { "type": "custom_spell", "at": "@0.00", "asset": "Left" },
+                        { "type": "custom_spell", "at": "@0.20", "asset": "Right" }
+                    ]
+                }
+            }
+        }]]
+        local dagDefs, dagErr = CustomSpells.ParseDefinitions(dagJson)
+        T.AssertNil(dagErr)
+        local dagVal = CustomSpells.ValidateDefinitions(dagDefs)
+        T.AssertTrue(dagVal.valid)
+        T.AssertNil(dagVal.bySpell["combo"])
+
+        -- Invalid cases: self-loop, 3-node cycle, missing ref, empty ref
+        local badJson = [[{
+            "spells": {
+                "SelfLoop": { "category": "Air", "cues": [{ "type": "custom_spell", "at": "@0.00", "asset": "SelfLoop" }] },
+                "CycleA": { "category": "Air", "cues": [{ "type": "custom_spell", "at": "@0.00", "asset": "CycleB" }] },
+                "CycleB": { "category": "Air", "cues": [{ "type": "custom_spell", "at": "@0.00", "asset": "CycleC" }] },
+                "CycleC": { "category": "Air", "cues": [{ "type": "custom_spell", "at": "@0.00", "asset": "CycleA" }] },
+                "MissingRef": { "category": "Air", "cues": [{ "type": "custom_spell", "at": "@0.00", "asset": "GhostSpell" }] },
+                "EmptyRef": { "category": "Air", "cues": [{ "type": "custom_spell", "at": "@0.00", "asset": "" }] },
+                "GoodSpell": { "category": "Air", "cues": [{ "type": "vfx", "at": "@0.00", "asset": "lightning" }] }
+            }
+        }]]
+        local badDefs, badErr = CustomSpells.ParseDefinitions(badJson)
+        T.AssertNil(badErr)
+        local val = CustomSpells.ValidateDefinitions(badDefs)
+        T.AssertFalse(val.valid)
+        T.AssertTrue(val.invalidSpells["selfloop"])
+        T.AssertEq(val.bySpell["selfloop"][1].code, "CYCLE")
+        T.AssertTrue(val.invalidSpells["cyclea"])
+        T.AssertEq(val.bySpell["cyclea"][1].code, "CYCLE")
+        T.AssertContains(val.bySpell["cyclea"][1].message, "CycleA -> CycleB -> CycleC -> CycleA")
+        T.AssertTrue(val.invalidSpells["missingref"])
+        T.AssertEq(val.bySpell["missingref"][1].code, "MISSING_REF")
+        T.AssertTrue(val.invalidSpells["emptyref"])
+        T.AssertEq(val.bySpell["emptyref"][1].code, "EMPTY_REF")
+        T.AssertNil(val.invalidSpells["goodspell"])
+
+        -- BuildCustomRegistryEntries skips invalid spells and keeps valid ones
+        Mock.Reset()
+        local SpellScanner = require("spell_scanner")
+        local entries = CustomSpells.BuildCustomRegistryEntries(badDefs, {}, {}, {}, SpellScanner.SafeGetName, SpellScanner.ExtractShortObjectName)
+        T.AssertNil(entries["selfloop"])
+        T.AssertNil(entries["cyclea"])
+        T.AssertNil(entries["missingref"])
+        T.AssertNil(entries["emptyref"])
+        T.AssertNotNil(entries["goodspell"])
+    end)
+
+    T.Test("TimelineRunner executes custom_spell cue and blocks runtime cycles", function()
+        Mock.Reset()
+        local TimelineRunner = require("timeline_runner")
+        local SpellScanner = require("spell_scanner")
+
+        local childBaseSpell = Mock.MakeUObject("DominionSpellData /Game/DA_Child.DA_Child")
+        local triggered = {}
+        local bpLib = Mock.MakeUObject("BPLib", {
+            TriggerModularAbilityForPlayer = function(_, _, sp) table.insert(triggered, sp) end
+        })
+        Mock.RegisterPath("/Script/Dominion.Default__DominionRuntimeBlueprintLibrary", bpLib)
+
+        local pawn = Mock.MakeUObject("DominionPlayerCharacter /Game/Pawn.Pawn", {
+            K2_GetActorLocation = function() return { X = 0, Y = 0, Z = 0 } end,
+            K2_GetActorRotation = function() return { Pitch = 0, Yaw = 0, Roll = 0 } end
+        })
+
+        local defs, err = CustomSpells.ParseDefinitions([[{
+            "spells": {
+                "ChildSpell": {
+                    "category": "Fire",
+                    "baseSpell": "DA_Child",
+                    "cues": [{ "type": "sfx", "at": "@0.00", "asset": "fire" }]
+                },
+                "ParentSpell": {
+                    "category": "Fire",
+                    "baseSpell": null,
+                    "cues": [{ "type": "custom_spell", "at": "@0.00", "asset": "ChildSpell" }]
+                }
+            }
+        }]])
+        T.AssertNil(err)
+
+        local reg = {
+            ["da_child"] = { shortName = "DA_Child", fullName = "DominionSpellData /Game/DA_Child.DA_Child", spellObj = childBaseSpell }
+        }
+        local built = CustomSpells.BuildCustomRegistryEntries(defs, reg, {}, {}, SpellScanner.SafeGetName, SpellScanner.ExtractShortObjectName)
+        for k, v in pairs(built) do reg[k] = v end
+
+        local state = { SpellRegistry = reg, ActiveTimelines = {} }
+        local logs = {}
+        local tl = TimelineRunner.StartSpellTimeline({}, state, pawn, nil, reg["parentspell"], 1.0, CustomSpells, SpellScanner.SafeGetName, function(m) table.insert(logs, m) end)
+        T.AssertNotNil(tl)
+        T.AssertEq(#triggered, 1)
+        T.AssertEq(triggered[1], childBaseSpell)
+        T.AssertTrue(#state.ActiveTimelines >= 2)
     end)
 end)

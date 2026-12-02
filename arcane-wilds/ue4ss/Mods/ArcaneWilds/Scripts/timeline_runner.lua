@@ -4,6 +4,8 @@
 -- Decals, and Camera Shakes with full lifecycle cleanup and combo macro integration.
 
 local TimelineRunner = {}
+local DirectionResolver = require("direction_resolver")
+local StaminaCost = require("stamina_cost")
 
 local TimelineInstanceCounter = 0
 local CachedUeClasses = {}
@@ -1512,40 +1514,152 @@ local function ComputeTargetTransforms(tlInst, pawn, cueParams, debugLogFn)
     return transforms, nil
 end
 
+-- Apply the timeline's scaled playback rate to the player's currently active spell montage
+-- via Montage_SetPlayRate (keeping RateScale = 1.0 so rates never square).
+-- Ensures QuickCast and repeat-combo spell cues play at the same speed as the scaled cue offsets.
+local function ApplySpellCueMontageRate(pawn, effectiveRate)
+    if not IsValidUObject(pawn) or not effectiveRate or math.abs(effectiveRate - 1.0) < 0.001 then
+        return false
+    end
+    local applied = false
+    pcall(function()
+        local mesh = pawn.Mesh
+        if IsValidUObject(mesh) then
+            local animInst = mesh:GetAnimInstance()
+            if IsValidUObject(animInst) then
+                local activeMontage = animInst:GetCurrentActiveMontage()
+                if IsValidUObject(activeMontage) then
+                    pcall(function()
+                        if tonumber(activeMontage.RateScale) ~= 1.0 then
+                            activeMontage.RateScale = 1.0
+                        end
+                    end)
+                    pcall(function()
+                        animInst:Montage_SetPlayRate(activeMontage, effectiveRate)
+                        applied = true
+                    end)
+                end
+            end
+        end
+    end)
+    return applied
+end
+
+TimelineRunner.MIN_CUE_RATE = 0.1
+TimelineRunner.MAX_CUE_RATE = 10.0
+
+local function ClampCueRate(val, fallback)
+    local n = tonumber(val)
+    if not n or n ~= n then n = tonumber(fallback) or 1.0 end
+    return math.max(TimelineRunner.MIN_CUE_RATE, math.min(TimelineRunner.MAX_CUE_RATE, n))
+end
+
+-- Resolve per-cue playback rate:
+--   Staff equipped: rate * staffRate (if staffRate > 0)
+--   Wand equipped:  rate * wandRate  (if wandRate > 0)
+--   Other/unknown:  rate
+-- Clamped to [0.1, 10.0].
+function TimelineRunner.ResolveCueRate(p, state, defaultRate)
+    local base = ClampCueRate(p and p.rate, defaultRate or 1.0)
+    if not p or not state or state.HasMagicWeaponEquipped ~= true then
+        return base
+    end
+    local suffix = (state.LastKnownWeaponSuffix or ""):lower()
+    local name = (state.LastKnownWeaponName or ""):lower()
+    local equipped = (state.LastKnownEquippedElement or ""):lower()
+    local isWand = suffix:find("wand", 1, true) ~= nil
+        or name:find("wand", 1, true) ~= nil
+        or equipped:find("_wand$", 1) ~= nil
+    local mult = nil
+    if isWand then
+        mult = tonumber(p.wandRate)
+    else
+        mult = tonumber(p.staffRate)
+    end
+    if mult and mult > 0 then
+        local clampedMult = ClampCueRate(mult, 1.0)
+        return ClampCueRate(base * clampedMult, base)
+    end
+    return base
+end
+
 -- Execute a single cue on the Game Thread and populate cueState handles for duration/cleanup.
 local function ExecuteCueOnGameThread(tlInst, cue, cueState, config, state, pawn, combatMagic, customSpells, safeGetNameFn, debugLogFn)
     local p = cue.params or {}
     local cType = cue.type
 
+    if p.requireImpact == true then
+        local anchorState = (cue.anchorIndex and tlInst.cueStates) and tlInst.cueStates[cue.anchorIndex] or nil
+        local hasImpact = (anchorState and anchorState.impactOccurred ~= nil) and (anchorState.impactOccurred == true) or (tlInst.impactOccurred == true)
+        if not hasImpact then
+            cueState.status = "done"
+            cueState.endedAt = os.clock()
+            if debugLogFn then
+                debugLogFn(string.format("Timeline [%s] Cue #%d (%s) cancelled: no projectile impact occurred (requireImpact=true)",
+                    tostring(tlInst.spellName), tonumber(cue.index) or 0, tostring(cType)))
+            end
+            return
+        end
+    end
+
     local stageSpeed = tlInst.stageSpeed or 1.0
     local scaleSpeed = (tlInst.timeline.scaleWithSpeed ~= false) and (p.scaleWithSpeed ~= false)
 
-    if cType == "anim" then
-        local assetLowCheck = tostring(cue.asset or ""):lower()
+    -- Stamina cost: any cue may carry staminaCost; a dedicated "stamina" cue just applies it.
+    local staminaCost = StaminaCost.NormalizeCost(p.staminaCost)
+    if staminaCost then
+        local okSt, how = StaminaCost.Consume(pawn, staminaCost, debugLogFn)
+        if debugLogFn then
+            debugLogFn(string.format("Timeline [%s] Cue #%d (%s) stamina cost %s -> %s",
+                tostring(tlInst.spellName), tonumber(cue.index) or 0, tostring(cType),
+                tostring(staminaCost), okSt and tostring(how) or ("failed: " .. tostring(how))))
+        end
+    end
+
+    if cType == "stamina" then
+        cueState.expectedDur = 0.0
+
+    elseif cType == "anim" then
+        local effectiveAsset = cue.asset
+        if type(cue.directional) == "table" then
+            local pc = nil
+            pcall(function() pc = FindFirstOf("PlayerController") end)
+            local dirAsset, dirName = DirectionResolver.PickDirectionalValue(cue.directional, pawn, pc)
+            if dirAsset and dirAsset ~= "" then
+                effectiveAsset = dirAsset
+                cueState.resolvedDirection = dirName
+                cueState.resolvedAsset = dirAsset
+                if debugLogFn then
+                    debugLogFn(string.format("CustomSpell [%s] Cue #%d (anim): directional [%s] -> %s",
+                        tostring(tlInst.spellName), tonumber(cue.index) or 0, tostring(dirName), tostring(dirAsset)))
+                end
+            end
+        end
+        local assetLowCheck = tostring(effectiveAsset or ""):lower()
         local regMatch = state and state.SpellRegistry and state.SpellRegistry[assetLowCheck] or nil
         if assetLowCheck:find("^da_spell_") ~= nil or (regMatch and not regMatch.suppressBaseSpell and not regMatch.isCustomSpell) then
-            LogMismatchOnce(tlInst.spellName .. ":" .. tostring(cue.index) .. ":spelldata_in_anim:" .. tostring(cue.asset),
+            LogMismatchOnce(tlInst.spellName .. ":" .. tostring(cue.index) .. ":spelldata_in_anim:" .. tostring(effectiveAsset),
                 string.format("CustomSpell [%s] Cue #%d (anim): '%s' is a DominionSpellData asset, not an AnimMontage! Use \"baseSpell\": \"%s\" or a cue with \"type\": \"spell\" instead; skipping safely.",
-                    tlInst.spellName, cue.index, tostring(cue.asset), tostring(cue.asset)))
+                    tlInst.spellName, cue.index, tostring(effectiveAsset), tostring(effectiveAsset)))
             cueState.expectedDur = 0.0
             return
         end
-        local animObj, isMontage = ResolveAnimAsset(cue.asset, customSpells, safeGetNameFn)
+        local animObj, isMontage = ResolveAnimAsset(effectiveAsset, customSpells, safeGetNameFn)
         if not IsValidUObject(animObj) then
-            LogMismatchOnce(tlInst.spellName .. ":" .. tostring(cue.index) .. ":missing:" .. tostring(cue.asset),
-                string.format("CustomSpell [%s] Cue #%d (anim): asset '%s' not found; skipping safely.", tlInst.spellName, cue.index, tostring(cue.asset)))
+            LogMismatchOnce(tlInst.spellName .. ":" .. tostring(cue.index) .. ":missing:" .. tostring(effectiveAsset),
+                string.format("CustomSpell [%s] Cue #%d (anim): asset '%s' not found; skipping safely.", tlInst.spellName, cue.index, tostring(effectiveAsset)))
             cueState.expectedDur = 0.0
             return
         end
-        if not ValidateCueAssetType(animObj, "anim", tlInst.spellName, cue.index, cue.asset) then
+        if not ValidateCueAssetType(animObj, "anim", tlInst.spellName, cue.index, effectiveAsset) then
             cueState.expectedDur = 0.0
             return
         end
         isMontage = ObjectIsClass(animObj, "/Script/Engine.AnimMontage")
 
-        local baseRate = tonumber(p.rate) or 1.0
+        local baseRate = TimelineRunner.ResolveCueRate(p, state, 1.0)
         local effectiveRate = scaleSpeed and (baseRate * stageSpeed) or baseRate
-        local assetLow = tostring(cue.asset or ""):lower()
+        local assetLow = tostring(effectiveAsset or ""):lower()
         local isHeavyWeaponMont = assetLow:find("greatsword", 1, true) ~= nil or assetLow:find("godsword", 1, true) ~= nil or assetLow:find("special", 1, true) ~= nil
         if isHeavyWeaponMont and p.unsafeRate ~= "true" then
             -- Keep Greatsword/Special AnimNotifyState windows safe from notify-skipping
@@ -1556,7 +1670,7 @@ local function ExecuteCueOnGameThread(tlInst, cue, cueState, config, state, pawn
         else
             effectiveRate = math.min(effectiveRate, 3.0)
         end
-        effectiveRate = math.max(0.20, effectiveRate)
+        effectiveRate = ClampCueRate(effectiveRate, 1.0)
 
         -- Resolve optional leader montage for MontageSync_Follow (re-fetching fresh AnimInstance)
         local leaderInst, leaderMont = nil, nil
@@ -1773,7 +1887,13 @@ local function ExecuteCueOnGameThread(tlInst, cue, cueState, config, state, pawn
         if not IsValidUObject(gpStatics) then return end
 
         local vol   = tonumber(p.vol) or 1.0
-        local pitch = tonumber(p.pitch) or 1.0
+        local basePitch = tonumber(p.pitch) or 1.0
+        local pitchVar = tonumber(config and config.SfxAutoPitchVariance)
+        if pitchVar == nil then pitchVar = 0.08 end
+        pitchVar = math.max(0.0, math.min(0.5, pitchVar))
+        local pitch = (pitchVar > 0.0)
+            and math.max(0.1, basePitch * (1.0 + (math.random() * 2.0 - 1.0) * pitchVar))
+            or basePitch
         local start = tonumber(p.start) or 0.0
         local targetLow = (p.target or "player"):lower()
         cueState.audioComps = {}
@@ -1904,8 +2024,8 @@ local function ExecuteCueOnGameThread(tlInst, cue, cueState, config, state, pawn
             spObj = customSpells.FindAssetByKeywordOnDemand("DominionSpellData", cue.asset, safeGetNameFn)
         end
 
-        -- Snapshot existing SpellActor & projectiles BEFORE triggering so parallel overlapping timelines
-        -- never hijack an older cast's SpellActor or projectile!
+        -- Snapshot existing SpellActor, projectiles, and active montage BEFORE triggering so parallel
+        -- or back-to-back spell cues never hijack an older cast's SpellActor, projectile, or montage!
         local preSpellActor = nil
         if IsValidUObject(combatMagic) then
             pcall(function()
@@ -1922,29 +2042,120 @@ local function ExecuteCueOnGameThread(tlInst, cue, cueState, config, state, pawn
                 end
             end
         end)
+        local preMontage = nil
+        pcall(function()
+            local mesh = pawn and pawn.Mesh
+            if IsValidUObject(mesh) then
+                local animInst = mesh:GetAnimInstance()
+                if IsValidUObject(animInst) and HasUFunc(animInst, "GetCurrentActiveMontage") then
+                    local m = animInst:GetCurrentActiveMontage()
+                    if IsValidUObject(m) then preMontage = m end
+                end
+            end
+        end)
 
+        local triggeredSpell = false
+        local effectiveRate = 1.0
         if IsValidUObject(spObj) and ValidateCueAssetType(spObj, "spell", tlInst.spellName, cue.index, cue.asset) then
+            local baseRate = TimelineRunner.ResolveCueRate(p, state, 1.0)
+            effectiveRate = scaleSpeed and (baseRate * stageSpeed) or baseRate
+            if tlInst.entry and (tlInst.entry.isClamped or tlInst.entry.isSmash) and (config and config.EnableFinisherSpeedClamp ~= false) then
+                local clampMax = math.max(1.0, tonumber(config.MaxFinisherSpeedClamp) or 5.0)
+                effectiveRate = math.min(effectiveRate, clampMax)
+            end
+            effectiveRate = ClampCueRate(effectiveRate, 1.0)
+
             pcall(function()
-                local bpLib = StaticFindObject("/Script/Dominion.Default__DominionRuntimeBlueprintLibrary")
-                if IsValidUObject(bpLib) and HasUFunc(bpLib, "TriggerModularAbilityForPlayer") then
-                    bpLib:TriggerModularAbilityForPlayer(pawn, spObj)
+                local handledUtility = false
+                if reg and reg.isUtilitySpell then
+                    local okCE, ce = pcall(require, "combat_engine")
+                    if okCE and ce and ce.TriggerUtilitySpellForPlayer then
+                        handledUtility = ce.TriggerUtilitySpellForPlayer(pawn, reg, debugLogFn, config) == true
+                    end
+                end
+                if not handledUtility then
+                    local bpLib = StaticFindObject("/Script/Dominion.Default__DominionRuntimeBlueprintLibrary")
+                    if IsValidUObject(bpLib) and HasUFunc(bpLib, "TriggerModularAbilityForPlayer") then
+                        bpLib:TriggerModularAbilityForPlayer(pawn, spObj)
+                    end
                 end
             end)
+            triggeredSpell = true
+            tlInst.activeSpellCueRate = effectiveRate
+            ApplySpellCueMontageRate(pawn, effectiveRate)
             if debugLogFn then
-                debugLogFn(string.format("Timeline [%s] Spell #%d triggered: %s", tlInst.spellName, cue.index, tostring(cue.asset)))
+                debugLogFn(string.format("Timeline [%s] Spell #%d triggered: %s (rate=%.2fx)", tlInst.spellName, cue.index, tostring(cue.asset), effectiveRate))
             end
         elseif not IsValidUObject(spObj) then
             LogMismatchOnce(tlInst.spellName .. ":" .. tostring(cue.index) .. ":missing:" .. tostring(cue.asset),
                 string.format("CustomSpell [%s] Cue #%d (spell): DominionSpellData '%s' not found; skipping safely.", tlInst.spellName, cue.index, tostring(cue.asset)))
         end
 
-        -- Enable projectile/spell impact tracking if requested explicitly OR if any later cue uses target=impact or waits on >thisSpell
+        -- Check whether a later spell cue chains after this spell's cast animation (`at: ">"` / `>id`).
+        local needsCastWait = false
+        if tlInst.timeline and tlInst.timeline.cues then
+            for j = cue.index + 1, #tlInst.timeline.cues do
+                local later = tlInst.timeline.cues[j]
+                if later.type == "spell" and later.anchorIndex == cue.index and later.timing and later.timing.mode == "after_end" then
+                    local lTarget = (later.params and later.params.target or ""):lower()
+                    if lTarget ~= "impact" and later.params.requireImpact ~= true then
+                        needsCastWait = true
+                        break
+                    end
+                end
+            end
+        end
+
+        -- Track the spell's cast animation lifecycle independently from projectile impact tracking,
+        -- so back-to-back spell cues (`at: ">"` / `>proj1`) can chain as soon as the cast animation
+        -- (potentially sped up by `effectiveRate`) finishes without cancelling each other or waiting on impact.
+        cueState.castRate = effectiveRate
+        cueState.preMontage = preMontage
+        cueState.castMontage = nil
+        cueState.castExpectedDur = nil
+        cueState.needsCastWait = needsCastWait
+        if triggeredSpell and needsCastWait then
+            cueState.castDone = false
+            cueState.castEndedAt = nil
+            local hasAnimInst = false
+            pcall(function()
+                local mesh = pawn and pawn.Mesh
+                if IsValidUObject(mesh) then
+                    local animInst = mesh:GetAnimInstance()
+                    if IsValidUObject(animInst) then
+                        hasAnimInst = true
+                        if HasUFunc(animInst, "GetCurrentActiveMontage") then
+                            local activeM = animInst:GetCurrentActiveMontage()
+                            if IsValidUObject(activeM) and (preMontage == nil or activeM ~= preMontage) then
+                                cueState.castMontage = activeM
+                                local seqLen = tonumber(activeM.SequenceLength) or 0.0
+                                if seqLen > 0.0 then
+                                    cueState.castExpectedDur = seqLen / math.max(0.1, effectiveRate)
+                                end
+                            end
+                        end
+                    end
+                end
+            end)
+            if not hasAnimInst then
+                cueState.castDone = true
+                cueState.castEndedAt = cueState.startedAt or os.clock()
+            end
+        else
+            cueState.castDone = true
+            cueState.castEndedAt = cueState.startedAt or os.clock()
+        end
+
+        -- Enable projectile/spell impact tracking if requested explicitly OR if any later cue uses target=impact,
+        -- requireImpact=true, or a non-spell cue waits on >thisSpell.
         local needsImpactTrack = (p.trackImpact == true)
         if not needsImpactTrack and tlInst.timeline and tlInst.timeline.cues then
             for j = cue.index + 1, #tlInst.timeline.cues do
                 local later = tlInst.timeline.cues[j]
                 local lTarget = (later.params and later.params.target or ""):lower()
-                if lTarget == "impact" or (later.anchorIndex == cue.index and later.timing and later.timing.mode == "after_end") then
+                local lReqImpact = (later.params and later.params.requireImpact == true)
+                local lNonSpellAfterEnd = (later.type ~= "spell" and later.anchorIndex == cue.index and later.timing and later.timing.mode == "after_end")
+                if lTarget == "impact" or lReqImpact or lNonSpellAfterEnd then
                     needsImpactTrack = true
                     break
                 end
@@ -1953,6 +2164,8 @@ local function ExecuteCueOnGameThread(tlInst, cue, cueState, config, state, pawn
 
         if needsImpactTrack then
             local pLoc = select(1, GetActorLocAndRot(pawn))
+            local claimOwner = tostring(tlInst.instanceId) .. ":" .. tostring(cue.index)
+            cueState.claimOwner = claimOwner
             cueState.trackingImpact = true
             cueState.impactTimeout = tonumber(p.impactTimeout) or 2.2
             cueState.castOriginLoc = pLoc
@@ -1971,7 +2184,7 @@ local function ExecuteCueOnGameThread(tlInst, cue, cueState, config, state, pawn
                         state._ClaimedSpellActors = state._ClaimedSpellActors or {}
                         local saKey = SafeObjName(sa)
                         if not state._ClaimedSpellActors[saKey] then
-                            state._ClaimedSpellActors[saKey] = tlInst.instanceId
+                            state._ClaimedSpellActors[saKey] = claimOwner
                             cueState.trackedSpellActor = sa
                             cueState.trackedSpellActorKey = saKey
                             cueState.sawSpellActor = true
@@ -1981,8 +2194,72 @@ local function ExecuteCueOnGameThread(tlInst, cue, cueState, config, state, pawn
             end
             cueState.expectedDur = cueState.impactTimeout
         else
-            cueState.expectedDur = (p.dur ~= nil) and (scaleSpeed and (p.dur / stageSpeed) or p.dur) or 0.0
+            cueState.expectedDur = (p.dur ~= nil) and (scaleSpeed and (p.dur / stageSpeed) or p.dur) or (cueState.castExpectedDur or 0.0)
         end
+
+    elseif cType == "custom_spell" then
+        local targetName = cue.asset and tostring(cue.asset) or ""
+        if targetName == "" then return end
+        local targetKey = targetName:lower()
+
+        local MAX_CUSTOM_SPELL_DEPTH = 6
+        local currDepth = tonumber(tlInst.depth) or 0
+        local ancestors = tlInst.ancestorSet or { [tlInst.spellKey] = true }
+
+        if ancestors[targetKey] then
+            LogMismatchOnce(tlInst.spellName .. ":" .. tostring(cue.index) .. ":cycle:" .. targetKey,
+                string.format("CustomSpell [%s] Cue #%d (custom_spell): circular reference to '%s' blocked at runtime.", tlInst.spellName, cue.index, targetName))
+            cueState.expectedDur = 0.0
+            return
+        end
+        if currDepth >= MAX_CUSTOM_SPELL_DEPTH then
+            LogMismatchOnce(tlInst.spellName .. ":" .. tostring(cue.index) .. ":depth:" .. targetKey,
+                string.format("CustomSpell [%s] Cue #%d (custom_spell): max nesting depth (%d) reached for '%s'; skipping safely.", tlInst.spellName, cue.index, MAX_CUSTOM_SPELL_DEPTH, targetName))
+            cueState.expectedDur = 0.0
+            return
+        end
+
+        local targetEntry = state and state.SpellRegistry and state.SpellRegistry[targetKey] or nil
+        if not targetEntry or not targetEntry.isCustomSpell then
+            LogMismatchOnce(tlInst.spellName .. ":" .. tostring(cue.index) .. ":missing_custom:" .. targetKey,
+                string.format("CustomSpell [%s] Cue #%d (custom_spell): custom spell '%s' not found in SpellRegistry; skipping safely.", tlInst.spellName, cue.index, targetName))
+            cueState.expectedDur = 0.0
+            return
+        end
+
+        local baseRate = TimelineRunner.ResolveCueRate(p, state, targetEntry.customOverrideSpeed or 1.0)
+        local effectiveRate = ClampCueRate(scaleSpeed and (baseRate * stageSpeed) or baseRate, 1.0)
+
+        -- Trigger base spell if the referenced custom spell has one (sub-spell bypasses rune cost / level gate)
+        if not targetEntry.suppressBaseSpell and IsValidUObject(targetEntry.spellObj) then
+            pcall(function()
+                local bpLib = StaticFindObject("/Script/Dominion.Default__DominionRuntimeBlueprintLibrary")
+                if IsValidUObject(bpLib) and HasUFunc(bpLib, "TriggerModularAbilityForPlayer") then
+                    bpLib:TriggerModularAbilityForPlayer(pawn, targetEntry.spellObj)
+                end
+            end)
+        end
+
+        -- Start referenced custom spell's timeline as a parallel child with inherited ancestor set & incremented depth
+        local childDur = 0.0
+        if targetEntry.hasTimeline and targetEntry.timeline and targetEntry.timeline.cues and #targetEntry.timeline.cues > 0 then
+            local childAncestors = {}
+            for k, v in pairs(ancestors) do childAncestors[k] = v end
+            childAncestors[targetKey] = true
+            TimelineRunner.StartSpellTimeline(
+                config, state, pawn, combatMagic, targetEntry, effectiveRate,
+                customSpells, safeGetNameFn, debugLogFn,
+                { depth = currDepth + 1, ancestorSet = childAncestors, forceParallel = true })
+            childDur = tonumber(targetEntry.timeline.totalDuration) or 0.0
+        elseif targetEntry.montageObj and customSpells and customSpells.PlayEntryMontageOnPawn then
+            customSpells.PlayEntryMontageOnPawn(pawn, targetEntry, effectiveRate, state)
+        end
+
+        if debugLogFn then
+            debugLogFn(string.format("Timeline [%s] CustomSpell #%d triggered: %s (depth=%d, rate=%.2fx)",
+                tlInst.spellName, cue.index, tostring(targetEntry.shortName or targetName), currDepth + 1, effectiveRate))
+        end
+        cueState.expectedDur = (p.dur ~= nil) and (scaleSpeed and (p.dur / stageSpeed) or p.dur) or childDur
 
     elseif cType == "hit" then
         local transforms = ComputeTargetTransforms(tlInst, pawn, p, debugLogFn)
@@ -2186,7 +2463,8 @@ local function CleanupCueHandles(cue, cueState, isCancel, pawn)
     local blendOut = tonumber(p.blendOut) or 0.15
 
     -- Stop active montage ONLY when explicit dur= was set or timeline was explicitly cancelled
-    if (isCancel or p.dur ~= nil) and IsValidUObject(pawn) then
+    local hasAnimToStop = IsValidUObject(cueState.montageObj) or cueState.isDynamicMontage
+    if (isCancel or p.dur ~= nil or hasAnimToStop) and IsValidUObject(pawn) then
         local freshInst = nil
         pcall(function()
             if cueState.targetKind == "player" or not cueState.targetKind then
@@ -2198,11 +2476,20 @@ local function CleanupCueHandles(cue, cueState, isCancel, pawn)
             end
         end)
         if IsValidUObject(freshInst) then
-            if cueState.isDynamicMontage and p.slot and p.slot:lower() ~= "auto" and HasUFunc(freshInst, "StopSlotAnimation") then
-                local slotFn = ResolveSlotFName(pawn, p.slot)
-                if slotFn then pcall(function() freshInst:StopSlotAnimation(blendOut, slotFn) end) end
-            elseif IsValidUObject(cueState.montageObj) and HasUFunc(freshInst, "Montage_Stop") then
-                pcall(function() freshInst:Montage_Stop(blendOut, cueState.montageObj) end)
+            local shouldStop = isCancel or (p.dur ~= nil)
+            if not shouldStop and IsValidUObject(cueState.montageObj) and HasUFunc(freshInst, "Montage_IsPlaying") then
+                local okPlaying, isPlaying = pcall(function() return freshInst:Montage_IsPlaying(cueState.montageObj) end)
+                if okPlaying and isPlaying == true then
+                    shouldStop = true
+                end
+            end
+            if shouldStop then
+                if cueState.isDynamicMontage and p.slot and p.slot:lower() ~= "auto" and HasUFunc(freshInst, "StopSlotAnimation") then
+                    local slotFn = ResolveSlotFName(pawn, p.slot)
+                    if slotFn then pcall(function() freshInst:StopSlotAnimation(blendOut, slotFn) end) end
+                elseif IsValidUObject(cueState.montageObj) and HasUFunc(freshInst, "Montage_Stop") then
+                    pcall(function() freshInst:Montage_Stop(blendOut, cueState.montageObj) end)
+                end
             end
         end
     end
@@ -2264,6 +2551,33 @@ local function EvaluateCueFireTime(tlInst, cue, now)
     end
 
     if t.mode == "after_end" then
+        local anchorCue = tlInst.timeline and tlInst.timeline.cues and tlInst.timeline.cues[cue.anchorIndex]
+        -- Chaining a spell cue after another spell cue (e.g. `at: ">"` or `>proj1`) waits for the
+        -- previous spell's cast animation to finish rather than waiting on projectile impact.
+        local waitOnSpellCast = (anchorCue and anchorCue.type == "spell")
+            and (cue.type == "spell")
+            and ((cue.params and cue.params.target or ""):lower() ~= "impact")
+            and (not (cue.params and cue.params.requireImpact == true))
+
+        if waitOnSpellCast then
+            if scaledOff < 0.0 then
+                if anchorState.castDone then
+                    return true, anchorState.castEndedAt or now
+                end
+                if anchorState.castExpectedDur and anchorState.castExpectedDur > 0.0 then
+                    local estEnd = (anchorState.startedAt or tlInst.startedAt) + anchorState.castExpectedDur
+                    local fireAt = math.max(anchorState.startedAt or tlInst.startedAt, estEnd + scaledOff)
+                    return (now >= fireAt), fireAt
+                end
+                return false, nil
+            end
+            if not anchorState.castDone then
+                return false, nil
+            end
+            local fireAt = (anchorState.castEndedAt or now) + scaledOff
+            return (now >= fireAt), fireAt
+        end
+
         -- Negative crossfade offset (e.g. >-0.12): compute against anchor's startedAt + expectedDur!
         if scaledOff < 0.0 then
             local estEnd = (anchorState.startedAt or tlInst.startedAt) + (anchorState.expectedDur or 0.0)
@@ -2286,13 +2600,13 @@ local function EvaluateCueFireTime(tlInst, cue, now)
 end
 
 -- Start a new spell timeline instance for `entry`.
-function TimelineRunner.StartSpellTimeline(config, state, pawn, combatMagic, entry, stageSpeed, customSpells, safeGetNameFn, debugLogFn)
+function TimelineRunner.StartSpellTimeline(config, state, pawn, combatMagic, entry, stageSpeed, customSpells, safeGetNameFn, debugLogFn, opts)
     if not state or not entry or not entry.timeline or not entry.timeline.cues or #entry.timeline.cues == 0 then
         return nil
     end
     state.ActiveTimelines = state.ActiveTimelines or {}
 
-    local policy = entry.timeline.overlapPolicy or "replace"
+    local policy = (opts and opts.forceParallel) and "parallel" or (entry.timeline.overlapPolicy or "replace")
     if policy == "ignore" then
         for _, active in ipairs(state.ActiveTimelines) do
             if not active.finished and active.spellKey == entry.shortName:lower() then
@@ -2329,7 +2643,9 @@ function TimelineRunner.StartSpellTimeline(config, state, pawn, combatMagic, ent
         cueStates = cueStates,
         actorsById = {},
         finished = false,
-        cancelOnRelease = entry.timeline.cancelOnRelease == true
+        cancelOnRelease = entry.timeline.cancelOnRelease == true,
+        depth = (opts and tonumber(opts.depth)) or 0,
+        ancestorSet = (opts and opts.ancestorSet) or { [tostring(entry.shortName or "custom"):lower()] = true }
     }
 
     table.insert(state.ActiveTimelines, tlInst)
@@ -2392,10 +2708,11 @@ function TimelineRunner.CancelTimelines(state, pawn, reason, onlyCancelable, onl
         for i, cue in ipairs(tlInst.timeline.cues) do
             local cs = tlInst.cueStates[i]
             if cs then
-                if cs.trackedSpellActorKey and state._ClaimedSpellActors and state._ClaimedSpellActors[cs.trackedSpellActorKey] == tlInst.instanceId then
+                local claimOwner = cs.claimOwner or (tostring(tlInst.instanceId) .. ":" .. tostring(cue.index))
+                if cs.trackedSpellActorKey and state._ClaimedSpellActors and (state._ClaimedSpellActors[cs.trackedSpellActorKey] == claimOwner or state._ClaimedSpellActors[cs.trackedSpellActorKey] == tlInst.instanceId) then
                     state._ClaimedSpellActors[cs.trackedSpellActorKey] = nil
                 end
-                if cs.trackedProjectileKey and state._ClaimedProjectiles and state._ClaimedProjectiles[cs.trackedProjectileKey] == tlInst.instanceId then
+                if cs.trackedProjectileKey and state._ClaimedProjectiles and (state._ClaimedProjectiles[cs.trackedProjectileKey] == claimOwner or state._ClaimedProjectiles[cs.trackedProjectileKey] == tlInst.instanceId) then
                     state._ClaimedProjectiles[cs.trackedProjectileKey] = nil
                 end
                 if cs.status == "active" then
@@ -2519,12 +2836,24 @@ function TimelineRunner.Tick(now, config, state, pawn, combatMagic, customSpells
                                 cs.status = "done"
                                 cs.endedAt = tNow
                             end
-                        elseif cue.type == "spell" and cs.trackingImpact then
-                            if cueElapsed >= (cs.impactTimeout or 2.2) then
-                                table.insert(workBatch, { kind = "poll_spell_impact", tlInst = tlInst, cue = cue, cueState = cs, now = tNow, forceFinish = true })
-                            else
-                                table.insert(workBatch, { kind = "poll_spell_impact", tlInst = tlInst, cue = cue, cueState = cs, now = tNow, forceFinish = false })
+                        elseif cue.type == "spell" then
+                            if not cs.castDone then
+                                table.insert(workBatch, { kind = "poll_spell_cast", tlInst = tlInst, cue = cue, cueState = cs, now = tNow })
+                            end
+                            if cs.trackingImpact then
+                                if cueElapsed >= (cs.impactTimeout or 2.2) then
+                                    table.insert(workBatch, { kind = "poll_spell_impact", tlInst = tlInst, cue = cue, cueState = cs, now = tNow, forceFinish = true })
+                                else
+                                    table.insert(workBatch, { kind = "poll_spell_impact", tlInst = tlInst, cue = cue, cueState = cs, now = tNow, forceFinish = false })
+                                    allDone = false
+                                end
+                            elseif not cs.castDone then
                                 allDone = false
+                            elseif hasExplicitDur and cueElapsed < (cs.expectedDur or 0.0) then
+                                allDone = false
+                            else
+                                cs.status = "done"
+                                cs.endedAt = cs.castEndedAt or tNow
                             end
                         else
                             if not hasExplicitDur or cueElapsed >= (cs.expectedDur or 0.0) then
@@ -2540,6 +2869,14 @@ function TimelineRunner.Tick(now, config, state, pawn, combatMagic, customSpells
                     end
                 end
 
+                if allDone and tlInst.timeline.stepAdvanceAt ~= nil and not hardDur then
+                    local adv = tlInst.timeline.stepAdvanceAt
+                    local scaledAdv = (tlInst.timeline.scaleWithSpeed ~= false) and (adv / (tlInst.stageSpeed or 1.0)) or adv
+                    if elapsed < scaledAdv then
+                        allDone = false
+                    end
+                end
+
                 if allDone or elapsed >= 15.0 then
                     tlInst.finished = true
                     if debugLogFn then
@@ -2550,10 +2887,15 @@ function TimelineRunner.Tick(now, config, state, pawn, combatMagic, customSpells
         end
     end
 
-    -- Prune finished timelines
+    -- Prune finished timelines and maintain active spell-cue montage playback rates
     local alive = {}
     for _, tlInst in ipairs(state.ActiveTimelines) do
-        if not tlInst.finished then table.insert(alive, tlInst) end
+        if not tlInst.finished then
+            table.insert(alive, tlInst)
+            if tlInst.activeSpellCueRate and math.abs(tlInst.activeSpellCueRate - 1.0) >= 0.001 then
+                ApplySpellCueMontageRate(pawn, tlInst.activeSpellCueRate)
+            end
+        end
     end
     state.ActiveTimelines = alive
 
@@ -2608,25 +2950,80 @@ function TimelineRunner.Tick(now, config, state, pawn, combatMagic, customSpells
                     ch.firedStrikes = ch.totalStrikes
                 end
             end
+        elseif item.kind == "poll_spell_cast" then
+            local cs = item.cueState
+            if cs and cs.status == "active" and not cs.castDone then
+                local age = item.now - (cs.startedAt or item.now)
+                local animInst = nil
+                pcall(function()
+                    local mesh = pawn and pawn.Mesh
+                    if IsValidUObject(mesh) then
+                        animInst = mesh:GetAnimInstance()
+                    end
+                end)
+
+                if not IsValidUObject(animInst) then
+                    cs.castDone = true
+                    cs.castEndedAt = item.now
+                else
+                    if not IsValidUObject(cs.castMontage) then
+                        local activeM = nil
+                        pcall(function()
+                            if HasUFunc(animInst, "GetCurrentActiveMontage") then
+                                activeM = animInst:GetCurrentActiveMontage()
+                            end
+                        end)
+                        if IsValidUObject(activeM) and (cs.preMontage == nil or activeM ~= cs.preMontage) then
+                            cs.castMontage = activeM
+                            ApplySpellCueMontageRate(pawn, cs.castRate)
+                            local seqLen = 0.0
+                            pcall(function() seqLen = tonumber(activeM.SequenceLength) or 0.0 end)
+                            if seqLen > 0.0 then
+                                cs.castExpectedDur = seqLen / math.max(0.1, cs.castRate or 1.0)
+                            end
+                        elseif age >= 0.15 then
+                            cs.castDone = true
+                            cs.castEndedAt = item.now
+                        end
+                    end
+
+                    if IsValidUObject(cs.castMontage) and not cs.castDone then
+                        local stillPlaying = false
+                        pcall(function()
+                            if HasUFunc(animInst, "Montage_IsPlaying") then
+                                stillPlaying = (animInst:Montage_IsPlaying(cs.castMontage) == true)
+                            elseif HasUFunc(animInst, "GetCurrentActiveMontage") then
+                                stillPlaying = (animInst:GetCurrentActiveMontage() == cs.castMontage)
+                            end
+                        end)
+                        local durElapsed = (cs.castExpectedDur ~= nil and cs.castExpectedDur > 0.0 and age >= cs.castExpectedDur)
+                        if (not stillPlaying) or durElapsed then
+                            cs.castDone = true
+                            cs.castEndedAt = item.now
+                        end
+                    end
+                end
+            end
         elseif item.kind == "poll_spell_impact" then
             local cs = item.cueState
             local tl = item.tlInst
             if cs.status == "active" then
                 local age = item.now - (cs.startedAt or item.now)
                 local exactCollisionPoint = nil
+                local claimOwner = cs.claimOwner or (tostring(tl.instanceId) .. ":" .. tostring(item.cue.index))
 
                 state._ClaimedSpellActors = state._ClaimedSpellActors or {}
                 state._ClaimedProjectiles = state._ClaimedProjectiles or {}
 
-                -- 1. Latch an unclaimed new ADominionSpellActor ONCE (never overwrite with another parallel cast's actor!)
+                -- 1. Latch an unclaimed new ADominionSpellActor ONCE (never overwrite with another parallel/back-to-back cast's actor!)
                 if not cs.sawSpellActor and IsValidUObject(combatMagic) then
                     pcall(function()
                         local sa = combatMagic.CurrentSpellActor
                         if IsValidUObject(sa) and sa ~= cs.preExistingSpellActor then
                             local saKey = SafeObjName(sa)
                             local owner = state._ClaimedSpellActors[saKey]
-                            if not owner or owner == tl.instanceId then
-                                state._ClaimedSpellActors[saKey] = tl.instanceId
+                            if not owner or owner == claimOwner then
+                                state._ClaimedSpellActors[saKey] = claimOwner
                                 cs.trackedSpellActor = sa
                                 cs.trackedSpellActorKey = saKey
                                 cs.sawSpellActor = true
@@ -2642,7 +3039,7 @@ function TimelineRunner.Tick(now, config, state, pawn, combatMagic, customSpells
                     end
                     if IsValidUObject(spawnedBolt) then
                         local bKey = SafeObjName(spawnedBolt)
-                        state._ClaimedProjectiles[bKey] = tl.instanceId
+                        state._ClaimedProjectiles[bKey] = claimOwner
                         cs.trackedProjectile = spawnedBolt
                         cs.trackedProjectileKey = bKey
                         cs.sawSpellActor = true
@@ -2669,8 +3066,8 @@ function TimelineRunner.Tick(now, config, state, pawn, combatMagic, customSpells
                                 if IsValidUObject(pr) then
                                     local pKey = SafeObjName(pr)
                                     local owner = state._ClaimedProjectiles[pKey]
-                                    if not (cs.preExistingProj and cs.preExistingProj[pKey]) and (not owner or owner == tl.instanceId) then
-                                        state._ClaimedProjectiles[pKey] = tl.instanceId
+                                    if not (cs.preExistingProj and cs.preExistingProj[pKey]) and (not owner or owner == claimOwner) then
+                                        state._ClaimedProjectiles[pKey] = claimOwner
                                         cs.trackedProjectile = pr
                                         cs.trackedProjectileKey = pKey
                                         cs.sawSpellActor = true
@@ -2711,10 +3108,10 @@ function TimelineRunner.Tick(now, config, state, pawn, combatMagic, customSpells
                     or (not cs.sawSpellActor and age >= 0.40)
 
                 if impacted then
-                    if cs.trackedSpellActorKey and state._ClaimedSpellActors[cs.trackedSpellActorKey] == tl.instanceId then
+                    if cs.trackedSpellActorKey and state._ClaimedSpellActors[cs.trackedSpellActorKey] == claimOwner then
                         state._ClaimedSpellActors[cs.trackedSpellActorKey] = nil
                     end
-                    if cs.trackedProjectileKey and state._ClaimedProjectiles[cs.trackedProjectileKey] == tl.instanceId then
+                    if cs.trackedProjectileKey and state._ClaimedProjectiles[cs.trackedProjectileKey] == claimOwner then
                         state._ClaimedProjectiles[cs.trackedProjectileKey] = nil
                     end
 
@@ -2725,6 +3122,7 @@ function TimelineRunner.Tick(now, config, state, pawn, combatMagic, customSpells
                     local sourceTag = IsNonZeroWorldLoc(exactCollisionPoint) and "SPELL-COLLISION"
                         or (IsNonZeroWorldLoc(cs.lastTrackedLoc) and "PROJECTILE-END" or "TARGET-INFO")
                     local hitEnemy = nil
+                    local hadRealImpact = (finalLoc ~= nil)
 
                     if finalLoc then
                         -- If the Air Spell struck near an alive enemy, snap cleanly onto that enemy's center
@@ -2743,6 +3141,10 @@ function TimelineRunner.Tick(now, config, state, pawn, combatMagic, customSpells
 
                     tl.impactLoc = finalLoc
                     tl.impactActor = hitEnemy
+                    tl.impactOccurred = hadRealImpact
+                    cs.impactLoc = finalLoc
+                    cs.impactActor = hitEnemy
+                    cs.impactOccurred = hadRealImpact
                     cs.trackingImpact = false
                     cs.status = "done"
                     cs.endedAt = item.now
