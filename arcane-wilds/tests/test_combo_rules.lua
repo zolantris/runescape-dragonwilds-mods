@@ -89,9 +89,12 @@ T.Suite("combo_rules + rule_parser + combat_engine", function()
         T.AssertNil(err)
         T.AssertEq(#macros, 25)
 
-        -- Verify default QuickCastSpell1 is AirBlast
+        -- Verify default QuickCast slots #1-#4
         local defCfg = ConfigManager.CreateDefaultConfig()
-        T.AssertEq(defCfg.QuickCastSpell1, "AirBlast")
+        T.AssertEq(defCfg.QuickCastSpell1, "FlamesOfZamorak")
+        T.AssertEq(defCfg.QuickCastSpell2, "StormOfArmadyl")
+        T.AssertEq(defCfg.QuickCastSpell3, "SurgeDirectional")
+        T.AssertEq(defCfg.QuickCastSpell4, "USD_Windstep")
 
         -- Check 3-element chain (Fire -> Water -> Air)
         local threeStage = nil

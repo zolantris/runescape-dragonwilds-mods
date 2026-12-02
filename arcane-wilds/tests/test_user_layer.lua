@@ -305,6 +305,88 @@ T.Suite("Persistent User Layer vs Immutable Mod Defaults", function()
         if not ok then error(testErr) end
     end)
 
+    T.Test("Layered user_quick_cast.json merges active defaults + custom bindings, supports disabledDefaults/disableAllDefaults, and flags conflicts", function()
+        Mock.Reset()
+        local dir, sep = MakeTempDir()
+        local ok, testErr = pcall(function()
+            local paths = {
+                CONFIG_PATH = dir .. sep .. "config.txt",
+                QUICK_CAST_JSON_PATH = dir .. sep .. "quick_cast.json",
+                QUICK_CAST_PATH = dir .. sep .. "quick_cast.txt",
+                USER_QUICK_CAST_PATH = dir .. sep .. "user_quick_cast.json",
+            }
+            WriteText(paths.QUICK_CAST_JSON_PATH, [[{
+                "schemaVersion": 1,
+                "bindings": [
+                    { "id": "default.surge", "enabled": true, "modifier": "BLOCK", "keys": ["3", "GP_B"], "target": "SurgeDirectional" },
+                    { "id": "default.windstep", "enabled": true, "modifier": "BLOCK", "keys": ["4", "GP_A"], "target": "USD_Windstep" }
+                ]
+            }]])
+
+            -- 1. Layered user binding colliding on BLOCK + GP_B -> both active + conflict flagged
+            WriteText(paths.USER_QUICK_CAST_PATH, [[{
+                "schemaVersion": 1,
+                "overrideDefaults": false,
+                "disabledDefaults": [],
+                "bindings": [
+                    { "enabled": true, "modifier": "BLOCK", "keys": ["9", "GP_B"], "target": "CustomBurst" }
+                ]
+            }]])
+            local cfg = ConfigManager.CreateDefaultConfig()
+            local st = MakeBaseState()
+            local logs = {}
+            ConfigManager.LoadQuickCastFile(paths, cfg, st, function(msg) table.insert(logs, msg) end, true, false)
+
+            T.AssertEq(#st.QuickCastBindings, 3, "expected 2 active defaults + 1 custom binding")
+            T.AssertEq(st.QuickCastBindings[1].source, "default")
+            T.AssertEq(st.QuickCastBindings[3].source, "user")
+            T.AssertEq(st.QuickCastBindings[3].target, "CustomBurst")
+            T.AssertEq(#st.QuickCastConflicts, 1, "expected 1 conflict on BLOCK + GP_B")
+            T.AssertEq(st.QuickCastConflicts[1].chord, "BLOCK + GP_B")
+            T.AssertEq(#st.QuickCastConflicts[1].bindings, 2)
+            T.AssertContains(table.concat(logs, "\n"), "[WARN] Quick-Cast conflict on [BLOCK + GP_B]")
+
+            -- 2. Disabling default.surge in disabledDefaults removes it and resolves the conflict
+            WriteText(paths.USER_QUICK_CAST_PATH, [[{
+                "schemaVersion": 1,
+                "disabledDefaults": ["default.surge"],
+                "bindings": [
+                    { "enabled": true, "modifier": "BLOCK", "keys": ["9", "GP_B"], "target": "CustomBurst" }
+                ]
+            }]])
+            ConfigManager.LoadQuickCastFile(paths, cfg, st, function() end, false, false)
+            T.AssertEq(#st.QuickCastBindings, 2, "expected 1 remaining default + 1 custom binding")
+            T.AssertEq(st.QuickCastBindings[1].target, "USD_Windstep")
+            T.AssertEq(st.QuickCastBindings[2].target, "CustomBurst")
+            T.AssertEq(#st.QuickCastConflicts, 0, "conflict should be cleared once default.surge is disabled")
+
+            -- 3. disableAllDefaults=true disables all mod defaults while keeping custom bindings
+            WriteText(paths.USER_QUICK_CAST_PATH, [[{
+                "schemaVersion": 1,
+                "disableAllDefaults": true,
+                "bindings": [
+                    { "enabled": true, "modifier": "RUN", "keys": ["GP_B"], "target": "CustomBurst" }
+                ]
+            }]])
+            ConfigManager.LoadQuickCastFile(paths, cfg, st, function() end, false, false)
+            T.AssertEq(#st.QuickCastBindings, 1)
+            T.AssertEq(st.QuickCastBindings[1].target, "CustomBurst")
+            T.AssertEq(#st.QuickCastConflicts, 0)
+
+            -- 4. DetectQuickCastConflicts respects controllerModifier vs base modifier
+            local conflicts = ConfigManager.DetectQuickCastConflicts({
+                { modifier = "BLOCK", rawKeys = { "1", "GP_B" }, target = "SpellA", source = "default" },
+                { modifier = "SHIFT", controllerModifier = "BLOCK", rawKeys = { "1", "GP_B" }, target = "SpellB", source = "user" },
+                { modifier = "RUN", rawKeys = { "GP_B" }, target = "SpellC", source = "user" },
+            })
+            T.AssertEq(#conflicts, 1, "only GP_B under BLOCK should collide; PC key 1 uses BLOCK vs SHIFT and SpellC uses RUN")
+            T.AssertEq(conflicts[1].chord, "BLOCK + GP_B")
+            T.AssertEq(#conflicts[1].bindings, 2)
+        end)
+        CleanupTempDir(dir)
+        if not ok then error(testErr) end
+    end)
+
     T.Test("Malformed or future-schema user_spells.json preserves last-known-good live spells", function()
         Mock.Reset()
         local dir, sep = MakeTempDir()

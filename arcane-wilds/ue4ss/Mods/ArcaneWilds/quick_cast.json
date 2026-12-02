@@ -3,52 +3,66 @@
   "schemaVersion": 1,
   "bindings": [
     {
+      "id": "default.flames_of_zamorak",
       "enabled": true,
       "modifier": "BLOCK",
       "keys": ["1", "GP_X"],
-      "target": "AirBlast"
-    },
-    {
-      "enabled": true,
-      "modifier": "BLOCK",
-      "keys": ["2", "GP_Y"],
       "target": "FlamesOfZamorak"
     },
     {
+      "id": "default.storm_of_armadyl",
+      "enabled": true,
+      "modifier": "BLOCK",
+      "keys": ["2", "GP_Y"],
+      "target": "DA_Spell_Secondary_Air_HOLD",
+      "upgrades": [
+        {
+          "target": "StormOfArmadyl",
+          "requiredMagicLevel": 77
+        }
+      ]
+    },
+    {
+      "id": "default.surge_directional",
       "enabled": true,
       "modifier": "BLOCK",
       "keys": ["3", "GP_B"],
-      "target": "StormOfArmadyl"
+      "target": "SurgeDirectional"
     },
     {
+      "id": "default.windstep",
       "enabled": true,
       "modifier": "BLOCK",
       "keys": ["4", "GP_A"],
-      "target": "SaradominStrike"
+      "target": "USD_Windstep"
     },
     {
+      "id": "default.fire_surge_combo",
       "enabled": true,
       "modifier": "BLOCK",
       "keys": ["5", "GP_UP"],
       "target": "FireSurgeCombo"
     },
     {
+      "id": "default.tidal_surge_combo",
       "enabled": true,
       "modifier": "BLOCK",
       "keys": ["6", "GP_RIGHT"],
       "target": "TidalSurgeCombo"
     },
     {
+      "id": "default.rocksplosion_burst",
       "enabled": true,
       "modifier": "BLOCK",
       "keys": ["7", "GP_DOWN"],
-      "target": "SaradominGodsword"
+      "target": "RocksplosionBurst"
     },
     {
+      "id": "default.saradomin_strike",
       "enabled": true,
       "modifier": "BLOCK",
       "keys": ["8", "GP_LEFT"],
-      "target": "SaradominTempest"
+      "target": "SaradominStrike"
     }
   ]
 }

@@ -23,11 +23,11 @@
       <button id="tab-btn-spells" class="tab-btn" role="tab" aria-selected="false" data-tab="spells">
         Spells <span id="badge-spells-count" class="count-pill">0</span>
       </button>
-      <button id="tab-btn-quickcast" class="tab-btn" role="tab" aria-selected="false" data-tab="quickcast">
-        Quick-Cast <span id="badge-qc-count" class="count-pill">0</span>
-      </button>
       <button id="tab-btn-utility" class="tab-btn" role="tab" aria-selected="false" data-tab="utility">
         Utility Spells <span id="badge-util-count" class="count-pill">0</span>
+      </button>
+      <button id="tab-btn-quickcast" class="tab-btn" role="tab" aria-selected="false" data-tab="quickcast">
+        Quick-Cast <span id="badge-qc-count" class="count-pill">0</span>
       </button>
     </nav>
 
@@ -108,25 +108,6 @@
       </div>
     </section>
 
-    <!-- QUICK-CAST TAB -->
-    <section id="panel-quickcast" class="tab-panel" role="tabpanel">
-      <div class="toolbar">
-        <div class="toolbar-left">
-          <h2>Quick-Cast Hotkeys</h2>
-          <span id="qc-mode-badge" class="status-pill status-schema">Using Mod Defaults</span>
-        </div>
-        <div class="toolbar-actions">
-          <button id="btn-add-qc" class="btn btn-primary">+ Add Binding</button>
-          <button id="btn-reset-qc" class="btn btn-ghost">Reset to Mod Defaults</button>
-          <button id="btn-import-qc" class="btn btn-secondary">Import JSON</button>
-          <button id="btn-export-qc" class="btn btn-secondary">Export &amp; Reveal</button>
-          <button id="btn-save-qc" class="btn btn-success">Save Quick-Cast</button>
-        </div>
-      </div>
-
-      <div id="qc-list" class="combos-list"></div>
-    </section>
-
     <!-- UTILITY SPELLS TAB -->
     <section id="panel-utility" class="tab-panel" role="tabpanel">
       <div class="toolbar">
@@ -146,6 +127,25 @@
       </div>
 
       <div id="util-list" class="combos-list"></div>
+    </section>
+
+    <!-- QUICK-CAST TAB -->
+    <section id="panel-quickcast" class="tab-panel" role="tabpanel">
+      <div class="toolbar">
+        <div class="toolbar-left">
+          <h2>Quick-Cast Hotkeys</h2>
+          <span id="qc-mode-badge" class="status-pill status-schema">Using Mod Defaults</span>
+        </div>
+        <div class="toolbar-actions">
+          <button id="btn-add-qc" class="btn btn-primary">+ Add Binding</button>
+          <button id="btn-reset-qc" class="btn btn-ghost">Reset to Mod Defaults</button>
+          <button id="btn-import-qc" class="btn btn-secondary">Import JSON</button>
+          <button id="btn-export-qc" class="btn btn-secondary">Export &amp; Reveal</button>
+          <button id="btn-save-qc" class="btn btn-success">Save Quick-Cast</button>
+        </div>
+      </div>
+
+      <div id="qc-list" class="combos-list"></div>
     </section>
   </main>
 

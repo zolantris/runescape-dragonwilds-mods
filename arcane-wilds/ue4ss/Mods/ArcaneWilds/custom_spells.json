@@ -169,55 +169,6 @@
         "count": 1
       }
     },
-    "ArcaneDodgeDirection": {
-      "enabled": true,
-      "displayName": "Arcane Dodge Direction",
-      "description": "Directional dodge surge using controller movement direction (Forward, Back, Right, Left; defaults to Back), burst VFX, and haptic SFX (no damage).",
-      "category": "Air",
-      "baseSpell": null,
-      "speed": 1.5,
-      "clamp": true,
-      "requiredMagicLevel": 0,
-      "scaleWithStaff": true,
-      "damageScaling": "full",
-      "runeCost": {
-        "type": "air",
-        "count": 1
-      },
-      "timelineDuration": "auto",
-      "overlapPolicy": "parallel",
-      "cues": [
-        {
-          "type": "anim",
-          "at": "@0.00",
-          "directional": {
-            "forward": "AM_PlayerM_Dodge_Surge_Fwd",
-            "back": "AM_PlayerM_Dodge_Surge_Bck",
-            "right": "AM_PlayerM_Dodge_Surge_Rt",
-            "left": "AM_PlayerM_Dodge_Surge_Lf",
-            "default": "back"
-          },
-          "rate": 1,
-          "slot": "auto"
-        },
-        {
-          "type": "sfx",
-          "at": "@0.00",
-          "asset": "/Game/Audio/SoundWaves/Haptics/AI/AW_HAP_BKT_DodgeBack.AW_HAP_BKT_DodgeBack",
-          "target": "player",
-          "volume": 1,
-          "pitch": 1
-        },
-        {
-          "type": "vfx",
-          "at": "@0.00",
-          "asset": "/Game/Art/VFX/Library/Spells/Surge/NS_Surge_Burst.NS_Surge_Burst",
-          "target": "player",
-          "scale": 1,
-          "duration": 0.8
-        }
-      ]
-    },
     "FireSurgeCombo": {
       "enabled": true,
       "displayName": "Fire Surge Combo",
@@ -333,31 +284,6 @@
           "asset": "DA_Spell_Primary_Fire_04"
         }
       ]
-    },
-    "SaradominGodsword": {
-      "enabled": false,
-      "displayName": "Saradomin Godsword",
-      "description": "Disabled tester example demonstrating custom melee montage + around-player spinHitbox.",
-      "scaleWithStaff": false,
-      "baseSpell": null,
-      "category": "Air",
-      "spawnActor": "BP_Godsword_Special_Saradomin_C",
-      "montage": "AM_PlayerM_Attack_2H_Greatsword_Secondary",
-      "spinHitbox": true,
-      "hitRadius": 400,
-      "hitDamageMin": 85,
-      "hitDamageMax": 165,
-      "hitDelaySec": 0.35,
-      "damageClass": "Melee",
-      "damageForce": 260,
-      "floatieOffsetZ": 90,
-      "suppressDirectHealth": false,
-      "speed": 1.5,
-      "clamp": true,
-      "runeCost": {
-        "type": "air",
-        "count": 1
-      }
     },
     "SaradominTempest": {
       "enabled": false,

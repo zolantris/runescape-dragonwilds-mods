@@ -2208,4 +2208,318 @@ T.Test("back-to-back spell cues without trackImpact wait on montage and handle l
     T.AssertEq(#fired, 2, "s2 fires right after s1 montage finishes")
 end)
 
+T.Test("custom_spell runtime guards block circular references, max nesting depth, and missing registry entries", function()
+    Mock.Reset()
+    TimelineRunner.ClearValidationCache()
+
+    local pawn = Mock.MakeUObject("BP_PlayerCharacter_C /Game/PlayerGuard", {
+        K2_GetActorLocation = function() return { X = 0, Y = 0, Z = 0 } end,
+        K2_GetActorRotation = function() return { Pitch = 0, Yaw = 0, Roll = 0 } end,
+    })
+
+    local logs = {}
+    local function debugLog(msg) table.insert(logs, tostring(msg)) end
+
+    -- 1. Circular reference (CycleSpell -> CycleSpell) + missing custom spell
+    local cycleDef = {
+        jsonCues = {
+            { type = "custom_spell", at = "@0.00", asset = "CycleSpell" },
+            { type = "custom_spell", at = "@0.00", asset = "DoesNotExistSpell" },
+        },
+    }
+    local cycleTl = TimelineParser.BuildTimeline(cycleDef)
+    local cycleEntry = {
+        shortName = "CycleSpell",
+        isCustomSpell = true,
+        suppressBaseSpell = true,
+        customOverrideSpeed = 1.0,
+        timeline = cycleTl,
+        customDef = cycleDef,
+    }
+
+    -- 2. Max nesting depth chain: Depth0 -> Depth1 -> ... -> Depth7 (capped at depth 6)
+    local state = {
+        SpellRegistry = {
+            cyclespell = cycleEntry,
+        }
+    }
+    local reachedDepth7 = false
+    local sfxClass = Mock.MakeUObject("Class /Script/Engine.SoundBase")
+    Mock.RegisterPath("/Script/Engine.SoundBase", sfxClass)
+    local sfxObj = Mock.MakeUObject("SoundWave /Game/SW_Depth7.SW_Depth7", {
+        IsA = function(_, c) return c and c:GetFullName():find("SoundBase", 1, true) ~= nil end
+    })
+    Mock.RegisterPath("/Game/SW_Depth7.SW_Depth7", sfxObj)
+    Mock.RegisterPath("/Script/Engine.Default__GameplayStatics", Mock.MakeUObject("Default__GameplayStatics", {
+        PlaySoundAtLocation = function() reachedDepth7 = true end,
+    }))
+
+    for i = 0, 6 do
+        local def = {
+            jsonCues = {
+                { type = "custom_spell", at = "@0.00", asset = "Depth" .. tostring(i + 1) },
+            },
+        }
+        state.SpellRegistry["depth" .. tostring(i)] = {
+            shortName = "Depth" .. tostring(i),
+            isCustomSpell = true,
+            suppressBaseSpell = true,
+            customOverrideSpeed = 1.0,
+            timeline = TimelineParser.BuildTimeline(def),
+            customDef = def,
+        }
+    end
+    local def7 = {
+        jsonCues = {
+            { type = "sfx", at = "@0.00", asset = "/Game/SW_Depth7.SW_Depth7" },
+        },
+    }
+    state.SpellRegistry["depth7"] = {
+        shortName = "Depth7",
+        isCustomSpell = true,
+        suppressBaseSpell = true,
+        customOverrideSpeed = 1.0,
+        timeline = TimelineParser.BuildTimeline(def7),
+        customDef = def7,
+    }
+
+    local instCycle = TimelineRunner.StartSpellTimeline({}, state, pawn, nil, cycleEntry, 1.0, CustomSpells, safeName, debugLog)
+    T.AssertNotNil(instCycle)
+    T.AssertEq(instCycle.cueStates[1].expectedDur, 0.0, "circular custom_spell cue skipped with 0 duration")
+    T.AssertEq(instCycle.cueStates[2].expectedDur, 0.0, "missing custom_spell cue skipped with 0 duration")
+
+    local instDepth = TimelineRunner.StartSpellTimeline({}, state, pawn, nil, state.SpellRegistry["depth0"], 1.0, CustomSpells, safeName, debugLog)
+    T.AssertNotNil(instDepth)
+    T.AssertFalse(reachedDepth7, "nesting depth >= 6 must stop before executing Depth7")
+end)
+
+T.Test("requireImpact=true cancels cue without impact and staminaCost logs debug output", function()
+    Mock.Reset()
+    TimelineRunner.ClearValidationCache()
+
+    local vfxClass = Mock.MakeUObject("Class /Script/Niagara.NiagaraSystem")
+    Mock.RegisterPath("/Script/Niagara.NiagaraSystem", vfxClass)
+    local vfxObj = Mock.MakeUObject("NiagaraSystem /Game/NS_ReqImp.NS_ReqImp", {
+        IsA = function(_, c) return c and c:GetFullName():find("NiagaraSystem", 1, true) ~= nil end
+    })
+    Mock.RegisterPath("/Game/NS_ReqImp.NS_ReqImp", vfxObj)
+
+    local spawnedVfx = 0
+    Mock.RegisterPath("/Script/Niagara.Default__NiagaraFunctionLibrary", Mock.MakeUObject("Default__NiagaraFunctionLibrary", {
+        SpawnSystemAtLocation = function() spawnedVfx = spawnedVfx + 1 end,
+    }))
+
+    local staminaSpent = 0
+    local stamComp = Mock.MakeUObject("StaminaComponent_0", {
+        ConsumeStamina = function(_, amt) staminaSpent = staminaSpent + amt end,
+    })
+    local pawn = Mock.MakeUObject("BP_PlayerCharacter_C /Game/PlayerStam", {
+        StaminaComponent = stamComp,
+        K2_GetActorLocation = function() return { X = 0, Y = 0, Z = 0 } end,
+        K2_GetActorRotation = function() return { Pitch = 0, Yaw = 0, Roll = 0 } end,
+    })
+
+    local logs = {}
+    local function debugLog(msg) table.insert(logs, tostring(msg)) end
+
+    local def = {
+        jsonCues = {
+            { type = "vfx", at = "@0.00", asset = "/Game/NS_ReqImp.NS_ReqImp", requireImpact = true },
+            { type = "stamina", at = "@0.00", staminaCost = 15 },
+        },
+    }
+    local tl = TimelineParser.BuildTimeline(def)
+    local entry = { shortName = "ReqImpactAndStam", customOverrideSpeed = 1.0, timeline = tl, customDef = def }
+
+    local inst = TimelineRunner.StartSpellTimeline({}, { SpellRegistry = {} }, pawn, nil, entry, 1.0, CustomSpells, safeName, debugLog)
+    T.AssertNotNil(inst)
+    T.AssertEq(spawnedVfx, 0, "requireImpact=true must cancel VFX when no impact occurred")
+    T.AssertEq(inst.cueStates[1].status, "done", "cancelled requireImpact cue marked done")
+    T.AssertEq(staminaSpent, 15, "stamina cue consumes configured staminaCost")
+
+    local sawCancelLog = false
+    local sawStamLog = false
+    for _, l in ipairs(logs) do
+        if l:find("requireImpact=true", 1, true) then sawCancelLog = true end
+        if l:find("stamina cost", 1, true) then sawStamLog = true end
+    end
+    T.AssertTrue(sawCancelLog, "debug log records requireImpact cancellation")
+    T.AssertTrue(sawStamLog, "debug log records stamina cost")
+end)
+
+T.Test("actor cue attaches to weapon_right, weapon_left, and actor:<id>", function()
+    Mock.Reset()
+    CustomSpells.ClearCache()
+    TimelineRunner.ClearValidationCache()
+
+    local uClass = Mock.MakeUObject("Class /Script/CoreUObject.Class")
+    Mock.RegisterPath("/Script/CoreUObject.Class", uClass)
+    local baseActorClass = Mock.MakeUObject("Class /Script/Engine.Actor")
+    Mock.RegisterPath("/Script/Engine.Actor", baseActorClass)
+    Mock.RegisterPath("/Script/Engine.Default__KismetMathLibrary", Mock.MakeUObject("Default__KismetMathLibrary", {
+        ClassIsChildOf = function(_, child, parent)
+            return child ~= nil and parent ~= nil and parent:GetFullName():find("Engine.Actor", 1, true) ~= nil
+        end,
+    }))
+    local actorClass = Mock.MakeUObject("BlueprintGeneratedClass /Game/BP_AttachTest.BP_AttachTest_C", {
+        IsA = function(_, c) return c and c:GetFullName():find("CoreUObject.Class", 1, true) ~= nil end,
+    })
+    Mock.RegisterPath("/Game/BP_AttachTest.BP_AttachTest_C", actorClass)
+
+    local attachedTargets = {}
+    local spawnIdx = 0
+    local gpStatics = Mock.MakeUObject("Default__GameplayStatics", {
+        BeginDeferredActorSpawnFromClass = function()
+            spawnIdx = spawnIdx + 1
+            local rootComp = Mock.MakeUObject("SceneComponent_Root_" .. tostring(spawnIdx))
+            return Mock.MakeUObject("BP_AttachTest_C_" .. tostring(spawnIdx), {
+                RootComponent = rootComp,
+                K2_AttachToComponent = function(_, comp, socketName)
+                    table.insert(attachedTargets, { comp = comp, socket = tostring(socketName) })
+                end,
+            })
+        end,
+        FinishSpawningActor = function(_, a) return a end,
+    })
+    Mock.RegisterPath("/Script/Engine.Default__GameplayStatics", gpStatics)
+
+    local rightMesh = Mock.MakeUObject("SkeletalMeshComponent_RightHand")
+    local leftMesh = Mock.MakeUObject("SkeletalMeshComponent_LeftHand")
+    local equipComp = Mock.MakeUObject("PlayerEquipmentComponent_0", {
+        GetHeldEquipmentActorRight = function() return Mock.MakeUObject("RightWeaponActor", { GetMesh = function() return rightMesh end }) end,
+        GetHeldEquipmentActorLeft = function() return Mock.MakeUObject("LeftWeaponActor", { GetMesh = function() return leftMesh end }) end,
+    })
+    local pawn = Mock.MakeUObject("BP_PlayerCharacter_C /Game/PlayerAttach", {
+        PlayerEquipmentComponent = equipComp,
+        K2_GetActorLocation = function() return { X = 0, Y = 0, Z = 0 } end,
+        K2_GetActorRotation = function() return { Pitch = 0, Yaw = 0, Roll = 0 } end,
+    })
+
+    local def = {
+        allowUnsafeSpawn = true,
+        jsonCues = {
+            { type = "actor", id = "parent1", at = "@0.00", asset = "/Game/BP_AttachTest.BP_AttachTest_C", attach = "weapon_right", socket = "TipSocket", allowUnsafeSpawn = true },
+            { type = "actor", id = "left1",   at = "@0.00", asset = "/Game/BP_AttachTest.BP_AttachTest_C", attach = "weapon_left", allowUnsafeSpawn = true },
+            { type = "actor", id = "child1",  at = "@0.00", asset = "/Game/BP_AttachTest.BP_AttachTest_C", attach = "actor:parent1", allowUnsafeSpawn = true },
+        },
+    }
+    local tl = TimelineParser.BuildTimeline(def)
+    local entry = { shortName = "AttachActors", customOverrideSpeed = 1.0, timeline = tl, customDef = def }
+
+    local inst = TimelineRunner.StartSpellTimeline({}, { SpellRegistry = {} }, pawn, nil, entry, 1.0, CustomSpells, safeName, function() end)
+    T.AssertNotNil(inst)
+    T.AssertEq(#attachedTargets, 3, "all three actor attachments should call K2_AttachToComponent")
+    T.AssertTrue(attachedTargets[1].comp == rightMesh, "weapon_right attaches to right weapon mesh")
+    T.AssertTrue(attachedTargets[2].comp == leftMesh, "weapon_left attaches to left weapon mesh")
+    T.AssertTrue(attachedTargets[3].comp == inst.actorsById["parent1"].RootComponent, "actor:parent1 attaches to parent1 RootComponent")
+end)
+
+T.Test("StaticFindObject/LoadAsset fallbacks for vfx/sfx/chainstrike, empty-forward AutoTarget, and negative spell-chain offset", function()
+    Mock.Reset()
+    TimelineRunner.ClearValidationCache()
+
+    local vfxClass = Mock.MakeUObject("Class /Script/Niagara.NiagaraSystem")
+    Mock.RegisterPath("/Script/Niagara.NiagaraSystem", vfxClass)
+    local sfxClass = Mock.MakeUObject("Class /Script/Engine.SoundBase")
+    Mock.RegisterPath("/Script/Engine.SoundBase", sfxClass)
+    local spellClass = Mock.MakeUObject("Class /Script/Dominion.DominionSpellData")
+    Mock.RegisterPath("/Script/Dominion.DominionSpellData", spellClass)
+
+    local vfxFallback = Mock.MakeUObject("NiagaraSystem /Game/NS_LoadFallback.NS_LoadFallback", {
+        IsA = function(_, c) return c and c:GetFullName():find("NiagaraSystem", 1, true) ~= nil end
+    })
+    local sfxFallback = Mock.MakeUObject("SoundWave /Game/SW_LoadFallback.SW_LoadFallback", {
+        IsA = function(_, c) return c and c:GetFullName():find("SoundBase", 1, true) ~= nil end
+    })
+    local origLoadAsset = _G.LoadAsset
+    _G.LoadAsset = function(path)
+        if path == "/Game/NS_LoadFallback.NS_LoadFallback" then
+            Mock.RegisterPath(path, vfxFallback)
+        elseif path == "/Game/SW_LoadFallback.SW_LoadFallback" then
+            Mock.RegisterPath(path, sfxFallback)
+        end
+    end
+
+    local vfxSpawns = 0
+    local sfxPlays = 0
+    Mock.RegisterPath("/Script/Niagara.Default__NiagaraFunctionLibrary", Mock.MakeUObject("Default__NiagaraFunctionLibrary", {
+        SpawnSystemAtLocation = function() vfxSpawns = vfxSpawns + 1 end,
+    }))
+    Mock.RegisterPath("/Script/Engine.Default__GameplayStatics", Mock.MakeUObject("Default__GameplayStatics", {
+        PlaySoundAtLocation = function() sfxPlays = sfxPlays + 1 end,
+    }))
+
+    local pawn = Mock.MakeUObject("BP_PlayerCharacter_C /Game/PlayerFallback", {
+        K2_GetActorLocation = function() return { X = 100, Y = 200, Z = 0 } end,
+        K2_GetActorRotation = function() return { Pitch = 0, Yaw = 0, Roll = 0 } end,
+    })
+
+    local logs = {}
+    local function debugLog(msg) table.insert(logs, tostring(msg)) end
+
+    -- Exercise vfx, sfx, and chainstrike LoadAsset fallback (customSpells=nil) + empty-forward AutoTarget (no enemies)
+    local defFallback = {
+        jsonCues = {
+            { type = "vfx", at = "@0.00", asset = "/Game/NS_LoadFallback.NS_LoadFallback", target = "hit_targets" },
+            { type = "sfx", at = "@0.00", asset = "/Game/SW_LoadFallback.SW_LoadFallback" },
+            { type = "chainstrike", at = "@0.00", asset = "/Game/NS_LoadFallback.NS_LoadFallback", sfx = "/Game/SW_LoadFallback.SW_LoadFallback", count = 1, interval = 0.05 },
+        },
+    }
+    local tlFallback = TimelineParser.BuildTimeline(defFallback)
+    local entryFallback = { shortName = "LoadAssetFallback", customOverrideSpeed = 1.0, timeline = tlFallback, customDef = defFallback }
+    local ok, err = pcall(function()
+        local inst = TimelineRunner.StartSpellTimeline({}, { SpellRegistry = {} }, pawn, nil, entryFallback, 1.0, nil, safeName, debugLog)
+        T.AssertNotNil(inst)
+        T.AssertTrue(vfxSpawns >= 1, "vfx LoadAsset fallback spawned Niagara system")
+        T.AssertTrue(sfxPlays >= 1, "sfx LoadAsset fallback played sound")
+    end)
+    _G.LoadAsset = origLoadAsset
+    T.AssertTrue(ok, "LoadAsset fallback test should not error: " .. tostring(err))
+
+    local sawEmptyForward = false
+    for _, l in ipairs(logs) do
+        if l:find("EMPTY-FORWARD", 1, true) then sawEmptyForward = true end
+    end
+    T.AssertTrue(sawEmptyForward, "AutoTarget with no enemies logs EMPTY-FORWARD fallback")
+
+    -- Exercise waitOnSpellCast with negative offset (at=">-0.10") before anchor cast ends
+    local mont1 = Mock.MakeUObject("AnimMontage /Game/AM_NegOff.AM_NegOff", { SequenceLength = 0.50, RateScale = 1.0 })
+    local sp1 = Mock.MakeUObject("DominionSpellData /Game/DA_Neg1.DA_Neg1", {
+        IsA = function(_, c) return c and c:GetFullName():find("DominionSpellData", 1, true) ~= nil end,
+        Modules = { Modules = makeTArray({ { Module = Mock.MakeUObject("SpellModule_PlayMontage_Neg", { Montage = mont1 }) } }) },
+    })
+    local sp2 = Mock.MakeUObject("DominionSpellData /Game/DA_Neg2.DA_Neg2", {
+        IsA = function(_, c) return c and c:GetFullName():find("DominionSpellData", 1, true) ~= nil end,
+    })
+    local animInst = Mock.MakeUObject("AnimInstance /Game/ABP_Neg", {
+        GetCurrentActiveMontage = function() return mont1 end,
+        Montage_IsPlaying = function(_, m) return m == mont1 end,
+        Montage_SetPlayRate = function() end,
+    })
+    pawn.Mesh = Mock.MakeUObject("SkeletalMeshComponent /Game/MeshNeg", { GetAnimInstance = function() return animInst end })
+
+    local fired = {}
+    Mock.RegisterPath("/Script/Dominion.Default__DominionRuntimeBlueprintLibrary", Mock.MakeUObject("Default__DominionRuntimeBlueprintLibrary", {
+        TriggerModularAbilityForPlayer = function(_, _, spObj) table.insert(fired, spObj:GetFullName()) end,
+    }))
+
+    local defNeg = {
+        jsonCues = {
+            { type = "spell", id = "n1", at = "@0.00", asset = "DA_Neg1" },
+            { type = "spell", id = "n2", at = ">-0.10", asset = "DA_Neg2" },
+        },
+    }
+    local tlNeg = TimelineParser.BuildTimeline(defNeg)
+    local stateNeg = { SpellRegistry = { da_neg1 = { spellObj = sp1 }, da_neg2 = { spellObj = sp2 } } }
+    local entryNeg = { shortName = "NegOffsetChain", customOverrideSpeed = 1.0, timeline = tlNeg, customDef = defNeg }
+    local instNeg = TimelineRunner.StartSpellTimeline({}, stateNeg, pawn, nil, entryNeg, 1.0, CustomSpells, safeName, function() end)
+    T.AssertEq(#fired, 1, "only n1 fires at t=0")
+    -- At t=0.20 (< 0.50 - 0.10 = 0.40), n2 should not fire yet
+    TimelineRunner.Tick(instNeg.startedAt + 0.20, {}, stateNeg, pawn, nil, CustomSpells, safeName, function() end)
+    T.AssertEq(#fired, 1, "n2 waits until estEnd - 0.10")
+    -- At t=0.42 (>= 0.40), n2 fires early while n1 cast is still running
+    TimelineRunner.Tick(instNeg.startedAt + 0.42, {}, stateNeg, pawn, nil, CustomSpells, safeName, function() end)
+    T.AssertEq(#fired, 2, "n2 fires at negative offset before n1 cast finishes")
+end)
+
 end)

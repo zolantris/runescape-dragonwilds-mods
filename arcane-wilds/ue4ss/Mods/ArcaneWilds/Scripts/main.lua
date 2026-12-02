@@ -473,8 +473,17 @@ local function PollQuickCastHotkeys(now, pc, pawn, combatMagic)
             if anyDown and not wasDown and modOk and not firedAny then
                 if (now - (State._LastQuickCastTime or 0)) >= 0.35 then
                     local prefix = (effMod and effMod ~= "NONE") and (effMod .. "+") or ""
-                    if binding.isCombo then
-                        local RuleParser = require("rule_parser")
+                    local RuleParser = require("rule_parser")
+                    local effectiveTarget, effectiveIsCombo = ProgressionScaling.ResolveQuickCastTarget(
+                        Config, pc, pawn, State, binding,
+                        ConfigManager.ResolveQuickCastEntry,
+                        function(ruleText)
+                            local rs = ruleText:match(";$") and ruleText or (ruleText .. ";")
+                            return RuleParser.ParseWeightedMacros(rs, State.NameMapByCat, State.GlobalNameMap, State.DiscoveredLookup)
+                        end,
+                        ConfigManager.ResolveStepEntry)
+                    targetStr = effectiveTarget ~= "" and effectiveTarget or targetStr
+                    if effectiveIsCombo then
                         local ruleStr = targetStr:match(";$") and targetStr or (targetStr .. ";")
                         local parsed = RuleParser.ParseWeightedMacros(ruleStr, State.NameMapByCat, State.GlobalNameMap, State.DiscoveredLookup)
                         if parsed and parsed[1] then

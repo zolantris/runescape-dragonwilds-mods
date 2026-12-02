@@ -310,10 +310,16 @@ function InputBlocker.GetSpecialActionKeys(state)
 end
 
 -- Shared actions: one name usable in quick-cast key lists / modifiers that expands to keyboard + controller keys.
--- RUN = Shift or thumbstick (L3) click, so the same binding works on keyboard and Xbox controller.
+-- BLOCK = RMB / LT / LB, RUN = Shift / L3 click, SPECIAL = IA_SpecialAction (MMB / RB / RT).
+InputBlocker.DEFAULT_BLOCK_KEYS = { "RightMouseButton", "Gamepad_LeftTrigger", "Gamepad_LeftShoulder" }
 InputBlocker.DEFAULT_RUN_KEYS = { "LeftShift", "RightShift", "Gamepad_LeftThumbstick" }
 
+function InputBlocker.GetBlockActionKeys(state)
+    return CopyKeyList(InputBlocker.DEFAULT_BLOCK_KEYS)
+end
+
 local SHARED_ACTION_ALIASES = {
+    BLOCK = "BLOCK",
     SPECIAL = "SPECIAL", SPECIALACTION = "SPECIAL", SPECIAL_ACTION = "SPECIAL",
     RUN = "RUN", SPRINT = "RUN",
 }
@@ -326,7 +332,9 @@ end
 -- Returns the resolved key list for a shared action token, or nil if the token is not a shared action.
 function InputBlocker.ResolveSharedAction(state, token)
     local name = InputBlocker.GetSharedActionName(token)
-    if name == "SPECIAL" then
+    if name == "BLOCK" then
+        return InputBlocker.GetBlockActionKeys(state)
+    elseif name == "SPECIAL" then
         return InputBlocker.GetSpecialActionKeys(state)
     elseif name == "RUN" then
         return CopyKeyList(InputBlocker.DEFAULT_RUN_KEYS)
@@ -339,9 +347,9 @@ local function AddModifierExclusionKeys(config, modName, normalizeKeyFn, exclude
     if m == "BLOCK" or m == "RMB" or m == "MODIFIER" then
         local mk = tostring(config and config.ModifierKey or "RMB"):upper()
         if mk == "RMB" or mk == "BLOCK" or mk == "RIGHTMOUSE" then
-            excluded["RightMouseButton"] = true
-            excluded["Gamepad_LeftTrigger"] = true
-            excluded["Gamepad_LeftShoulder"] = true
+            for _, bk in ipairs(InputBlocker.GetBlockActionKeys(state)) do
+                excluded[bk] = true
+            end
         elseif mk == "SHIFT" then
             excluded["LeftShift"] = true
             excluded["RightShift"] = true
