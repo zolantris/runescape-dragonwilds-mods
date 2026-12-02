@@ -216,6 +216,8 @@ local function RestoreGravity(state, pawn)
     state._AirSurgeActiveUntil = 0
     state._OrigGravityScale = nil
     state._AirSurgePawn = nil
+    state._AirSurgeVel = nil
+    state._AirSurgeTargetGrav = nil
     return restored
 end
 
@@ -351,6 +353,8 @@ function AirMobility.TriggerAirSurge(now, config, state, pc, pawn, debugLogFn)
                 mc.GravityScale = 0.0
                 state._AirSurgeGravityActive = true
                 state._AirSurgeActiveUntil = now + duration
+                state._AirSurgeVel = vel
+                state._AirSurgeTargetGrav = 0.0
             end
         end)
     end
@@ -389,9 +393,14 @@ function AirMobility.ExecuteSurgeCue(now, params, state, pc, pawn, debugLogFn)
         return false
     end
 
-    local speed = Clamp(tonumber(params.speed) or 1400.0, 100.0, 5000.0)
-    local liftZ = Clamp(tonumber(params.liftZ) or 0.0, -1500.0, 2000.0)
     local duration = Clamp(tonumber(params.dur) or tonumber(params.duration) or 0.25, 0.0, 2.0)
+    local dist = tonumber(params.distance)
+    local rawSpeed = tonumber(params.speed) or 1400.0
+    if dist and dist > 0 and duration > 0.01 then
+        rawSpeed = dist / duration
+    end
+    local speed = Clamp(rawSpeed, 100.0, 6000.0)
+    local liftZ = Clamp(tonumber(params.liftZ) or 0.0, -1500.0, 2000.0)
     local gravScale = params.gravityScale ~= nil and Clamp(tonumber(params.gravityScale) or 0.0, 0.0, 5.0) or 0.0
 
     local fx, fy = AirMobility.ResolveForwardVector(pc, pawn)
@@ -433,6 +442,8 @@ function AirMobility.ExecuteSurgeCue(now, params, state, pc, pawn, debugLogFn)
                 mc.GravityScale = gravScale
                 state._AirSurgeGravityActive = true
                 state._AirSurgeActiveUntil = now + duration
+                state._AirSurgeVel = vel
+                state._AirSurgeTargetGrav = gravScale
             end
         end)
     end
@@ -446,11 +457,26 @@ function AirMobility.ExecuteSurgeCue(now, params, state, pc, pawn, debugLogFn)
     return true
 end
 
--- Maintain or finish an active air surge's zero-gravity window.
+-- Maintain or finish an active air surge's sustained velocity & zero-gravity window.
+-- Re-enforces GravityScale and LaunchCharacter each tick so root-motion montages or
+-- vanilla air-braking cannot prematurely drop the player or cancel the surge.
 function AirMobility.UpdateActiveSurge(now, state, pawn)
     if not state or not state._AirSurgeGravityActive then return false end
     if (state._AirSurgePawn ~= nil and pawn ~= state._AirSurgePawn) or now >= (state._AirSurgeActiveUntil or 0) then
         return RestoreGravity(state, pawn)
+    end
+    if IsValidUObject(pawn) then
+        pcall(function()
+            local mc = pawn.CharacterMovement
+            if IsValidUObject(mc) and state._AirSurgeTargetGrav ~= nil then
+                mc.GravityScale = state._AirSurgeTargetGrav
+            end
+        end)
+        if state._AirSurgeVel and HasUFunc(pawn, "LaunchCharacter") then
+            pcall(function()
+                pawn:LaunchCharacter(state._AirSurgeVel, true, true)
+            end)
+        end
     end
     return false
 end

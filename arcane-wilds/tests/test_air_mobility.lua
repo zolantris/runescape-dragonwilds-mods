@@ -457,12 +457,12 @@ T.Suite("AirMobility - Timeline Surge Cue", function()
                 keysDown.LeftControl = false
                 AirMobility.Tick(i * 1.0 + 0.1, cfg, state, pc, pawn)
             end
-            T.AssertEq(#launches, 3)
+            T.AssertEq(state._AirSurgesUsed, 3)
 
             -- 4th press in mid-air is blocked (out of charges)
             keysDown.LeftControl = true
             T.AssertFalse(AirMobility.Tick(4.0, cfg, state, pc, pawn))
-            T.AssertEq(#launches, 3)
+            T.AssertEq(state._AirSurgesUsed, 3)
 
             -- Land on ground -> resets charges, then jump again -> can dodge again
             keysDown.LeftControl = false
@@ -473,7 +473,7 @@ T.Suite("AirMobility - Timeline Surge Cue", function()
             isFalling = true
             keysDown.LeftControl = true
             T.AssertTrue(AirMobility.Tick(5.0, cfg, state, pc, pawn))
-            T.AssertEq(#launches, 4)
+            T.AssertEq(state._AirSurgesUsed, 1)
         end)
         ProgressionScaling.GetPlayerSkillLevel = origGetSkillLevel
         if not ok then error(err) end
@@ -532,5 +532,36 @@ T.Suite("AirMobility - Timeline Surge Cue", function()
         end)
         ProgressionScaling.GetPlayerSkillLevel = origGetSkillLevel
         if not ok then error(err) end
+    end)
+
+    T.Test("ExecuteSurgeCue computes speed from distance/duration and UpdateActiveSurge sustains velocity and gravity", function()
+        Mock.Reset()
+        local pawn, pc, mc, launches = MakePawnAndPC({ actorYaw = 0, gravityScale = 1.5, isFalling = true })
+        local state = {}
+
+        -- distance=700 over duration=0.25 -> speed = 2800 cm/s
+        T.AssertTrue(AirMobility.ExecuteSurgeCue(10.0, {
+            distance = 700,
+            dur = 0.25,
+            liftZ = 100,
+            gravityScale = 0.0,
+            direction = "forward",
+            airOnly = true,
+        }, state, pc, pawn))
+        T.AssertEq(#launches, 1)
+        T.AssertNear(launches[1].vel.X, 2800.0, 1e-3)
+        T.AssertNear(launches[1].vel.Z, 100.0, 1e-3)
+        T.AssertNear(mc.GravityScale, 0.0, 1e-6)
+
+        -- Simulate game trying to overwrite GravityScale mid-surge -> UpdateActiveSurge re-enforces 0.0 + LaunchCharacter
+        mc.GravityScale = 1.5
+        T.AssertFalse(AirMobility.UpdateActiveSurge(10.10, state, pawn))
+        T.AssertNear(mc.GravityScale, 0.0, 1e-6)
+        T.AssertEq(#launches, 2)
+        T.AssertNear(launches[2].vel.X, 2800.0, 1e-3)
+
+        -- After duration expires -> restores original GravityScale (1.5)
+        T.AssertTrue(AirMobility.UpdateActiveSurge(10.26, state, pawn))
+        T.AssertNear(mc.GravityScale, 1.5, 1e-6)
     end)
 end)

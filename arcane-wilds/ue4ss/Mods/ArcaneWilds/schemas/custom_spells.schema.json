@@ -182,8 +182,14 @@
         "speed": {
           "type": "number",
           "minimum": 100,
-          "maximum": 5000,
-          "description": "Horizontal launch velocity (cm/s) for type 'surge' cues."
+          "maximum": 6000,
+          "description": "Horizontal launch velocity (cm/s) for type 'surge' cues (overridden if 'distance' is set)."
+        },
+        "distance": {
+          "type": "number",
+          "minimum": 50,
+          "maximum": 3000,
+          "description": "Target horizontal travel distance (cm) for type 'surge' cues; computes speed = distance / duration."
         },
         "liftZ": {
           "type": "number",

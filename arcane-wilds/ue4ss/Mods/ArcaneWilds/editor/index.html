@@ -17,7 +17,10 @@
     </div>
 
     <nav class="tab-nav" role="tablist" aria-label="Editor sections">
-      <button id="tab-btn-combos" class="tab-btn active" role="tab" aria-selected="true" data-tab="combos">
+      <button id="tab-btn-config" class="tab-btn active" role="tab" aria-selected="true" data-tab="config">
+        Config <span id="badge-config-count" class="count-pill">0</span>
+      </button>
+      <button id="tab-btn-combos" class="tab-btn" role="tab" aria-selected="false" data-tab="combos">
         Combos <span id="badge-combos-count" class="count-pill">0</span>
       </button>
       <button id="tab-btn-spells" class="tab-btn" role="tab" aria-selected="false" data-tab="spells">
@@ -57,7 +60,7 @@
 
   <main class="app-main">
     <!-- COMBOS TAB -->
-    <section id="panel-combos" class="tab-panel active" role="tabpanel">
+    <section id="panel-combos" class="tab-panel" role="tabpanel">
       <div class="toolbar">
         <div class="toolbar-left">
           <h2>Spell Combos</h2>
@@ -146,6 +149,24 @@
       </div>
 
       <div id="qc-list" class="combos-list"></div>
+    </section>
+
+    <!-- MOD SETTINGS TAB (modmenu.json + config.txt) -->
+    <section id="panel-config" class="tab-panel active" role="tabpanel">
+      <div class="toolbar">
+        <div class="toolbar-left">
+          <h2>Mod Settings</h2>
+          <input id="config-search" type="search" class="input search-input" placeholder="Filter settings by name, key, or description…" />
+          <span id="config-mode-badge" class="status-pill status-schema">config.txt</span>
+        </div>
+        <div class="toolbar-actions">
+          <button id="btn-reload-config" class="btn btn-ghost" title="Re-read current values from config.txt">↻ Reload</button>
+          <button id="btn-reset-config" class="btn btn-ghost" title="Reset all settings to modmenu.json defaults">Reset to Defaults</button>
+          <button id="btn-save-config" class="btn btn-success">Save Settings</button>
+        </div>
+      </div>
+
+      <div id="config-list" class="config-sections-list"></div>
     </section>
   </main>
 

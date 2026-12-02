@@ -1426,10 +1426,15 @@ export class SpellsTab {
         cue.direction = v;
         this.onDirty();
       }));
+      grid.appendChild(makeNumberField("Distance (cm, optional)", cue.distance ?? "", 50, 50, (v) => {
+        if (v === null || v === 0) delete cue.distance;
+        else cue.distance = v;
+        this.onDirty();
+      }, true, 3000));
       grid.appendChild(makeNumberField("Speed (cm/s)", cue.speed ?? 1400, 100, 50, (v) => {
         cue.speed = v;
         this.onDirty();
-      }, false, 5000));
+      }, false, 6000));
       grid.appendChild(makeNumberField("Lift Z (cm/s)", cue.liftZ ?? 0, -1500, 25, (v) => {
         cue.liftZ = v;
         this.onDirty();

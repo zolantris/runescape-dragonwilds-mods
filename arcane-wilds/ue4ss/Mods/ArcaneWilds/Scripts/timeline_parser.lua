@@ -352,6 +352,8 @@ function TimelineParser.ParseCueLine(cueType, rawVal, defaultTarget)
                 params.staminaCost = math.max(0.0, tonumber(val) or 0.0)
             elseif kl == "speed" then
                 params.speed = tonumber(val) or 1400.0
+            elseif kl == "distance" or kl == "dist" then
+                params.distance = tonumber(val)
             elseif kl == "liftz" then
                 params.liftZ = tonumber(val) or 0.0
             elseif kl == "gravityscale" or kl == "gravity" then
@@ -735,6 +737,7 @@ function TimelineParser.ParseJsonCue(cueObj)
         if rawStamina ~= nil then params.staminaCost = math.max(0.0, tonumber(rawStamina) or 0.0) end
     end
     if cueObj.speed ~= nil then params.speed = tonumber(cueObj.speed) end
+    if cueObj.distance ~= nil then params.distance = tonumber(cueObj.distance) end
     if cueObj.liftZ ~= nil then params.liftZ = tonumber(cueObj.liftZ) end
     if cueObj.gravityScale ~= nil then params.gravityScale = tonumber(cueObj.gravityScale) end
     if cueObj.direction ~= nil then params.direction = tostring(cueObj.direction):lower() end

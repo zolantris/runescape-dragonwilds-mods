@@ -5,6 +5,7 @@ import { CombosTab, cleanRuleForSave, buildCustomSpellFromCombo } from "./combos
 import { SpellsTab, validateSpellTargets } from "./spells_tab.js";
 import { QuickCastTab } from "./quickcast_tab.js";
 import { UtilityTab } from "./utility_tab.js";
+import { ConfigTab, coerceSettingValue } from "./config_tab.js";
 import { ImportModal } from "./io_modal.js";
 import {
   MOD_SCHEMA_VERSION,
@@ -19,7 +20,7 @@ const state = {
   connected: false,
   modVersion: "1.0.0",
   userDir: "",
-  activeTab: "combos",
+  activeTab: "config",
   defaults: {
     spells: {},
     rules: [],
@@ -51,10 +52,16 @@ const state = {
       USD_Rocksplosion: 3.0,
     },
   },
+  modConfig: {
+    configFile: "config.txt",
+    schema: null,
+    values: {},
+  },
   dirtySpells: false,
   dirtyCombos: false,
   dirtyQuickCast: false,
   dirtyUtility: false,
+  dirtyConfig: false,
 };
 
 const catalogStore = new CatalogStore();
@@ -64,14 +71,17 @@ const el = {
   tabBtnSpells: document.getElementById("tab-btn-spells"),
   tabBtnQuickCast: document.getElementById("tab-btn-quickcast"),
   tabBtnUtility: document.getElementById("tab-btn-utility"),
+  tabBtnConfig: document.getElementById("tab-btn-config"),
   panelCombos: document.getElementById("panel-combos"),
   panelSpells: document.getElementById("panel-spells"),
   panelQuickCast: document.getElementById("panel-quickcast"),
   panelUtility: document.getElementById("panel-utility"),
+  panelConfig: document.getElementById("panel-config"),
   badgeCombosCount: document.getElementById("badge-combos-count"),
   badgeSpellsCount: document.getElementById("badge-spells-count"),
   badgeQcCount: document.getElementById("badge-qc-count"),
   badgeUtilCount: document.getElementById("badge-util-count"),
+  badgeConfigCount: document.getElementById("badge-config-count"),
   statSpells: document.getElementById("stat-spells"),
   statVfx: document.getElementById("stat-vfx"),
   statSfx: document.getElementById("stat-sfx"),
@@ -104,6 +114,7 @@ function switchTab(tab) {
     ["spells", el.tabBtnSpells, el.panelSpells],
     ["utility", el.tabBtnUtility, el.panelUtility],
     ["quickcast", el.tabBtnQuickCast, el.panelQuickCast],
+    ["config", el.tabBtnConfig, el.panelConfig],
   ];
   for (const [name, btn, panel] of tabs) {
     const active = name === tab;
@@ -127,20 +138,20 @@ function updateCountsAndStats() {
   const activeDefaultCombos = state.userCombos.disableAllDefaults
     ? 0
     : state.defaults.rules.filter((r, i) => {
-        const k = (r.id || r.name || `default_${i}`).toLowerCase();
-        if (disabledComboSet.has(k)) return false;
-        if (enabledComboSet.has(k)) return true;
-        return r.enabled !== false;
-      }).length;
+      const k = (r.id || r.name || `default_${i}`).toLowerCase();
+      if (disabledComboSet.has(k)) return false;
+      if (enabledComboSet.has(k)) return true;
+      return r.enabled !== false;
+    }).length;
 
   const disabledQcSet = new Set((state.userQuickCast.disabledDefaults || []).map((x) => String(x).toLowerCase()));
   const activeCustomQc = (state.userQuickCast.bindings || []).filter((b) => b && b.enabled !== false).length;
   const activeDefaultQc = (state.userQuickCast.overrideDefaults || state.userQuickCast.disableAllDefaults)
     ? 0
     : (state.defaults.quickCast || []).filter((b, i) => {
-        const id = String(b?.id || `default.${i + 1}`).toLowerCase();
-        return b && b.enabled !== false && !disabledQcSet.has(id);
-      }).length;
+      const id = String(b?.id || `default.${i + 1}`).toLowerCase();
+      return b && b.enabled !== false && !disabledQcSet.has(id);
+    }).length;
   const activeQc = activeCustomQc + activeDefaultQc;
 
   el.badgeCombosCount.textContent = String(state.userCombos.rules.length + activeDefaultCombos);
@@ -673,13 +684,13 @@ async function exportAndReveal(kind) {
       rules: state.userCombos.rules.map(cleanRuleForSave),
       quickCast: hasCustomQc
         ? {
-            schemaVersion: CURRENT_VERSIONS.user_quick_cast,
-            format: FORMAT_IDS.user_quick_cast,
-            overrideDefaults: state.userQuickCast.overrideDefaults === true,
-            disableAllDefaults: state.userQuickCast.disableAllDefaults === true,
-            disabledDefaults: state.userQuickCast.disabledDefaults || [],
-            bindings: state.userQuickCast.bindings,
-          }
+          schemaVersion: CURRENT_VERSIONS.user_quick_cast,
+          format: FORMAT_IDS.user_quick_cast,
+          overrideDefaults: state.userQuickCast.overrideDefaults === true,
+          disableAllDefaults: state.userQuickCast.disableAllDefaults === true,
+          disabledDefaults: state.userQuickCast.disabledDefaults || [],
+          bindings: state.userQuickCast.bindings,
+        }
         : undefined,
     }, state.modVersion);
     filename = `arcane-wilds-user-bundle-${stamp}.json`;
@@ -824,6 +835,99 @@ el.tabBtnUtility?.addEventListener("click", () => {
 document.getElementById("btn-save-util")?.addEventListener("click", () => saveUserUtilitySpeeds());
 document.getElementById("btn-reset-util")?.addEventListener("click", () => resetUserUtilitySpeeds());
 setTimeout(() => loadUserUtilitySpeeds(), 300);
+
+const configTab = new ConfigTab({
+  containerEl: document.getElementById("config-list"),
+  searchEl: document.getElementById("config-search"),
+  badgeEl: el.badgeConfigCount,
+  modeBadgeEl: document.getElementById("config-mode-badge"),
+  getState: () => state.modConfig,
+  onDirty: () => {
+    state.dirtyConfig = true;
+  },
+});
+
+async function loadModConfig({ showToast = false } = {}) {
+  if (!state.connected) {
+    // Try loading ../modmenu.json in standalone mode if available
+    const rawMenu = await tryFetchJsonText("../modmenu.json");
+    if (rawMenu) {
+      try {
+        const schema = JSON.parse(rawMenu);
+        state.modConfig.schema = schema;
+        state.modConfig.configFile = schema?.config?.file || "config.txt";
+        const vals = {};
+        for (const s of schema?.settings || []) {
+          if (s && s.type !== "header" && s.key) {
+            vals[s.key] = s.default;
+          }
+        }
+        state.modConfig.values = vals;
+      } catch {
+        // Ignore parse error
+      }
+    }
+    configTab.render();
+    return;
+  }
+  try {
+    const res = await fetch("/api/config", { cache: "no-store" });
+    if (res.ok) {
+      const data = await res.json();
+      state.modConfig.configFile = data.configFile || "config.txt";
+      state.modConfig.schema = data.schema || null;
+      const rawVals = (data.values && typeof data.values === "object") ? data.values : {};
+      const coerced = {};
+      for (const s of state.modConfig.schema?.settings || []) {
+        if (!s || s.type === "header" || !s.key) continue;
+        coerced[s.key] = coerceSettingValue(s, rawVals[s.key]);
+      }
+      state.modConfig.values = coerced;
+      state.dirtyConfig = false;
+      if (showToast) {
+        toast(`Reloaded ${state.modConfig.configFile} from mod folder.`, "info");
+      }
+    }
+  } catch (err) {
+    if (showToast) {
+      toast(`Failed to load config.txt: ${err.message}`, "error");
+    }
+  }
+  configTab.render();
+}
+
+async function saveModConfig() {
+  if (!state.connected) {
+    toast("Start the local editor server (Launch-ArcaneWilds-Editor.bat or SHIFT + F9) to save config.txt directly.", "warn");
+    return;
+  }
+  try {
+    const res = await fetch("/api/config", {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ values: state.modConfig.values || {} }),
+    });
+    const data = await res.json();
+    if (!res.ok || !data.ok) throw new Error(data.error || `HTTP ${res.status}`);
+    state.dirtyConfig = false;
+    configTab.updateBadges();
+    toast(`Saved ${state.modConfig.configFile} (hot-reloaded automatically in-game)!`, "success");
+  } catch (err) {
+    toast(`Failed to save ${state.modConfig.configFile}: ${err.message}`, "error");
+  }
+}
+
+el.tabBtnConfig?.addEventListener("click", () => {
+  switchTab("config");
+  configTab.render();
+});
+document.getElementById("btn-save-config")?.addEventListener("click", () => saveModConfig());
+document.getElementById("btn-reload-config")?.addEventListener("click", () => loadModConfig({ showToast: true }));
+document.getElementById("btn-reset-config")?.addEventListener("click", () => {
+  configTab.resetAllToDefaults();
+  toast("Reset all settings to defaults. Click Save Settings to write to config.txt.", "info");
+});
+setTimeout(() => loadModConfig(), 300);
 
 document.getElementById("btn-save-qc").addEventListener("click", () => saveUserQuickCast());
 
