@@ -417,17 +417,40 @@ T.Suite("custom_spells + timeline_parser", function()
         T.AssertContains(editorRaw, "Wand Rate Mult (optional)")
     end)
 
-    T.Test("utility spells trigger via PlayerController::SpellcastingComponent and unlock movement", function()
+    T.Test("utility spells trigger via SpellRadialWidget (OnSpellRadialChanged/HighlightSlice/SelectSlice) and unlock movement", function()
         Mock.Reset()
         local CombatEngine = require("combat_engine")
         local calls = {}
+        local otherSpell = Mock.MakeUObject("UtilitySpellData /Game/Spells/USD_Other.USD_Other")
+        local utilSpell = Mock.MakeUObject("UtilitySpellData /Game/Spells/USD_PhaseDash.USD_PhaseDash")
+        local combatSpell = Mock.MakeUObject("DominionSpellData /Game/Spells/DA_Spell_Primary_Fire_01.DA_Spell_Primary_Fire_01")
+
+        -- Place utilSpell at 0-based index 14 (page 1, slice 2)
+        local selected = {}
+        for i = 1, 14 do selected[i] = otherSpell end
+        selected[15] = utilSpell
+        local selectedTArray = {
+            ForEach = function(_, fn)
+                for i, v in ipairs(selected) do
+                    fn(i, { get = function() return v end })
+                end
+            end
+        }
+        local radial = Mock.MakeUObject("SpellRadialWidget /Game/UI.Radial", {
+            OnSpellRadialChanged = function(_, page) table.insert(calls, { fn = "page", v = page }) end,
+            HighlightSlice = function(_, slice) table.insert(calls, { fn = "slice", v = slice }) end,
+            SelectSlice = function() table.insert(calls, { fn = "select" }) end,
+        })
+        local panel = Mock.MakeUObject("WBP_Spellcasting_MainPanel_C /Game/UI.Panel", {
+            SpellRadialWidget = radial,
+        })
+        Mock.RegisterClassInstance("WBP_Spellcasting_MainPanel_C", panel)
+
         local scComp = Mock.MakeUObject("SpellcastingComponent /Game/Test.Spellcasting", {
-            Server_UpdateSpellData = function(_, sp, slot) table.insert(calls, { fn = "update", sp = sp, slot = slot }) end,
-            Server_NotifySpellRadialSelected = function(_, r) table.insert(calls, { fn = "radial", r = r }) end,
-            OnPlaceSpellInputActionTriggered = function() table.insert(calls, { fn = "trigger" }) end,
+            SelectedSpells = selectedTArray,
         })
         local pc = Mock.MakeUObject("DominionPlayerController /Game/Test.PC", {
-            GetSpellcastingComponent = function() return scComp end,
+            BP_Components_Spellcasting = scComp,
         })
         local utilComp = Mock.MakeUObject("PlayerUtilityMagicComponent /Game/Test.UtilMagic", {
             bShouldBlockMovement = true,
@@ -435,17 +458,16 @@ T.Suite("custom_spells + timeline_parser", function()
         })
         local pawn = Mock.MakeUObject("DominionPlayerCharacter /Game/Test.PlayerPawn", {
             Controller = pc,
-            GetPlayerUtilityMagicComponent = function() return utilComp end,
+            BP_Components_PlayerUtilityMagic = utilComp,
         })
-        local utilSpell = Mock.MakeUObject("UtilitySpellData /Game/Spells/USD_PhaseDash.USD_PhaseDash")
-        local combatSpell = Mock.MakeUObject("DominionSpellData /Game/Spells/DA_Spell_Primary_Fire_01.DA_Spell_Primary_Fire_01")
 
         T.AssertTrue(CombatEngine.TriggerUtilitySpellForPlayer(pawn, { shortName = "USD_PhaseDash", spellObj = utilSpell, isUtilitySpell = true }, nil, { UnlockUtilitySpells = true, MaxMoveSpeed = 600.0 }))
         T.AssertEq(#calls, 3)
-        T.AssertEq(calls[1].fn, "update")
-        T.AssertEq(calls[1].sp, utilSpell)
-        T.AssertEq(calls[2].fn, "radial")
-        T.AssertEq(calls[3].fn, "trigger")
+        T.AssertEq(calls[1].fn, "page")
+        T.AssertEq(calls[1].v, 1)
+        T.AssertEq(calls[2].fn, "slice")
+        T.AssertEq(calls[2].v, 2)
+        T.AssertEq(calls[3].fn, "select")
         T.AssertFalse(utilComp.bShouldBlockMovement, "utility movement lock should be cleared")
         T.AssertNear(utilComp.MaxMovementSpeedDuringMontage, 600.0, 1e-6)
 

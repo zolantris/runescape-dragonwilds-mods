@@ -2068,19 +2068,9 @@ local function ExecuteCueOnGameThread(tlInst, cue, cueState, config, state, pawn
             pcall(function()
                 local handledUtility = false
                 if reg and reg.isUtilitySpell then
-                    local pc = nil
-                    if IsValidUObject(pawn.Controller) then pc = pawn.Controller end
-                    if not IsValidUObject(pc) then pc = FindFirstOf("DominionPlayerController") end
-                    local scComp = nil
-                    if IsValidUObject(pc) then
-                        if HasUFunc(pc, "GetSpellcastingComponent") then scComp = pc:GetSpellcastingComponent() end
-                        if not IsValidUObject(scComp) then scComp = pc.SpellcastingComponent end
-                    end
-                    if IsValidUObject(scComp) and HasUFunc(scComp, "OnPlaceSpellInputActionTriggered") then
-                        if HasUFunc(scComp, "Server_UpdateSpellData") then scComp:Server_UpdateSpellData(spObj, 0) end
-                        if HasUFunc(scComp, "Server_NotifySpellRadialSelected") then scComp:Server_NotifySpellRadialSelected(0) end
-                        scComp:OnPlaceSpellInputActionTriggered()
-                        handledUtility = true
+                    local okCE, ce = pcall(require, "combat_engine")
+                    if okCE and ce and ce.TriggerUtilitySpellForPlayer then
+                        handledUtility = ce.TriggerUtilitySpellForPlayer(pawn, reg, debugLogFn, config) == true
                     end
                 end
                 if not handledUtility then

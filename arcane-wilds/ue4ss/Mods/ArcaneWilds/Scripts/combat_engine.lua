@@ -829,11 +829,14 @@ function CombatEngine.TriggerUtilitySpellForPlayer(pawn, entry, debugLogFn, conf
     end
     -- Unlock movement on PlayerUtilityMagicComponent when enabled
     local utilComp = nil
-    pcall(function()
-        if pawn.GetPlayerUtilityMagicComponent then
-            utilComp = pawn:GetPlayerUtilityMagicComponent()
-        end
-    end)
+    pcall(function() utilComp = pawn.BP_Components_PlayerUtilityMagic end)
+    if not utilComp or not utilComp:IsValid() then
+        pcall(function()
+            if pawn.GetPlayerUtilityMagicComponent then
+                utilComp = pawn:GetPlayerUtilityMagicComponent()
+            end
+        end)
+    end
     if not utilComp or not utilComp:IsValid() then
         pcall(function() utilComp = pawn.PlayerUtilityMagicComponent end)
     end
@@ -842,7 +845,7 @@ function CombatEngine.TriggerUtilitySpellForPlayer(pawn, entry, debugLogFn, conf
         pcall(function() utilComp.MaxMovementSpeedDuringMontage = (config and tonumber(config.MaxMoveSpeed)) or 600.0 end)
     end
 
-    -- Primary path: ADominionPlayerController::SpellcastingComponent
+    -- Resolve local PlayerController & SpellcastingComponent
     local pc = nil
     pcall(function()
         if pawn.Controller and pawn.Controller:IsValid() then pc = pawn.Controller end
@@ -855,28 +858,59 @@ function CombatEngine.TriggerUtilitySpellForPlayer(pawn, entry, debugLogFn, conf
     end
     local scComp = nil
     if pc and pc:IsValid() then
-        pcall(function()
-            if pc.GetSpellcastingComponent then scComp = pc:GetSpellcastingComponent() end
-        end)
+        pcall(function() scComp = pc.BP_Components_Spellcasting end)
+        if not scComp or not scComp:IsValid() then
+            pcall(function()
+                if pc.GetSpellcastingComponent then scComp = pc:GetSpellcastingComponent() end
+            end)
+        end
         if not scComp or not scComp:IsValid() then
             pcall(function() scComp = pc.SpellcastingComponent end)
         end
     end
-    if scComp and scComp:IsValid() and scComp.OnPlaceSpellInputActionTriggered then
-        local ok = pcall(function()
-            if scComp.Server_UpdateSpellData then
-                scComp:Server_UpdateSpellData(entry.spellObj, 0)
-            end
-            if scComp.Server_NotifySpellRadialSelected then
-                scComp:Server_NotifySpellRadialSelected(0)
-            end
-            scComp:OnPlaceSpellInputActionTriggered()
+
+    -- Primary path: select the spell's slice on WBP_Spellcasting_MainPanel_C.SpellRadialWidget
+    -- (identical to picking it from the Q wheel: handles instant casts, placement UI, runes, cooldowns, networking).
+    if scComp and scComp:IsValid() and scComp.SelectedSpells then
+        local targetFull = SpellScanner.SafeGetName(entry.spellObj)
+        local slotIdx = nil
+        pcall(function()
+            scComp.SelectedSpells:ForEach(function(i, elem)
+                if slotIdx ~= nil then return end
+                local s = nil
+                pcall(function() s = elem:get() end)
+                if s and s:IsValid() then
+                    if s == entry.spellObj or (targetFull ~= "" and SpellScanner.SafeGetName(s) == targetFull) then
+                        slotIdx = i - 1
+                    end
+                end
+            end)
         end)
-        if ok then
-            if debugLogFn then
-                debugLogFn("Triggered utility spell via SpellcastingComponent: " .. tostring(entry.shortName))
+
+        if slotIdx ~= nil then
+            local radial = nil
+            pcall(function()
+                local panel = FindFirstOf("WBP_Spellcasting_MainPanel_C")
+                if panel and panel:IsValid() then radial = panel.SpellRadialWidget end
+            end)
+            if radial and radial:IsValid() and radial.OnSpellRadialChanged and radial.HighlightSlice and radial.SelectSlice then
+                local page = math.floor(slotIdx / 12)
+                local slice = slotIdx % 12
+                local ok = pcall(function()
+                    radial:OnSpellRadialChanged(page)
+                    radial:HighlightSlice(slice)
+                    radial:SelectSlice()
+                end)
+                if ok then
+                    if debugLogFn then
+                        debugLogFn(string.format("Triggered utility spell [%s] via SpellRadialWidget (page=%d, slice=%d)",
+                            tostring(entry.shortName), page, slice))
+                    end
+                    return true
+                end
             end
-            return true
+        elseif debugLogFn then
+            debugLogFn("Utility spell [" .. tostring(entry.shortName) .. "] is not in SpellcastingComponent.SelectedSpells (not unlocked/slotted on wheel)")
         end
     end
     return false
