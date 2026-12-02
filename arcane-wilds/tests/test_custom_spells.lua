@@ -647,6 +647,49 @@ T.Suite("custom_spells + timeline_parser", function()
         T.AssertEq(#state.ActiveTimelines, 1, "active timeline must survive")
     end)
 
+    T.Test("regression: Quick-Cast special spell and combo without magic weapon are not cancelled by EnforceCastingLockoutGuard", function()
+        Mock.Reset()
+        local CombatEngine = require("combat_engine")
+        local equipComp = Mock.MakeUObject("PlayerEquipmentComponent /Game/Test.Equip", {
+            GetHeldItemRight = function() return nil end,
+            GetHeldItemLeft = function() return nil end,
+        })
+        local pawn = Mock.MakeUObject("DominionPlayerCharacter /Game/Test.PlayerPawn", {
+            PlayerEquipmentComponent = equipComp,
+        })
+        local bpLib = Mock.MakeUObject("DominionRuntimeBlueprintLibrary /Script/Dominion.Default__DominionRuntimeBlueprintLibrary", {
+            TriggerModularAbilityForPlayer = function() return true end,
+        })
+        Mock.RegisterPath("/Script/Dominion.Default__DominionRuntimeBlueprintLibrary", bpLib)
+
+        local specialSpell = Mock.MakeUObject("DominionSpellData /Game/Spells/DA_Spell_Special_Fire.DA_Spell_Special_Fire")
+        local state = {
+            HasMagicWeaponEquipped = false,
+            _PrevHasMagicWeaponEquipped = false,
+            CastStartedWithMagicWeapon = nil,
+            ActiveTimelines = {},
+        }
+        local entry = {
+            shortName = "FlamesOfZamorak",
+            spellObj = specialSpell,
+            isSpecialSpell = true,
+        }
+        local ok = CombatEngine.TriggerSpellEntryForPlayer({}, state, pawn, entry, nil, nil, false)
+        T.AssertTrue(ok, "special spell quick cast should trigger without magic weapon")
+        T.AssertFalse(state.CastStartedWithMagicWeapon, "CastStartedWithMagicWeapon must be recorded as false")
+
+        local triggered, reason = CombatEngine.EnforceCastingLockoutGuard({}, state, pawn, nil, os.clock() + 0.02, nil, nil)
+        T.AssertFalse(triggered, "must not cancel special spell Quick-Cast started without a magic weapon")
+        T.AssertNil(reason)
+
+        -- Quick-Cast combo started without a magic weapon must also survive EnforceCastingLockoutGuard
+        state.ActiveMacro = { stages = { { steps = {} } } }
+        triggered, reason = CombatEngine.EnforceCastingLockoutGuard({}, state, pawn, nil, os.clock() + 0.04, nil, nil)
+        T.AssertFalse(triggered, "must not cancel Quick-Cast combo started without a magic weapon")
+        T.AssertNil(reason)
+        T.AssertNotNil(state.ActiveMacro, "ActiveMacro must survive")
+    end)
+
     T.Test("BuildTimeline parses requireImpact=true on cues", function()
         local fixture = [[{
             "schemaVersion": 1,

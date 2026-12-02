@@ -460,7 +460,7 @@ function CombatEngine.EnforceCastingLockoutGuard(config, state, pawn, combatMagi
         return true, "weapon-swapped"
     end
 
-    local hasWeaponBoundCastState = (state.ActiveMacro ~= nil)
+    local hasWeaponBoundCastState = ((state.ActiveMacro ~= nil) and state.CastStartedWithMagicWeapon ~= false)
         or (state.PendingAnchorReturn == true)
         or (hasModCastState and state.CastStartedWithMagicWeapon ~= false)
 
@@ -1158,6 +1158,7 @@ function CombatEngine.TriggerSpellEntryForPlayer(config, state, pawn, entry, deb
             state.ModCastInFlightSpellObj = entry.spellObj
             state.ModCastInFlightStartedTime = now
             state.CastStartedWeaponName = state.LastKnownWeaponName
+            state.CastStartedWithMagicWeapon = (state.HasMagicWeaponEquipped == true)
             EquipmentRunes.ConsumeRunesForSpellEntry(config, state, pawn, entry, debugLogFn)
             if entry.isCustomSpell and entry.hasTimeline then
                 local rate = tonumber(entry.customOverrideSpeed) or tonumber(state.ActiveStageTargetSpeed) or 1.0
@@ -1206,6 +1207,7 @@ function CombatEngine.TriggerSpellEntryForPlayer(config, state, pawn, entry, deb
         end
         anyTriggered = true
     elseif entry.suppressBaseSpell and not (entry.isCustomSpell and entry.hasTimeline) then
+        state.CastStartedWithMagicWeapon = (state.HasMagicWeaponEquipped == true)
         anyTriggered = true
     end
 
@@ -1232,6 +1234,7 @@ function CombatEngine.TriggerSpellEntryForPlayer(config, state, pawn, entry, deb
         local rate = tonumber(entry.customOverrideSpeed) or tonumber(state.ActiveStageTargetSpeed) or 1.0
         if CustomSpells.PlayEntryMontageOnPawn(pawn, entry, rate, state) then
             state.LastForcedMontageStartedTime = now
+            state.CastStartedWithMagicWeapon = (state.HasMagicWeaponEquipped == true)
             anyTriggered = true
             if debugLogFn then
                 debugLogFn("Played custom montage directly on pawn: " .. tostring(entry.montageName))

@@ -64,42 +64,26 @@ local DEFAULT_SPELL_NAMES_CONTENT = table.concat({
     "AncientMagicks.blood_barrage  = HAM_BloodBarrage",
     "AncientMagicks.smoke_barrage  = HAM_SmokeBarrage",
     "AncientMagicks.shadow_barrage = HAM_ShadowBarrage",
-    "Water.bolt      = DA_Spell_Primary_Water_01",
-    "Water.waterfall = DA_Spell_Primary_Water_02",
-    "Water.wave      = DA_Spell_Primary_Water_03",
+    "Water.bolt_1    = DA_Spell_Primary_Water_01",
+    "Water.bolt_2    = DA_Spell_Primary_Water_02",
+    "Water.waterfall = DA_Spell_Primary_Water_03",
     "Water.tsunami   = DA_Spell_Primary_Water_04",
     "Water.hold      = DA_Spell_Secondary_Water_HOLD",
-    "Water_Wand.bolt      = DA_Spell_Primary_Water_Wand_01",
-    "Water_Wand.waterfall = DA_Spell_Primary_Water_Wand_02",
-    "Water_Wand.wave      = DA_Spell_Primary_Water_Wand_03",
-    "Water_Wand.tsunami   = DA_Spell_Primary_Water_Wand_04",
     "Fire.bolt_1    = DA_Spell_Primary_Fire_01",
     "Fire.bolt_2    = DA_Spell_Primary_Fire_02",
     "Fire.burst     = DA_Spell_Primary_Fire_03",
     "Fire.explosion = DA_Spell_Primary_Fire_04",
     "Fire.hold      = DA_Spell_Secondary_Fire_HOLD",
-    "Fire_Wand.bolt_1    = DA_Spell_Primary_Fire_Wand_01",
-    "Fire_Wand.bolt_2    = DA_Spell_Primary_Fire_Wand_02",
-    "Fire_Wand.burst     = DA_Spell_Primary_Fire_Wand_03",
-    "Fire_Wand.explosion = DA_Spell_Primary_Fire_Wand_04",
-    "Air.bolt   = DA_Spell_Primary_Air_01",
-    "Air.gust   = DA_Spell_Primary_Air_02",
-    "Air.vortex = DA_Spell_Primary_Air_03",
-    "Air.slam   = DA_Spell_Primary_Air_04",
+    "Air.bolt_1 = DA_Spell_Primary_Air_01",
+    "Air.bolt_2 = DA_Spell_Primary_Air_02",
+    "Air.gust   = DA_Spell_Primary_Air_03",
+    "Air.vortex = DA_Spell_Primary_Air_04",
     "Air.hold   = DA_Spell_Secondary_Air_HOLD",
-    "Air_Wand.bolt   = DA_Spell_Primary_Air_Wand_01",
-    "Air_Wand.gust   = DA_Spell_Primary_Air_Wand_02",
-    "Air_Wand.vortex = DA_Spell_Primary_Air_Wand_03",
-    "Air_Wand.slam   = DA_Spell_Primary_Air_Wand_04",
-    "Earth.bolt    = DA_Spell_Primary_Earth_01",
-    "Earth.spike   = DA_Spell_Primary_Earth_02",
-    "Earth.shatter = DA_Spell_Primary_Earth_03",
-    "Earth.boulder = DA_Spell_Primary_Earth_04_NEW",
-    "Earth.hold    = DA_Spell_Secondary_Earth_HOLD",
-    "Earth_Wand.bolt    = DA_Spell_Primary_Earth_Wand_01",
-    "Earth_Wand.spike   = DA_Spell_Primary_Earth_Wand_02",
-    "Earth_Wand.shatter = DA_Spell_Primary_Earth_Wand_03",
-    "Earth_Wand.boulder = DA_Spell_Primary_Earth_Wand_04"
+    "Earth.bolt_1 = DA_Spell_Primary_Earth_01",
+    "Earth.bolt_2 = DA_Spell_Primary_Earth_02",
+    "Earth.tunnel = DA_Spell_Primary_Earth_03",
+    "Earth.blast  = DA_Spell_Primary_Earth_04_NEW",
+    "Earth.hold   = DA_Spell_Secondary_Earth_HOLD"
 }, "\n") .. "\n"
 
 local DEFAULT_COMBO_RULES_JSON_CONTENT = [[{
@@ -111,7 +95,7 @@ local DEFAULT_COMBO_RULES_JSON_CONTENT = [[{
       "enabled": true,
       "weight": 5,
       "stages": [
-        { "category": "Air", "spells": ["bolt", "gust", "vortex", "slam"], "speed": 2.2 }
+        { "category": "Air", "spells": ["bolt_1", "bolt_2", "gust", "vortex"], "speed": 2.2 }
       ]
     },
     {
@@ -119,7 +103,7 @@ local DEFAULT_COMBO_RULES_JSON_CONTENT = [[{
       "enabled": true,
       "weight": 5,
       "stages": [
-        { "category": "Water", "spells": ["bolt", "waterfall", "wave", "tsunami"], "speed": 2.2 }
+        { "category": "Water", "spells": ["bolt_1", "bolt_2", "waterfall", "tsunami"], "speed": 2.2 }
       ]
     },
     {
@@ -127,7 +111,7 @@ local DEFAULT_COMBO_RULES_JSON_CONTENT = [[{
       "enabled": true,
       "weight": 5,
       "stages": [
-        { "category": "Air", "spells": ["bolt", "gust"], "speed": 2.0 },
+        { "category": "Air", "spells": ["bolt_1", "bolt_2"], "speed": 2.0 },
         { "spell": "AirBlast", "speed": 1.6 }
       ]
     },
@@ -145,7 +129,7 @@ local DEFAULT_COMBO_RULES_JSON_CONTENT = [[{
       "enabled": true,
       "weight": 5,
       "stages": [
-        { "category": "Earth", "spells": ["bolt", "spike", "shatter"], "speed": 2.0 },
+        { "category": "Earth", "spells": ["bolt_1", "bolt_2", "tunnel"], "speed": 2.0 },
         { "spell": "FlamesOfZamorak", "speed": 2.0 }
       ]
     }
@@ -165,14 +149,17 @@ local DEFAULT_QUICK_CAST_JSON_CONTENT = table.concat({
     '  "$schema": "./schemas/user_quick_cast.schema.json",',
     '  "schemaVersion": 1,',
     '  "bindings": [',
-    '    { "id": "default.flames_of_zamorak", "enabled": true, "modifier": "BLOCK", "keys": ["1", "GP_X"], "target": "FlamesOfZamorak" },',
-    '    { "id": "default.storm_of_armadyl", "enabled": true, "modifier": "BLOCK", "keys": ["2", "GP_Y"], "target": "StormOfArmadyl" },',
+    '    { "id": "default.flames_of_zamorak", "enabled": true, "modifier": "BLOCK", "keys": ["1", "GP_X"], "target": "FireBlast", "upgrades": [{ "target": "FlamesOfZamorak", "requiredMagicLevel": 20 }] },',
+    '    { "id": "default.storm_of_armadyl", "enabled": true, "modifier": "BLOCK", "keys": ["2", "GP_Y"], "target": "AirBlast", "upgrades": [{ "target": "StormOfArmadyl", "requiredMagicLevel": 77 }] },',
     '    { "id": "default.surge_directional", "enabled": true, "modifier": "BLOCK", "keys": ["3", "GP_B"], "target": "SurgeDirectional" },',
     '    { "id": "default.windstep", "enabled": true, "modifier": "BLOCK", "keys": ["4", "GP_A"], "target": "USD_Windstep" },',
-    '    { "id": "default.fire_surge_combo", "enabled": true, "modifier": "BLOCK", "keys": ["5", "GP_UP"], "target": "FireSurgeCombo" },',
-    '    { "id": "default.tidal_surge_combo", "enabled": true, "modifier": "BLOCK", "keys": ["6", "GP_RIGHT"], "target": "TidalSurgeCombo" },',
-    '    { "id": "default.rocksplosion_burst", "enabled": true, "modifier": "BLOCK", "keys": ["7", "GP_DOWN"], "target": "RocksplosionBurst" },',
-    '    { "id": "default.saradomin_strike", "enabled": true, "modifier": "BLOCK", "keys": ["8", "GP_LEFT"], "target": "SaradominStrike" }',
+    '    { "id": "default.personal_chest", "enabled": true, "modifier": "BLOCK", "keys": ["5", "GP_UP"], "target": "USD_AccessPersonalChest" },',
+    '    { "id": "default.axtral_projection", "enabled": true, "modifier": "BLOCK", "keys": ["6", "GP_RIGHT"], "target": "USD_AxtralProjection" },',
+    '    { "id": "default.splinter", "enabled": true, "modifier": "BLOCK", "keys": ["7", "GP_DOWN"], "target": "USD_Splinter" },',
+    '    { "id": "default.rocksplosion", "enabled": true, "modifier": "BLOCK", "keys": ["8", "GP_LEFT"], "target": "USD_Rocksplosion" },',
+    '    { "id": "default.special_fire_blast", "enabled": true, "modifier": "SPECIAL", "keys": ["1", "GP_X"], "target": "FireBlast" },',
+    '    { "id": "default.special_elemental_cataclysm", "enabled": true, "modifier": "SPECIAL", "keys": ["2", "GP_Y"], "target": "ElementalCataclysm" },',
+    '    { "id": "default.special_saradomin_strike", "enabled": true, "modifier": "SPECIAL", "keys": ["3", "GP_B"], "target": "SaradominStrike" }',
     '  ]',
     '}'
 }, "\n") .. "\n"
@@ -182,8 +169,8 @@ local DEFAULT_QUICK_CAST_CONTENT = table.concat({
     "# Syntax: [Modifier +] Key1, Key2 = SpellName (or Category@spell:speed -> ...)",
     "# Modifiers: Block (RMB / LT / RB), Run (Shift / L3), Special (MMB / RB / RT), Shift, Alt, Ctrl, None",
     "# Controller Aliases: GP_X, GP_Y, GP_B, GP_A, GP_LB, GP_RB, GP_LT, GP_RT, GP_L3, GP_R3, GP_UP/DOWN/LEFT/RIGHT",
-    "Block + 1, GP_X = FlamesOfZamorak",
-    "Block + 2, GP_Y = StormOfArmadyl",
+    "Block + 1, GP_X = FireBlast",
+    "Block + 2, GP_Y = AirBlast",
     "Block + 3, GP_B = SurgeDirectional",
     "Block + 4, GP_A = USD_Windstep"
 }, "\n") .. "\n"
@@ -239,9 +226,9 @@ function ConfigManager.CreateDefaultConfig()
         QuickCastSuppressGameActions = true,
         ActiveQuickCastCount = "Loading quick_cast.json...",
         QuickCastHotkey1 = "1,GP_X",
-        QuickCastSpell1 = "FlamesOfZamorak",
+        QuickCastSpell1 = "FireBlast",
         QuickCastHotkey2 = "2,GP_Y",
-        QuickCastSpell2 = "StormOfArmadyl",
+        QuickCastSpell2 = "AirBlast",
         QuickCastHotkey3 = "3,GP_B",
         QuickCastSpell3 = "SurgeDirectional",
         QuickCastHotkey4 = "4,GP_A",

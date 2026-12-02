@@ -119,8 +119,8 @@
       "key": "QuickCastSpell1",
       "type": "text",
       "label": "Quick-Cast Spell #1",
-      "description": "Spell name from custom_spells.json, spell_names.txt, or DA_Spell_* asset name (e.g. FlamesOfZamorak).",
-      "default": "FlamesOfZamorak"
+      "description": "Spell name from custom_spells.json, spell_names.txt, or DA_Spell_* asset name (e.g. FireBlast).",
+      "default": "FireBlast"
     },
     {
       "key": "QuickCastHotkey2",
@@ -133,8 +133,8 @@
       "key": "QuickCastSpell2",
       "type": "text",
       "label": "Quick-Cast Spell #2",
-      "description": "Spell name for Slot #2 (e.g. StormOfArmadyl).",
-      "default": "StormOfArmadyl"
+      "description": "Spell name for Slot #2 (e.g. AirBlast).",
+      "default": "AirBlast"
     },
     {
       "key": "QuickCastHotkey3",
@@ -297,7 +297,7 @@
       "key": "EnableFinisherSpeedClamp",
       "type": "toggle",
       "label": "Enable Speed Clamp on Delayed Finishers",
-      "description": "Enforce MaxFinisherSpeedClamp on delayed/multi-stage finishers (Meteor, Volcano, Air Slam, Boulder, or clamp=true custom spells) so AnimNotifies are never skipped.",
+      "description": "Enforce MaxFinisherSpeedClamp on delayed/multi-stage finishers (Meteor, Tsunami, Vortex, Blast, or clamp=true custom spells) so AnimNotifies are never skipped.",
       "default": true
     },
     {
@@ -311,7 +311,7 @@
       "key": "MaxFinisherSpeedClamp",
       "type": "slider",
       "label": "Max Finisher Speed Clamp (x)",
-      "description": "Maximum playback rate multiplier allowed on clamped finishers (Meteor, Volcano, Air Slam, Boulder, or Clamp=true custom spells).",
+      "description": "Maximum playback rate multiplier allowed on clamped finishers (Meteor, Tsunami, Vortex, Blast, or Clamp=true custom spells).",
       "min": 1.0,
       "max": 10.0,
       "step": 0.25,

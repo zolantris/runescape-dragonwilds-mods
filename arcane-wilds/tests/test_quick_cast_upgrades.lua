@@ -52,7 +52,7 @@ local function MakePlayerWithMagicLevel(magicLevel)
 end
 
 T.Suite("Quick-Cast Upgrades & Progression Fallbacks", function()
-    T.Test("shipped quick_cast.json configures StormOfArmadyl upgrade over DA_Spell_Secondary_Air_HOLD at Magic 77", function()
+    T.Test("shipped quick_cast.json configures FireBlast->FlamesOfZamorak (20) and AirBlast->StormOfArmadyl (77)", function()
         Mock.Reset()
         ProgressionScaling.ClearCache()
 
@@ -67,16 +67,21 @@ T.Suite("Quick-Cast Upgrades & Progression Fallbacks", function()
             }
             ConfigManager.LoadQuickCastFile(paths, cfg, state, nil, true)
 
-            local stormBinding = nil
+            local flamesBinding, stormBinding = nil, nil
             for _, b in ipairs(state.QuickCastBindings) do
-                if b.id == "default.storm_of_armadyl" then
-                    stormBinding = b
-                    break
-                end
+                if b.id == "default.flames_of_zamorak" then flamesBinding = b end
+                if b.id == "default.storm_of_armadyl" then stormBinding = b end
             end
 
+            T.AssertNotNil(flamesBinding, "default.flames_of_zamorak binding should exist")
+            T.AssertEq(flamesBinding.target, "FireBlast")
+            T.AssertNotNil(flamesBinding.upgrades, "FlamesOfZamorak upgrades array should be parsed")
+            T.AssertEq(#flamesBinding.upgrades, 1)
+            T.AssertEq(flamesBinding.upgrades[1].target, "FlamesOfZamorak")
+            T.AssertEq(flamesBinding.upgrades[1].requiredMagicLevel, 20)
+
             T.AssertNotNil(stormBinding, "default.storm_of_armadyl binding should exist")
-            T.AssertEq(stormBinding.target, "DA_Spell_Secondary_Air_HOLD")
+            T.AssertEq(stormBinding.target, "AirBlast")
             T.AssertNotNil(stormBinding.upgrades, "upgrades array should be parsed")
             T.AssertEq(#stormBinding.upgrades, 1)
             T.AssertEq(stormBinding.upgrades[1].target, "StormOfArmadyl")

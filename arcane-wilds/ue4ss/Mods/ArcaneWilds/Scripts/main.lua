@@ -505,6 +505,7 @@ local function PollQuickCastHotkeys(now, pc, pawn, combatMagic)
                                 else
                                     State._LastQuickCastTime = now
                                     State.ActiveMacro = parsed[1]
+                                    State.CastStartedWithMagicWeapon = (State.HasMagicWeaponEquipped == true)
                                     State.StageIndex = 1
                                     State.StepInStage = 1
                                     State.StepInFlight = false

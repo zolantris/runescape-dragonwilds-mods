@@ -8,7 +8,7 @@
       "enabled": true,
       "weight": 5,
       "stages": [
-        { "category": "Air", "spells": ["bolt", "gust", "vortex", "slam"], "speed": 2.2 }
+        { "category": "Air", "spells": ["bolt_1", "bolt_2", "gust", "vortex"], "speed": 2.2 }
       ]
     },
     {
@@ -17,7 +17,7 @@
       "enabled": true,
       "weight": 5,
       "stages": [
-        { "category": "Water", "spells": ["bolt", "waterfall", "wave", "tsunami"], "speed": 2.2 }
+        { "category": "Water", "spells": ["bolt_1", "bolt_2", "waterfall", "tsunami"], "speed": 2.2 }
       ]
     },
     {
@@ -35,16 +35,16 @@
       "enabled": true,
       "weight": 5,
       "stages": [
-        { "category": "Earth", "spells": ["bolt", "spike", "shatter", "boulder"], "speed": 2.0 }
+        { "category": "Earth", "spells": ["bolt_1", "bolt_2", "tunnel", "blast"], "speed": 2.0 }
       ]
     },
     {
       "name": "Air Wand Full Chain",
-      "description": "Wand-specific variant (falls back to base element rules if omitted)",
+      "description": "Wand-specific variant using direct asset names (falls back to base element rules if omitted)",
       "enabled": true,
       "weight": 5,
       "stages": [
-        { "category": "Air_Wand", "spells": ["bolt", "gust", "vortex", "slam"], "speed": 2.4 }
+        { "category": "Air_Wand", "spells": ["DA_Spell_Primary_Air_Wand_01", "DA_Spell_Primary_Air_Wand_02", "DA_Spell_Primary_Air_Wand_03", "DA_Spell_Primary_Air_Wand_04"], "speed": 2.4 }
       ]
     },
     {
@@ -52,7 +52,7 @@
       "enabled": true,
       "weight": 5,
       "stages": [
-        { "category": "Water_Wand", "spells": ["bolt", "waterfall", "wave", "tsunami"], "speed": 2.4 }
+        { "category": "Water_Wand", "spells": ["DA_Spell_Primary_Water_Wand_01", "DA_Spell_Primary_Water_Wand_02", "DA_Spell_Primary_Water_Wand_03", "DA_Spell_Primary_Water_Wand_04"], "speed": 2.4 }
       ]
     },
     {
@@ -60,7 +60,7 @@
       "enabled": true,
       "weight": 5,
       "stages": [
-        { "category": "Fire_Wand", "spells": ["bolt_1", "bolt_2", "burst", "explosion"], "speed": 2.2 }
+        { "category": "Fire_Wand", "spells": ["DA_Spell_Primary_Fire_Wand_01", "DA_Spell_Primary_Fire_Wand_02", "DA_Spell_Primary_Fire_Wand_03", "DA_Spell_Primary_Fire_Wand_04"], "speed": 2.2 }
       ]
     },
     {
@@ -68,7 +68,7 @@
       "enabled": true,
       "weight": 5,
       "stages": [
-        { "category": "Earth_Wand", "spells": ["bolt", "spike", "shatter", "boulder"], "speed": 2.2 }
+        { "category": "Earth_Wand", "spells": ["DA_Spell_Primary_Earth_Wand_01", "DA_Spell_Primary_Earth_Wand_02", "DA_Spell_Primary_Earth_Wand_03", "DA_Spell_Primary_Earth_Wand_04"], "speed": 2.2 }
       ]
     },
     {
@@ -82,23 +82,23 @@
       ]
     },
     {
-      "name": "Air Opener -> Water Wave/Tsunami",
+      "name": "Air Opener -> Water Waterfall/Tsunami",
       "description": "Cross-element combo",
       "enabled": true,
       "weight": 4,
       "stages": [
-        { "category": "Air", "spells": ["bolt", "gust"], "speed": 2.3 },
-        { "category": "Water", "spells": ["wave", "tsunami"], "speed": 2.1 }
+        { "category": "Air", "spells": ["bolt_1", "bolt_2"], "speed": 2.3 },
+        { "category": "Water", "spells": ["waterfall", "tsunami"], "speed": 2.1 }
       ]
     },
     {
-      "name": "Water Opener -> Earth Shatter/Boulder",
+      "name": "Water Opener -> Earth Tunnel/Blast",
       "description": "Cross-element combo",
       "enabled": true,
       "weight": 4,
       "stages": [
-        { "category": "Water", "spells": ["bolt", "waterfall"], "speed": 2.2 },
-        { "category": "Earth", "spells": ["shatter", "boulder"], "speed": 2.0 }
+        { "category": "Water", "spells": ["bolt_1", "bolt_2"], "speed": 2.2 },
+        { "category": "Earth", "spells": ["tunnel", "blast"], "speed": 2.0 }
       ]
     },
     {
@@ -108,8 +108,8 @@
       "weight": 3,
       "stages": [
         { "category": "Fire", "spells": ["bolt_1", "bolt_2"], "speed": 2.3 },
-        { "category": "Water", "spells": ["wave"], "speed": 2.2 },
-        { "category": "Air", "spells": ["vortex", "slam"], "speed": 2.0 }
+        { "category": "Water", "spells": ["waterfall"], "speed": 2.2 },
+        { "category": "Air", "spells": ["gust", "vortex"], "speed": 2.0 }
       ]
     },
     {
@@ -118,7 +118,7 @@
       "enabled": true,
       "weight": 5,
       "stages": [
-        { "category": "Earth", "spells": ["bolt", "spike", "shatter"], "speed": 2.0 },
+        { "category": "Earth", "spells": ["bolt_1", "bolt_2", "tunnel"], "speed": 2.0 },
         { "spell": "FlamesOfZamorak", "speed": 2.0 }
       ]
     },
@@ -136,7 +136,7 @@
       "enabled": true,
       "weight": 4,
       "stages": [
-        { "category": "Air", "spells": ["bolt", "gust", "vortex"], "speed": 2.2 },
+        { "category": "Air", "spells": ["bolt_1", "bolt_2", "gust"], "speed": 2.2 },
         { "spell": "StormOfArmadyl", "speed": 2.0 }
       ]
     },
@@ -146,7 +146,7 @@
       "enabled": true,
       "weight": 5,
       "stages": [
-        { "category": "Air", "spells": ["bolt", "gust"], "speed": 2.2 },
+        { "category": "Air", "spells": ["bolt_1", "bolt_2"], "speed": 2.2 },
         { "spell": "AirBlast", "speed": 1.6 }
       ]
     },
@@ -176,7 +176,7 @@
       "enabled": true,
       "weight": 5,
       "stages": [
-        { "category": "Water", "spells": ["bolt", "waterfall"], "speed": 2.2 },
+        { "category": "Water", "spells": ["bolt_1", "bolt_2"], "speed": 2.2 },
         { "spell": "WaterWave", "speed": 1.6 }
       ]
     },
@@ -186,7 +186,7 @@
       "enabled": true,
       "weight": 4,
       "stages": [
-        { "category": "Water", "spells": ["bolt"], "speed": 2.2 },
+        { "category": "Water", "spells": ["bolt_1"], "speed": 2.2 },
         { "spell": "TidalSurgeCombo", "speed": 1.6 }
       ]
     },

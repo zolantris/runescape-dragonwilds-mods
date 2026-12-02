@@ -6,15 +6,27 @@
       "id": "default.flames_of_zamorak",
       "enabled": true,
       "modifier": "BLOCK",
-      "keys": ["1", "GP_X"],
-      "target": "FlamesOfZamorak"
+      "keys": [
+        "1",
+        "GP_X"
+      ],
+      "target": "FireBlast",
+      "upgrades": [
+        {
+          "target": "FlamesOfZamorak",
+          "requiredMagicLevel": 20
+        }
+      ]
     },
     {
       "id": "default.storm_of_armadyl",
       "enabled": true,
       "modifier": "BLOCK",
-      "keys": ["2", "GP_Y"],
-      "target": "DA_Spell_Secondary_Air_HOLD",
+      "keys": [
+        "2",
+        "GP_Y"
+      ],
+      "target": "AirBlast",
       "upgrades": [
         {
           "target": "StormOfArmadyl",
@@ -26,43 +38,101 @@
       "id": "default.surge_directional",
       "enabled": true,
       "modifier": "BLOCK",
-      "keys": ["3", "GP_B"],
+      "keys": [
+        "3",
+        "GP_B"
+      ],
       "target": "SurgeDirectional"
     },
     {
       "id": "default.windstep",
       "enabled": true,
       "modifier": "BLOCK",
-      "keys": ["4", "GP_A"],
+      "keys": [
+        "4",
+        "GP_A"
+      ],
       "target": "USD_Windstep"
     },
     {
-      "id": "default.fire_surge_combo",
+      "id": "default.personal_chest",
       "enabled": true,
       "modifier": "BLOCK",
-      "keys": ["5", "GP_UP"],
-      "target": "FireSurgeCombo"
+      "keys": [
+        "5",
+        "GP_UP"
+      ],
+      "target": "USD_AccessPersonalChest"
     },
     {
-      "id": "default.tidal_surge_combo",
+      "id": "default.axtral_projection",
       "enabled": true,
       "modifier": "BLOCK",
-      "keys": ["6", "GP_RIGHT"],
-      "target": "TidalSurgeCombo"
+      "keys": [
+        "6",
+        "GP_RIGHT"
+      ],
+      "target": "USD_AxtralProjection"
     },
     {
-      "id": "default.rocksplosion_burst",
+      "id": "default.splinter",
       "enabled": true,
       "modifier": "BLOCK",
-      "keys": ["7", "GP_DOWN"],
-      "target": "RocksplosionBurst"
+      "keys": [
+        "7",
+        "GP_DOWN"
+      ],
+      "target": "USD_Splinter"
     },
     {
-      "id": "default.saradomin_strike",
+      "id": "default.rocksplosion",
       "enabled": true,
       "modifier": "BLOCK",
-      "keys": ["8", "GP_LEFT"],
+      "keys": [
+        "8",
+        "GP_LEFT"
+      ],
+      "target": "USD_Rocksplosion"
+    },
+    {
+      "id": "default.fireexplosion",
+      "enabled": true,
+      "modifier": "SPECIAL",
+      "keys": [
+        "1",
+        "GP_X"
+      ],
+      "target": "explosion"
+    },
+    {
+      "id": "default.secondary_air_hold_knockdown",
+      "enabled": true,
+      "modifier": "SPECIAL",
+      "keys": [
+        "2",
+        "GP_Y"
+      ],
+      "target": "DA_Spell_Secondary_Air_HOLD"
+    },
+    {
+      "id": "default.special_saradomin_strike",
+      "enabled": true,
+      "modifier": "SPECIAL",
+      "keys": [
+        "3",
+        "GP_B"
+      ],
       "target": "SaradominStrike"
+    },
+    {
+      "id": "default.special_elemental_cataclysm",
+      "enabled": true,
+      "modifier": "SPECIAL",
+      "keys": [
+        "4",
+        "GP_A"
+      ],
+      "target": "ElementalCataclysm"
     }
   ]
 }

@@ -273,14 +273,14 @@
         },
         {
           "type": "spell",
-          "id": "earth_boulder",
+          "id": "earth_blast",
           "at": ">water_tsunami",
           "asset": "DA_Spell_Primary_Earth_04_NEW"
         },
         {
           "type": "spell",
           "id": "fire_explosion",
-          "at": ">earth_boulder",
+          "at": ">earth_blast",
           "asset": "DA_Spell_Primary_Fire_04"
         }
       ]
@@ -406,7 +406,12 @@
             "default": "back"
           },
           "rate": 1.0
-        }
+        },
+        {
+          "type": "stamina",
+          "at": "@0.00",
+          "cost": 12
+        },
       ]
     },
     "DemoDoubleFireImpactEffect": {
