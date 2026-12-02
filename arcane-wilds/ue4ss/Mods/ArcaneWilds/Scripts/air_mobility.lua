@@ -5,6 +5,7 @@
 -- getting trapped in animation-only montages.
 
 local DirectionResolver = require("direction_resolver")
+local ProgressionScaling = require("progression_scaling")
 
 local AirMobility = {}
 
@@ -153,31 +154,11 @@ function AirMobility.IsAirborne(pawn)
     return airborne
 end
 
--- Resolve horizontal unit forward vector (dirX, dirY) from camera/controller yaw,
--- falling back to pawn actor rotation or actor forward vector.
+-- Resolve horizontal unit forward vector (dirX, dirY) from the player character's
+-- actual facing direction (GetActorForwardVector -> GetActorRotation), falling back
+-- to controller/camera yaw only if actor orientation is unavailable.
 -- Always flattened to XY so surging never pitches into the ground.
 function AirMobility.ResolveForwardVector(pc, pawn)
-    local yawDeg = nil
-    if IsValidUObject(pc) and HasUFunc(pc, "GetControlRotation") then
-        pcall(function()
-            local rot = pc:GetControlRotation()
-            if rot and rot.Yaw ~= nil then
-                yawDeg = tonumber(rot.Yaw)
-            end
-        end)
-    end
-    if yawDeg == nil and IsValidUObject(pawn) and HasUFunc(pawn, "GetActorRotation") then
-        pcall(function()
-            local rot = pawn:GetActorRotation()
-            if rot and rot.Yaw ~= nil then
-                yawDeg = tonumber(rot.Yaw)
-            end
-        end)
-    end
-    if yawDeg ~= nil then
-        local rad = math.rad(yawDeg)
-        return math.cos(rad), math.sin(rad)
-    end
     if IsValidUObject(pawn) and HasUFunc(pawn, "GetActorForwardVector") then
         local fx, fy = nil, nil
         pcall(function()
@@ -193,6 +174,27 @@ function AirMobility.ResolveForwardVector(pc, pawn)
                 return fx / len, fy / len
             end
         end
+    end
+    local yawDeg = nil
+    if IsValidUObject(pawn) and HasUFunc(pawn, "GetActorRotation") then
+        pcall(function()
+            local rot = pawn:GetActorRotation()
+            if rot and rot.Yaw ~= nil then
+                yawDeg = tonumber(rot.Yaw)
+            end
+        end)
+    end
+    if yawDeg == nil and IsValidUObject(pc) and HasUFunc(pc, "GetControlRotation") then
+        pcall(function()
+            local rot = pc:GetControlRotation()
+            if rot and rot.Yaw ~= nil then
+                yawDeg = tonumber(rot.Yaw)
+            end
+        end)
+    end
+    if yawDeg ~= nil then
+        local rad = math.rad(yawDeg)
+        return math.cos(rad), math.sin(rad)
     end
     return 1.0, 0.0
 end
@@ -256,6 +258,25 @@ function AirMobility.ApplyMultiJump(config, state, pawn)
     return false
 end
 
+-- Compute how many air dodges/surges the player gets before landing.
+-- Returns maxCharges (0 = unlimited) and the resolved Agility level (or nil).
+function AirMobility.ComputeMaxAirSurges(config, pc, pawn)
+    if not config then return 0, nil end
+    local cap = math.max(0, math.floor(tonumber(config.AirSurgeMaxCharges) or 0))
+    if config.AirSurgeScaleWithAgility == true then
+        local agiLevel = ProgressionScaling.GetPlayerSkillLevel(pc, pawn, "Agility")
+        local effectiveAgi = math.max(0, math.floor(tonumber(agiLevel) or 1))
+        local base = math.max(0, math.floor(tonumber(config.AirSurgeBaseCharges) or 1))
+        local step = math.max(1, math.floor(tonumber(config.AirSurgeAgilityLevelsPerCharge) or 20))
+        local charges = base + math.floor(effectiveAgi / step)
+        if cap > 0 and charges > cap then
+            charges = cap
+        end
+        return charges, effectiveAgi
+    end
+    return cap, nil
+end
+
 -- Execute a forward horizontal air surge without losing height.
 -- Uses ACharacter::LaunchCharacter with XYOverride=true, ZOverride=true to cancel
 -- downward velocity, and temporarily suspends GravityScale for AirSurgeDuration.
@@ -266,6 +287,12 @@ function AirMobility.TriggerAirSurge(now, config, state, pc, pawn, debugLogFn)
     local cooldown = Clamp(tonumber(config.AirSurgeCooldown) or 0.35, 0.05, 10.0)
     local lastTime = state._LastAirSurgeTime or -999
     if (now - lastTime) < cooldown then
+        return false
+    end
+
+    local maxCharges, agiLevel = AirMobility.ComputeMaxAirSurges(config, pc, pawn)
+    local used = state._AirSurgesUsed or 0
+    if maxCharges > 0 and used >= maxCharges then
         return false
     end
 
@@ -296,6 +323,7 @@ function AirMobility.TriggerAirSurge(now, config, state, pc, pawn, debugLogFn)
     end
 
     state._LastAirSurgeTime = now
+    state._AirSurgesUsed = used + 1
 
     if duration > 0 then
         pcall(function()
@@ -427,14 +455,22 @@ function AirMobility.Reset(state, pawn)
         state._OrigJumpMaxCount = nil
     end
     state._AirSurgeKeyHeld = false
+    state._AirSurgesUsed = 0
 end
 
 -- Per-tick entry point called from main.lua's 40Hz GameThread loop.
-function AirMobility.Tick(now, config, state, pc, pawn, debugLogFn)
+-- Optional triggerSpellFn(spellName) allows air dodge to cast a customizable Spell Studio spell
+-- (e.g. AirSurgeDirectional) instead of hardcoded launch-only behavior.
+function AirMobility.Tick(now, config, state, pc, pawn, debugLogFn, triggerSpellFn)
     if not config or not state or not IsValidUObject(pawn) then return false end
 
     AirMobility.ApplyMultiJump(config, state, pawn)
     AirMobility.UpdateActiveSurge(now, state, pawn)
+
+    local airborne = AirMobility.IsAirborne(pawn)
+    if not airborne then
+        state._AirSurgesUsed = 0
+    end
 
     if config.EnableAirSurge == false then
         state._AirSurgeKeyHeld = false
@@ -449,8 +485,24 @@ function AirMobility.Tick(now, config, state, pc, pawn, debugLogFn)
     local fired = false
     if keyDown and not state._AirSurgeKeyHeld then
         state._AirSurgeKeyHeld = true
-        if config.AirSurgeAirOnly == false or AirMobility.IsAirborne(pawn) then
-            fired = AirMobility.TriggerAirSurge(now, config, state, pc, pawn, debugLogFn)
+        if config.AirSurgeAirOnly == false or airborne then
+            local spellName = tostring(config.AirSurgeSpell or ""):gsub("^%s*(.-)%s*$", "%1")
+            if spellName ~= "" and type(triggerSpellFn) == "function" then
+                local cooldown = Clamp(tonumber(config.AirSurgeCooldown) or 0.35, 0.05, 10.0)
+                local lastTime = state._LastAirSurgeTime or -999
+                local maxCharges = AirMobility.ComputeMaxAirSurges(config, pc, pawn)
+                local used = state._AirSurgesUsed or 0
+                if (now - lastTime) >= cooldown and (maxCharges == 0 or used < maxCharges) then
+                    local okSpell = triggerSpellFn(spellName) == true
+                    if okSpell then
+                        state._LastAirSurgeTime = now
+                        state._AirSurgesUsed = used + 1
+                        fired = true
+                    end
+                end
+            else
+                fired = AirMobility.TriggerAirSurge(now, config, state, pc, pawn, debugLogFn)
+            end
         end
     elseif not keyDown and state._AirSurgeKeyHeld then
         state._AirSurgeKeyHeld = false

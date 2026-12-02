@@ -383,8 +383,15 @@
       "key": "EnableAirSurge",
       "type": "toggle",
       "label": "Enable Forward Air Surge Hotkey",
-      "description": "Press the Air Surge key (default: B / Gamepad B) while airborne to surge forward horizontally without losing height using LaunchCharacter + brief zero-gravity suspension.",
+      "description": "Press your Dodge/Evade key while airborne to cast the Air Surge Spell (customizable in Spell Studio) up to your Agility-scaled air dodge charges.",
       "default": true
+    },
+    {
+      "key": "AirSurgeSpell",
+      "type": "text",
+      "label": "Air Surge Spell Name",
+      "description": "Custom spell from Spell Studio cast on mid-air dodge (default: AirSurgeDirectional). Clear to use built-in raw launch.",
+      "default": "AirSurgeDirectional"
     },
     {
       "key": "AirSurgeAirOnly",
@@ -392,6 +399,43 @@
       "label": "Air Surge Only While Airborne",
       "description": "When ON, Air Surge only triggers while in the air so Gamepad B still performs normal dodge/roll on the ground.",
       "default": true
+    },
+    {
+      "key": "AirSurgeScaleWithAgility",
+      "type": "toggle",
+      "label": "Scale Air Dodges with Agility Level",
+      "description": "When ON, the number of mid-air dodges before landing scales with your Agility level (Base Charges + floor(Agility / Levels Per Charge)).",
+      "default": true
+    },
+    {
+      "key": "AirSurgeBaseCharges",
+      "type": "slider",
+      "label": "Base Air Dodges (Agility Lv 1)",
+      "description": "Base number of mid-air dodges before landing at Agility level 1.",
+      "min": 0,
+      "max": 20,
+      "step": 1,
+      "default": 1
+    },
+    {
+      "key": "AirSurgeAgilityLevelsPerCharge",
+      "type": "slider",
+      "label": "Agility Levels per +1 Air Dodge",
+      "description": "Every N Agility levels grants +1 additional mid-air dodge before landing (e.g. 20 = +1 at Lv 20, 40, 60, 80).",
+      "min": 1,
+      "max": 99,
+      "step": 1,
+      "default": 20
+    },
+    {
+      "key": "AirSurgeMaxCharges",
+      "type": "slider",
+      "label": "Max Air Dodges Cap (0 = Unlimited)",
+      "description": "Optional hard cap on mid-air dodges per jump (0 = uncapped).",
+      "min": 0,
+      "max": 50,
+      "step": 1,
+      "default": 0
     },
     {
       "key": "AirSurgeKey",

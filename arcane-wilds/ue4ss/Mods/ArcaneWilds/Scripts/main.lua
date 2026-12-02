@@ -1071,7 +1071,11 @@ local function RunMainGameThreadTick()
     -- Safety guard: auto-recover if the player unequips their magic weapon or if a cast times out
     CombatEngine.EnforceCastingLockoutGuard(Config, State, pawn, combatMagic, now, Log, DebugLog)
     CombatEngine.ApplyUtilitySpellSpeedForAllPlayers(Config, State, pawn, now)
-    AirMobility.Tick(now, Config, State, pc, pawn, DebugLog)
+    AirMobility.Tick(now, Config, State, pc, pawn, DebugLog, function(spellName)
+        local entry = State.SpellRegistry and State.SpellRegistry[tostring(spellName):lower()]
+        if not entry then return false end
+        return CombatEngine.TriggerSpellEntryForPlayer(Config, State, pawn, entry, DebugLog, combatMagic) == true
+    end)
 
     local modDown = CombatEngine.IsModifierDown(Config, pc)
     State.PrimaryAttackHeld = CombatEngine.IsPrimaryAttackDown(pc)

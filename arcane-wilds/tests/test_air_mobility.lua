@@ -5,6 +5,7 @@ local Mock = require("ue4ss_mock")
 local AirMobility = require("air_mobility")
 local ConfigManager = require("config_manager")
 local TimelineParser = require("timeline_parser")
+local ProgressionScaling = require("progression_scaling")
 
 local function MakePawnAndPC(opts)
     opts = opts or {}
@@ -107,22 +108,22 @@ T.Suite("AirMobility - Multi-Jump", function()
 end)
 
 T.Suite("AirMobility - Forward Direction & Air Surge", function()
-    T.Test("ResolveForwardVector prefers control yaw, then actor yaw, then forward vector, then (1,0)", function()
+    T.Test("ResolveForwardVector prefers player facing (forward vector -> actor yaw), falling back to control yaw then (1,0)", function()
         Mock.Reset()
-        local pawn1, pc1 = MakePawnAndPC({ controlYaw = 90, actorYaw = 0 })
+        local pawn1, pc1 = MakePawnAndPC({ actorForward = { X = 3, Y = 4, Z = -10 }, actorYaw = 180, controlYaw = 90 })
         local dx, dy = AirMobility.ResolveForwardVector(pc1, pawn1)
-        T.AssertNear(dx, 0.0, 1e-5)
-        T.AssertNear(dy, 1.0, 1e-5)
+        T.AssertNear(dx, 0.6, 1e-5)
+        T.AssertNear(dy, 0.8, 1e-5)
 
-        local pawn2, pc2 = MakePawnAndPC({ actorYaw = 180 })
+        local pawn2, pc2 = MakePawnAndPC({ actorYaw = 180, controlYaw = 90 })
         dx, dy = AirMobility.ResolveForwardVector(pc2, pawn2)
         T.AssertNear(dx, -1.0, 1e-5)
         T.AssertNear(dy, 0.0, 1e-5)
 
-        local pawn3, pc3 = MakePawnAndPC({ actorForward = { X = 3, Y = 4, Z = -10 } })
+        local pawn3, pc3 = MakePawnAndPC({ controlYaw = 90 })
         dx, dy = AirMobility.ResolveForwardVector(pc3, pawn3)
-        T.AssertNear(dx, 0.6, 1e-5)
-        T.AssertNear(dy, 0.8, 1e-5)
+        T.AssertNear(dx, 0.0, 1e-5)
+        T.AssertNear(dy, 1.0, 1e-5)
 
         local pawn4, pc4 = MakePawnAndPC({})
         dx, dy = AirMobility.ResolveForwardVector(pc4, pawn4)
@@ -372,5 +373,129 @@ T.Suite("AirMobility - Timeline Surge Cue", function()
         local pawnGround, pcGround, _, launchesGround = MakePawnAndPC({ controlYaw = 0, isFalling = false })
         T.AssertFalse(AirMobility.ExecuteSurgeCue(11.0, { speed = 1400, airOnly = true }, {}, pcGround, pawnGround))
         T.AssertEq(#launchesGround, 0)
+    end)
+
+    T.Test("Agility level determines max air dodges before landing and resets on ground", function()
+        Mock.Reset()
+        local origGetSkillLevel = ProgressionScaling.GetPlayerSkillLevel
+        local ok, err = pcall(function()
+            ProgressionScaling.GetPlayerSkillLevel = function(_, _, skillName)
+                if tostring(skillName):lower() == "agility" then return 45 end
+                return 1
+            end
+
+            local isFalling = true
+            local pawn, pc, mc, launches, _, keysDown = MakePawnAndPC({
+                controlYaw = 0,
+                isFalling = true,
+                keysDown = { LeftControl = true },
+            })
+            mc.IsFalling = function() return isFalling end
+
+            -- Base=1, LevelsPerCharge=20 -> Agility 45 gives 1 + floor(45/20) = 3 air dodges
+            local cfg = {
+                EnableAirSurge = true,
+                AirSurgeAirOnly = true,
+                AirSurgeScaleWithAgility = true,
+                AirSurgeBaseCharges = 1,
+                AirSurgeAgilityLevelsPerCharge = 20,
+                AirSurgeMaxCharges = 0,
+                AirSurgeKey = "LeftControl",
+                AirSurgeSpeed = 1400,
+                AirSurgeDuration = 0.2,
+                AirSurgeCooldown = 0.2,
+            }
+            local maxCharges, agiLvl = AirMobility.ComputeMaxAirSurges(cfg, pc, pawn)
+            T.AssertEq(maxCharges, 3)
+            T.AssertEq(agiLvl, 45)
+
+            -- Cap enforcement
+            cfg.AirSurgeMaxCharges = 2
+            T.AssertEq(AirMobility.ComputeMaxAirSurges(cfg, pc, pawn), 2)
+            cfg.AirSurgeMaxCharges = 0
+
+            -- Exhaust all 3 charges in mid-air
+            local state = {}
+            for i = 1, 3 do
+                keysDown.LeftControl = true
+                T.AssertTrue(AirMobility.Tick(i * 1.0, cfg, state, pc, pawn))
+                keysDown.LeftControl = false
+                AirMobility.Tick(i * 1.0 + 0.1, cfg, state, pc, pawn)
+            end
+            T.AssertEq(#launches, 3)
+
+            -- 4th press in mid-air is blocked (out of charges)
+            keysDown.LeftControl = true
+            T.AssertFalse(AirMobility.Tick(4.0, cfg, state, pc, pawn))
+            T.AssertEq(#launches, 3)
+
+            -- Land on ground -> resets charges, then jump again -> can dodge again
+            keysDown.LeftControl = false
+            isFalling = false
+            AirMobility.Tick(4.5, cfg, state, pc, pawn)
+            T.AssertEq(state._AirSurgesUsed, 0)
+
+            isFalling = true
+            keysDown.LeftControl = true
+            T.AssertTrue(AirMobility.Tick(5.0, cfg, state, pc, pawn))
+            T.AssertEq(#launches, 4)
+        end)
+        ProgressionScaling.GetPlayerSkillLevel = origGetSkillLevel
+        if not ok then error(err) end
+    end)
+
+    T.Test("Tick dispatches AirSurgeSpell via triggerSpellFn and respects Agility charges and disabled spells", function()
+        Mock.Reset()
+        local origGetSkillLevel = ProgressionScaling.GetPlayerSkillLevel
+        local ok, err = pcall(function()
+            ProgressionScaling.GetPlayerSkillLevel = function() return 20 end
+            local pawn, pc, _, _, _, keysDown = MakePawnAndPC({
+                controlYaw = 0,
+                isFalling = true,
+                keysDown = { LeftControl = true },
+            })
+            local state = {}
+            local cfg = {
+                EnableAirSurge = true,
+                AirSurgeSpell = "AirSurgeDirectional",
+                AirSurgeAirOnly = true,
+                AirSurgeScaleWithAgility = true,
+                AirSurgeBaseCharges = 1,
+                AirSurgeAgilityLevelsPerCharge = 20,
+                AirSurgeKey = "LeftControl",
+                AirSurgeCooldown = 0.2,
+            }
+            local firedSpells = {}
+            local allowSpell = true
+            local triggerFn = function(name)
+                if not allowSpell then return false end
+                table.insert(firedSpells, name)
+                return true
+            end
+
+            T.AssertTrue(AirMobility.Tick(1.0, cfg, state, pc, pawn, nil, triggerFn))
+            keysDown.LeftControl = false
+            AirMobility.Tick(1.1, cfg, state, pc, pawn, nil, triggerFn)
+            keysDown.LeftControl = true
+            T.AssertTrue(AirMobility.Tick(1.5, cfg, state, pc, pawn, nil, triggerFn))
+            T.AssertEq(#firedSpells, 2)
+            T.AssertEq(firedSpells[1], "AirSurgeDirectional")
+
+            keysDown.LeftControl = false
+            AirMobility.Tick(1.6, cfg, state, pc, pawn, nil, triggerFn)
+            keysDown.LeftControl = true
+            T.AssertFalse(AirMobility.Tick(2.0, cfg, state, pc, pawn, nil, triggerFn))
+            T.AssertEq(#firedSpells, 2)
+
+            state._AirSurgesUsed = 0
+            allowSpell = false
+            keysDown.LeftControl = false
+            AirMobility.Tick(2.1, cfg, state, pc, pawn, nil, triggerFn)
+            keysDown.LeftControl = true
+            T.AssertFalse(AirMobility.Tick(2.5, cfg, state, pc, pawn, nil, triggerFn))
+            T.AssertEq(state._AirSurgesUsed, 0)
+        end)
+        ProgressionScaling.GetPlayerSkillLevel = origGetSkillLevel
+        if not ok then error(err) end
     end)
 end)

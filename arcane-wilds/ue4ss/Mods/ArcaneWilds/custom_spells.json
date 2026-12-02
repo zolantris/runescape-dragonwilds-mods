@@ -411,7 +411,46 @@
           "type": "stamina",
           "at": "@0.00",
           "cost": 12
+        }
+      ]
+    },
+    "AirSurgeDirectional": {
+      "enabled": true,
+      "displayName": "Air Surge Directional",
+      "description": "Mid-air directional surge dodge with zero-gravity hover, directional dodge animation, and stamina cost. Fully customizable in Spell Studio.",
+      "baseSpell": null,
+      "category": "Custom",
+      "speed": 1.0,
+      "timelineDuration": "auto",
+      "overlapPolicy": "replace",
+      "cues": [
+        {
+          "type": "surge",
+          "at": "@0.00",
+          "direction": "input",
+          "speed": 1400,
+          "liftZ": 0,
+          "duration": 0.25,
+          "gravityScale": 0.0,
+          "airOnly": true
         },
+        {
+          "type": "anim",
+          "at": "@0.00",
+          "directional": {
+            "forward": "AM_PlayerM_Dodge_Surge_Fwd",
+            "back": "AM_PlayerM_Dodge_Surge_Bck",
+            "right": "AM_PlayerM_Dodge_Surge_Rt",
+            "left": "AM_PlayerM_Dodge_Surge_Lf",
+            "default": "forward"
+          },
+          "rate": 1.0
+        },
+        {
+          "type": "stamina",
+          "at": "@0.00",
+          "cost": 12
+        }
       ]
     },
     "DemoDoubleFireImpactEffect": {
