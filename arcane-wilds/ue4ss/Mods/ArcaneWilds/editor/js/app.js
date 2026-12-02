@@ -2,8 +2,9 @@
 
 import { CatalogStore } from "./catalog_store.js";
 import { CombosTab, cleanRuleForSave, buildCustomSpellFromCombo } from "./combos_tab.js";
-import { SpellsTab } from "./spells_tab.js";
+import { SpellsTab, validateSpellTargets } from "./spells_tab.js";
 import { QuickCastTab } from "./quickcast_tab.js";
+import { UtilityTab } from "./utility_tab.js";
 import { ImportModal } from "./io_modal.js";
 import {
   MOD_SCHEMA_VERSION,
@@ -40,9 +41,18 @@ const state = {
     bindings: [],
     defaultBindings: [],
   },
+  userUtilitySpeeds: {
+    globalSpeed: 1.0,
+    speeds: {
+      USD_Splinter: 3.0,
+      USD_AxtralProjection: 3.0,
+      USD_Rocksplosion: 3.0,
+    },
+  },
   dirtySpells: false,
   dirtyCombos: false,
   dirtyQuickCast: false,
+  dirtyUtility: false,
 };
 
 const catalogStore = new CatalogStore();
@@ -51,12 +61,15 @@ const el = {
   tabBtnCombos: document.getElementById("tab-btn-combos"),
   tabBtnSpells: document.getElementById("tab-btn-spells"),
   tabBtnQuickCast: document.getElementById("tab-btn-quickcast"),
+  tabBtnUtility: document.getElementById("tab-btn-utility"),
   panelCombos: document.getElementById("panel-combos"),
   panelSpells: document.getElementById("panel-spells"),
   panelQuickCast: document.getElementById("panel-quickcast"),
+  panelUtility: document.getElementById("panel-utility"),
   badgeCombosCount: document.getElementById("badge-combos-count"),
   badgeSpellsCount: document.getElementById("badge-spells-count"),
   badgeQcCount: document.getElementById("badge-qc-count"),
+  badgeUtilCount: document.getElementById("badge-util-count"),
   statSpells: document.getElementById("stat-spells"),
   statVfx: document.getElementById("stat-vfx"),
   statSfx: document.getElementById("stat-sfx"),
@@ -88,6 +101,7 @@ function switchTab(tab) {
     ["combos", el.tabBtnCombos, el.panelCombos],
     ["spells", el.tabBtnSpells, el.panelSpells],
     ["quickcast", el.tabBtnQuickCast, el.panelQuickCast],
+    ["utility", el.tabBtnUtility, el.panelUtility],
   ];
   for (const [name, btn, panel] of tabs) {
     const active = name === tab;
@@ -487,6 +501,12 @@ async function bootstrap() {
 }
 
 async function saveUserSpells() {
+  const targetErrors = validateSpellTargets(state.userSpells.spells);
+  if (targetErrors.length > 0) {
+    toast(`Fix invalid cue target(s) before saving: ${targetErrors[0].message}`, "error");
+    return;
+  }
+
   const payload = {
     schemaVersion: CURRENT_VERSIONS.user_spells,
     format: FORMAT_IDS.user_spells,
@@ -691,6 +711,91 @@ document.getElementById("btn-add-qc").addEventListener("click", () => quickCastT
 document.getElementById("btn-reset-qc").addEventListener("click", () => resetUserQuickCast());
 document.getElementById("btn-import-qc").addEventListener("click", () => importModal.open("user_quick_cast"));
 document.getElementById("btn-export-qc").addEventListener("click", () => exportAndReveal("user_quick_cast"));
+const utilityTab = new UtilityTab({
+  listEl: document.getElementById("util-list"),
+  searchEl: document.getElementById("util-search"),
+  globalSpeedEl: document.getElementById("util-global-speed"),
+  badgeEl: el.badgeUtilCount,
+  catalogStore,
+  getState: () => state.userUtilitySpeeds,
+  onDirty: () => {
+    state.dirtyUtility = true;
+  },
+});
+
+async function loadUserUtilitySpeeds() {
+  if (!state.connected) {
+    utilityTab.render();
+    return;
+  }
+  try {
+    const res = await fetch("/api/user/utility-speeds");
+    if (res.ok) {
+      const doc = await res.json();
+      state.userUtilitySpeeds.globalSpeed = typeof doc.globalSpeed === "number" && doc.globalSpeed > 0 ? doc.globalSpeed : 1.0;
+      state.userUtilitySpeeds.speeds = (doc.speeds && typeof doc.speeds === "object") ? doc.speeds : {};
+    }
+  } catch {
+    // Keep defaults
+  }
+  utilityTab.render();
+}
+
+async function saveUserUtilitySpeeds() {
+  const payload = {
+    schemaVersion: 1,
+    format: "arcane-wilds.user_utility_speeds",
+    globalSpeed: state.userUtilitySpeeds.globalSpeed ?? 1.0,
+    speeds: state.userUtilitySpeeds.speeds || {},
+  };
+  const jsonText = JSON.stringify(payload, null, 2) + "\n";
+  if (!state.connected) {
+    toast("Start the local editor server to save user_utility_speeds.json directly.", "warn");
+    return;
+  }
+  try {
+    const res = await fetch("/api/user/utility-speeds", {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: jsonText,
+    });
+    const data = await res.json();
+    if (!res.ok || !data.ok) throw new Error(data.error || `HTTP ${res.status}`);
+    state.dirtyUtility = false;
+    toast("Saved user_utility_speeds.json (hot-reloaded automatically in-game)!", "success");
+  } catch (err) {
+    toast(`Failed to save user_utility_speeds.json: ${err.message}`, "error");
+  }
+}
+
+async function resetUserUtilitySpeeds() {
+  state.userUtilitySpeeds = {
+    speeds: {
+      USD_Splinter: 3.0,
+      USD_AxtralProjection: 3.0,
+      USD_Rocksplosion: 3.0,
+    },
+  };
+  state.dirtyUtility = false;
+  if (state.connected) {
+    try {
+      await fetch("/api/user/utility-speeds", { method: "DELETE" });
+    } catch {
+      // Ignore
+    }
+  }
+  utilityTab.render();
+  toast("Reset Utility Spell speeds to mod defaults (3.0x on Splinter, Axtral Projection, Rocksplosion).", "info");
+}
+
+el.tabBtnUtility?.addEventListener("click", () => {
+  switchTab("utility");
+  utilityTab.render();
+});
+document.getElementById("btn-save-util")?.addEventListener("click", () => saveUserUtilitySpeeds());
+document.getElementById("btn-reset-util")?.addEventListener("click", () => resetUserUtilitySpeeds());
+setTimeout(() => loadUserUtilitySpeeds(), 300);
+
 document.getElementById("btn-save-qc").addEventListener("click", () => saveUserQuickCast());
 
 document.getElementById("btn-export-bundle-1").addEventListener("click", () => exportAndReveal("bundle"));

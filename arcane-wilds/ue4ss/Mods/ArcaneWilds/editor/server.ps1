@@ -3,6 +3,7 @@ param(
     [string]$UserDir = "",
     [string]$CatalogPath = "",
     [int]$Port = 47821,
+    [int]$WatchPid = 0,
     [switch]$NoBrowser
 )
 
@@ -406,11 +407,31 @@ if (-not $NoBrowser) {
     Start-Process $url | Out-Null
 }
 
+$watchedProc = $null
+if ($WatchPid -gt 0) {
+    try {
+        $watchedProc = [System.Diagnostics.Process]::GetProcessById($WatchPid)
+        if ($watchedProc.HasExited) {
+            exit 0
+        }
+    } catch {
+        # Watched game process already exited before server finished starting
+        exit 0
+    }
+}
+
 try {
     while ($listener.IsListening) {
+        if ($watchedProc -and $watchedProc.HasExited) {
+            break
+        }
         $ctxTask = $listener.GetContextAsync()
         while (-not $ctxTask.Wait(200)) {
             if (-not $listener.IsListening) { break }
+            if ($watchedProc -and $watchedProc.HasExited) {
+                $listener.Stop()
+                break
+            }
         }
         if (-not $listener.IsListening -or -not $ctxTask.IsCompleted) { break }
         $ctx = $ctxTask.GetAwaiter().GetResult()
@@ -570,6 +591,30 @@ try {
                 } elseif ($method -eq "DELETE") {
                     if (Test-Path -LiteralPath $uQcPath -PathType Leaf) {
                         Remove-Item -LiteralPath $uQcPath -Force
+                    }
+                    Write-JsonResponse $res 200 '{"ok":true,"reset":true}'
+                    continue
+                }
+            }
+
+            if ($path -eq "/api/user/utility-speeds") {
+                $uUtilPath = Join-Path $UserDir "user_utility_speeds.json"
+                if ($method -eq "GET") {
+                    if (Test-Path -LiteralPath $uUtilPath -PathType Leaf) {
+                        Write-JsonResponse $res 200 (Get-Content -LiteralPath $uUtilPath -Raw -Encoding UTF8)
+                    } else {
+                        Write-JsonResponse $res 200 '{"schemaVersion":1,"format":"arcane-wilds.user_utility_speeds","globalSpeed":1.0,"speeds":{"USD_Splinter":3.0,"USD_AxtralProjection":3.0,"USD_Rocksplosion":3.0}}'
+                    }
+                    continue
+                } elseif ($method -eq "PUT" -or $method -eq "POST") {
+                    $body = Read-RequestBody $req
+                    Save-JsonAtomically -TargetPath $uUtilPath -JsonText $body
+                    $resp = [ordered]@{ ok = $true; path = $uUtilPath; savedAt = [DateTime]::UtcNow.ToString("o") } | ConvertTo-Json
+                    Write-JsonResponse $res 200 $resp
+                    continue
+                } elseif ($method -eq "DELETE") {
+                    if (Test-Path -LiteralPath $uUtilPath -PathType Leaf) {
+                        Remove-Item -LiteralPath $uUtilPath -Force
                     }
                     Write-JsonResponse $res 200 '{"ok":true,"reset":true}'
                     continue

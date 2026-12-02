@@ -3,9 +3,11 @@
 import { createCombobox } from "./combobox.js";
 
 const CUE_TYPES = [
+  "stamina",
   "vfx",
   "sfx",
   "spell",
+  "custom_spell",
   "hit",
   "chainstrike",
   "anim",
@@ -21,6 +23,123 @@ const DAMAGE_SCALING_MODES = ["", "full", "staff", "magic", "none"];
 const OVERLAP_POLICIES = ["replace", "parallel", "ignore"];
 const RUNE_ELEMENTS = ["", "air", "fire", "water", "earth", "blood", "death", "chaos", "law", "nature", "astral"];
 const ANIM_SLOTS = ["auto", "FullBody", "Spine", "RightArm", "LeftArm", "Legs", "Pelvis", "Head", "Curves"];
+
+export const SPATIAL_TARGET_OPTIONS = [
+  { value: "", label: "(Default)" },
+  { value: "player", label: "player — Caster" },
+  { value: "impact", label: "impact — Spell Impact / Fallback" },
+  { value: "lock", label: "lock — Locked / Aimed Enemy" },
+  { value: "hit_targets", label: "hit_targets — Enemies Hit by Previous Cue" },
+  { value: "targets", label: "targets — Nearby Enemies" },
+  { value: "nearest_enemy", label: "nearest_enemy — Nearest Enemy" },
+  { value: "weapon_right", label: "weapon_right — Right Weapon" },
+  { value: "weapon_left", label: "weapon_left — Left Weapon" },
+  { value: "world", label: "world — World Space" },
+  { value: "2d", label: "2d — Non-Spatial / 2D" },
+  { value: "forward:", label: "forward:<dist> — In Front of Player" },
+  { value: "actor:", label: "actor:<id> — Spawned Actor Cue" },
+];
+
+const STATIC_SPATIAL_TARGETS = new Set([
+  "player",
+  "impact",
+  "lock",
+  "locked",
+  "lockon",
+  "auto_target",
+  "aim",
+  "crosshair",
+  "look",
+  "aimed_enemy",
+  "hit_targets",
+  "hit_area",
+  "targets",
+  "nearest_enemy",
+  "weapon_right",
+  "weapon_left",
+  "weapon",
+  "world",
+  "2d",
+]);
+
+const TARGET_ALIAS_TO_CANONICAL = {
+  locked: "lock",
+  lockon: "lock",
+  auto_target: "lock",
+  aim: "lock",
+  crosshair: "lock",
+  look: "lock",
+  aimed_enemy: "lock",
+  hit_area: "hit_targets",
+  weapon: "weapon_right",
+};
+
+export function validateCueTarget(raw) {
+  if (raw === undefined || raw === null || String(raw).trim() === "") {
+    return { valid: true, mode: "", param: "", canonical: "" };
+  }
+  const str = String(raw).trim();
+  const lower = str.toLowerCase();
+
+  if (STATIC_SPATIAL_TARGETS.has(lower)) {
+    const canonical = TARGET_ALIAS_TO_CANONICAL[lower] || lower;
+    return { valid: true, mode: canonical, param: "", canonical };
+  }
+
+  const fwdMatch = lower.match(/^forward:(-?\d+(?:\.\d+)?)$/);
+  if (fwdMatch) {
+    return { valid: true, mode: "forward:", param: fwdMatch[1], canonical: `forward:${fwdMatch[1]}` };
+  }
+  if (lower.startsWith("forward:")) {
+    return {
+      valid: false,
+      mode: "forward:",
+      param: str.slice(8),
+      error: "forward:<dist> requires a valid number (e.g. forward:250).",
+    };
+  }
+
+  const actorMatch = str.match(/^actor:([A-Za-z0-9_-]+)$/i);
+  if (actorMatch) {
+    return { valid: true, mode: "actor:", param: actorMatch[1], canonical: `actor:${actorMatch[1]}` };
+  }
+  if (lower.startsWith("actor:")) {
+    return {
+      valid: false,
+      mode: "actor:",
+      param: str.slice(6),
+      error: "actor:<id> requires a non-empty cue ID (letters, numbers, _ or -).",
+    };
+  }
+
+  return {
+    valid: false,
+    mode: "__invalid__",
+    param: str,
+    error: `Unknown target "${str}". Select a valid spatial target from the dropdown.`,
+  };
+}
+
+export function validateSpellTargets(spellsMap) {
+  const errors = [];
+  if (!spellsMap || typeof spellsMap !== "object") return errors;
+  for (const [spellId, def] of Object.entries(spellsMap)) {
+    if (!def || !Array.isArray(def.cues)) continue;
+    def.cues.forEach((cue, idx) => {
+      if (!cue || cue.target === undefined || cue.target === null || String(cue.target).trim() === "") return;
+      const res = validateCueTarget(cue.target);
+      if (!res.valid) {
+        errors.push({
+          spellId,
+          cueIndex: idx,
+          target: cue.target,
+          message: `Spell "${spellId}" cue #${idx + 1}: ${res.error}`,
+        });
+      }
+    });
+  }
+  return errors;
+}
 
 export class SpellsTab {
   constructor({
@@ -177,12 +296,107 @@ export class SpellsTab {
     this.renderEditor();
   }
 
+  getAllMergedSpells() {
+    const defaults = this.getDefaultSpells() || {};
+    const userSpells = (this.getUserSpellsState() || {}).spells || {};
+    const merged = {};
+    Object.entries(defaults).forEach(([k, v]) => { merged[k.toLowerCase()] = { id: k, def: v }; });
+    Object.entries(userSpells).forEach(([k, v]) => { merged[k.toLowerCase()] = { id: k, def: v }; });
+    return merged;
+  }
+
+  getCustomSpellOptions() {
+    const merged = this.getAllMergedSpells();
+    return Object.values(merged)
+      .sort((a, b) => a.id.localeCompare(b.id))
+      .map(({ id, def }) => ({
+        value: id,
+        label: def?.displayName ? `${id} — ${def.displayName}` : id,
+      }));
+  }
+
+  validateAllSpells() {
+    const merged = this.getAllMergedSpells();
+    const bySpell = new Map();
+    const addErr = (keyLower, field, code, message) => {
+      if (!bySpell.has(keyLower)) bySpell.set(keyLower, []);
+      bySpell.get(keyLower).push({ field, code, message });
+    };
+
+    const adj = new Map();
+    Object.entries(merged).forEach(([keyLower, { def }]) => {
+      const refs = [];
+      const cues = Array.isArray(def?.cues) ? def.cues : [];
+      cues.forEach((cue, idx) => {
+        if (cue && String(cue.type || "").toLowerCase() === "custom_spell") {
+          const target = String(cue.asset || "").trim();
+          refs.push({ cueIndex: idx, target, targetKey: target.toLowerCase() });
+        }
+      });
+      adj.set(keyLower, refs);
+
+      if (def?.speed !== undefined && def?.speed !== null && (typeof def.speed !== "number" || Number.isNaN(def.speed) || def.speed <= 0)) {
+        addErr(keyLower, "speed", "INVALID_RANGE", "Speed must be a positive number.");
+      }
+      if (def?.runeCost && typeof def.runeCost === "object" && def.runeCost.count !== undefined && (Number(def.runeCost.count) < 1 || Number.isNaN(Number(def.runeCost.count)))) {
+        addErr(keyLower, "runeCost.count", "INVALID_RANGE", "Rune count must be at least 1.");
+      }
+      if (def?.requiredMagicLevel !== undefined && (Number(def.requiredMagicLevel) < 0 || Number.isNaN(Number(def.requiredMagicLevel)))) {
+        addErr(keyLower, "requiredMagicLevel", "INVALID_RANGE", "Required magic level cannot be negative.");
+      }
+    });
+
+    const findCyclePath = (startKey, firstTargetKey) => {
+      const startName = merged[startKey]?.id || startKey;
+      if (firstTargetKey === startKey) return [startName, startName];
+      const visited = new Set([startKey]);
+      const stack = [startName];
+      const dfs = (currKey) => {
+        if (currKey === startKey) return true;
+        if (visited.has(currKey)) return false;
+        visited.add(currKey);
+        stack.push(merged[currKey]?.id || currKey);
+        for (const ref of adj.get(currKey) || []) {
+          if (ref.targetKey && merged[ref.targetKey]) {
+            if (ref.targetKey === startKey) {
+              stack.push(startName);
+              return true;
+            }
+            if (dfs(ref.targetKey)) return true;
+          }
+        }
+        stack.pop();
+        return false;
+      };
+      return dfs(firstTargetKey) ? stack : null;
+    };
+
+    adj.forEach((refs, keyLower) => {
+      refs.forEach((ref) => {
+        const field = `cues[${ref.cueIndex}].asset`;
+        if (!ref.targetKey) {
+          addErr(keyLower, field, "EMPTY_REF", "Select a custom spell to invoke.");
+        } else if (!merged[ref.targetKey]) {
+          addErr(keyLower, field, "MISSING_REF", `Referenced custom spell '${ref.target}' does not exist.`);
+        } else {
+          const cycle = findCyclePath(keyLower, ref.targetKey);
+          if (cycle) {
+            addErr(keyLower, field, "CYCLE", `Circular custom_spell reference: ${cycle.join(" → ")}`);
+          }
+        }
+      });
+    });
+
+    return bySpell;
+  }
+
   renderList() {
     const uState = this.getUserSpellsState();
     const userSpells = uState.spells || {};
     const defaultSpells = this.getDefaultSpells() || {};
     const disabledSet = new Set((uState.disabledDefaults || []).map((x) => String(x).toLowerCase()));
     const enabledSet = new Set((uState.enabledDefaults || []).map((x) => String(x).toLowerCase()));
+    const validationBySpell = this.validateAllSpells();
 
     this.listEl.innerHTML = "";
 
@@ -210,7 +424,8 @@ export class SpellsTab {
 
       const item = document.createElement("div");
       const isSelected = this.selectedLayer === "user" && id === this.selectedId;
-      item.className = `spell-list-item${isSelected ? " active" : ""}${def?.enabled === false ? " disabled" : ""}`;
+      const spellErrs = validationBySpell.get(id.toLowerCase()) || [];
+      item.className = `spell-list-item${isSelected ? " active" : ""}${def?.enabled === false ? " disabled" : ""}${spellErrs.length ? " invalid" : ""}`;
       item.addEventListener("click", () => {
         this.selectedId = id;
         this.selectedLayer = "user";
@@ -221,6 +436,13 @@ export class SpellsTab {
       const nameEl = document.createElement("div");
       nameEl.className = "spell-item-name";
       nameEl.textContent = def?.displayName || id;
+      if (spellErrs.length) {
+        const badge = document.createElement("span");
+        badge.className = "spell-invalid-badge";
+        badge.textContent = "!";
+        badge.title = spellErrs.map((e) => e.message).join("\n");
+        nameEl.appendChild(badge);
+      }
       const subEl = document.createElement("div");
       subEl.className = "spell-item-sub";
       const mode = this.getSpellMode(id, def);
@@ -577,7 +799,7 @@ export class SpellsTab {
     coreGrid.appendChild(makeNumberField("Cast Speed Multiplier", def.speed ?? 1.0, 0.1, 0.1, (v) => {
       def.speed = v;
       this.onDirty();
-    }));
+    }, false, 10));
 
     const clampWrap = makeCheckboxField("Speed Clamp (Notify-Safe)", def.clamp === true, (checked) => {
       def.clamp = checked;
@@ -634,14 +856,10 @@ export class SpellsTab {
       this.onDirty();
     }));
 
-    progGrid.appendChild(makeSelectField("Damage Scaling", def.damageScaling || "", DAMAGE_SCALING_MODES, (v) => {
-      if (!v) delete def.damageScaling;
-      else def.damageScaling = v;
-      this.onDirty();
-    }));
-
-    progGrid.appendChild(makeCheckboxField("Scale With Staff", def.scaleWithStaff !== false, (checked) => {
-      def.scaleWithStaff = checked;
+    const effectiveScaling = def.damageScaling || (def.scaleWithStaff === false ? "none" : "full");
+    progGrid.appendChild(makeSelectField("Damage Scaling", effectiveScaling, ["full", "staff", "magic", "none"], (v) => {
+      def.damageScaling = v;
+      def.scaleWithStaff = (v === "full" || v === "staff");
       this.onDirty();
     }));
 
@@ -666,7 +884,35 @@ export class SpellsTab {
       this.onDirty();
     }, true));
 
+    const balancePreview = document.createElement("div");
+    balancePreview.className = "weapon-balance-pill";
+    // Staff/Wand speed multipliers were removed (they never affected casting); drop stale values on save.
+    delete def.staffSpeedMultiplier;
+    delete def.wandSpeedMultiplier;
+    const updateBalancePreview = () => {
+      const sDmg = def.staffDamageMultiplier ?? 1.0;
+      const wDmg = def.wandDamageMultiplier ?? 0.75;
+      const wLabel = def.wandDamageMultiplier !== undefined ? `${Number(wDmg).toFixed(2)}x` : `${Number(wDmg).toFixed(2)}x (global)`;
+      balancePreview.innerHTML = `<span><strong>Staff:</strong> ${Number(sDmg).toFixed(2)}x dmg</span><span class="weapon-balance-sep">|</span><span><strong>Wand:</strong> ${wLabel} dmg</span>`;
+    };
+
+    progGrid.appendChild(makeNumberField("Staff Damage Mult", def.staffDamageMultiplier ?? "", 0.05, 0.05, (v) => {
+      if (v === null) delete def.staffDamageMultiplier;
+      else def.staffDamageMultiplier = v;
+      updateBalancePreview();
+      this.onDirty();
+    }, true));
+
+    progGrid.appendChild(makeNumberField("Wand Damage Mult", def.wandDamageMultiplier ?? "", 0.05, 0.05, (v) => {
+      if (v === null) delete def.wandDamageMultiplier;
+      else def.wandDamageMultiplier = v;
+      updateBalancePreview();
+      this.onDirty();
+    }, true));
+
     progCard.appendChild(progGrid);
+    updateBalancePreview();
+    progCard.appendChild(balancePreview);
     formHost.appendChild(progCard);
 
     // Section 3: Spell Combo Timeline (only shown for Combo / Multi-Step Timeline spells)
@@ -698,9 +944,40 @@ export class SpellsTab {
 
       const timelineHint = document.createElement("div");
       timelineHint.className = "combo-row-meta";
-      timelineHint.style.marginBottom = "10px";
-      timelineHint.textContent = "Orchestrate multi-step spells by adding timed cues (spell, vfx, sfx, hit, chainstrike, anim…).";
+      timelineHint.style.marginBottom = "8px";
+      timelineHint.textContent = "Orchestrate multi-step spells by adding timed cues (spell, custom_spell, vfx, sfx, hit, chainstrike, anim…).";
       cuesCard.appendChild(timelineHint);
+
+      const cueGuide = document.createElement("details");
+      cueGuide.className = "cue-guide";
+      cueGuide.innerHTML = `
+        <summary>What do the cue types &amp; timings mean?</summary>
+        <div class="cue-guide-grid">
+          <div><code>spell</code> — Casts a built-in game spell (e.g. <em>DA_Spell_Primary_Air_04</em>). Enable <strong>Track Impact</strong> to trigger follow-up cues when its projectile hits.</div>
+          <div><code>custom_spell</code> — Invokes another one of your custom spells (loops are blocked automatically).</div>
+          <div><code>vfx</code> — Plays a visual effect (particles, lightning, fire, explosions).</div>
+          <div><code>sfx</code> — Plays a sound effect.</div>
+          <div><code>hit</code> — Deals an area-of-effect damage pulse around a target.</div>
+          <div><code>chainstrike</code> — Fires a multi-hit barrage that chains between nearby enemies.</div>
+      <div><code>stamina</code> — Drains the set amount of player stamina when it fires (any cue can also set an optional Stamina Cost).</div>
+          <div><code>anim</code> — Plays a casting animation on your character.</div>
+          <div><code>weaponAnim</code> — Plays an animation on your equipped staff or wand.</div>
+          <div><code>targetAnim</code> — Plays a hit-reaction animation on enemies hit by the spell.</div>
+          <div><code>actor</code> — Spawns an in-world blueprint/object.</div>
+          <div><code>decal</code> — Projects a ground mark or scorch effect.</div>
+          <div><code>shake</code> — Triggers a camera shake for impact feel.</div>
+        </div>
+        <div class="cue-guide-timing">
+          <strong>Timing (AT):</strong>
+          <code>@0.00</code> exact seconds from cast start ·
+          <code>&gt;id</code> wait until cue <em>id</em> finishes/impacts ·
+          <code>&amp;id+0.1</code> run at the same time as cue <em>id</em> (with optional delay).
+          <br>
+          <strong>Impact Chaining:</strong>
+          Give a <code>spell</code> cue an ID (e.g. <code>proj</code>) and enable <strong>Track Impact</strong>, then set later <code>hit</code>, <code>vfx</code>, <code>sfx</code>, <code>targetAnim</code>, <code>decal</code>, <code>actor</code>, <code>shake</code>, or <code>chainstrike</code> cues to <code>At: &gt;proj</code> and <code>Target: impact</code>.
+        </div>
+      `;
+      cuesCard.appendChild(cueGuide);
 
       const cuesList = document.createElement("div");
       cuesList.className = "cues-list";
@@ -714,8 +991,10 @@ export class SpellsTab {
           : "No timeline cues yet. Pick a cue type (spell, vfx, sfx, hit, anim, chainstrike…) and click + Add Cue.";
         cuesList.appendChild(empty);
       } else {
+        const validationBySpell = this.validateAllSpells();
+        const spellErrs = validationBySpell.get(String(this.selectedId || "").toLowerCase()) || [];
         cues.forEach((cue, cIdx) => {
-          cuesList.appendChild(this.renderCueCard(def, cue, cIdx, { readOnly }));
+          cuesList.appendChild(this.renderCueCard(def, cue, cIdx, { readOnly, spellErrors: spellErrs }));
         });
       }
 
@@ -725,18 +1004,36 @@ export class SpellsTab {
     this.editorEl.appendChild(formHost);
   }
 
-  renderCueCard(def, cue, cIdx, { readOnly = false } = {}) {
+  renderCueCard(def, cue, cIdx, { readOnly = false, spellErrors = [] } = {}) {
+    const isEnabled = cue.enabled !== false;
     const card = document.createElement("div");
-    card.className = "cue-card";
+    card.className = "cue-card" + (isEnabled ? "" : " disabled");
 
     const head = document.createElement("div");
     head.className = "cue-header";
 
     const left = document.createElement("div");
     left.className = "combo-row-actions";
+
+    const enableWrap = document.createElement("label");
+    enableWrap.className = "cue-enable-toggle";
+    enableWrap.title = "Enable or temporarily skip this cue without deleting it";
+    const enableCb = document.createElement("input");
+    enableCb.type = "checkbox";
+    enableCb.checked = isEnabled;
+    enableCb.disabled = readOnly;
+    enableCb.addEventListener("change", () => {
+      if (enableCb.checked) delete cue.enabled;
+      else cue.enabled = false;
+      this.onDirty();
+      this.render();
+    });
+    enableWrap.appendChild(enableCb);
+    left.appendChild(enableWrap);
+
     const badge = document.createElement("span");
     badge.className = "cue-type-badge";
-    badge.textContent = `#${cIdx + 1} ${cue.type}`;
+    badge.textContent = `#${cIdx + 1} ${cue.type}` + (isEnabled ? "" : " (SKIPPED)");
     left.appendChild(badge);
 
     if (!readOnly) {
@@ -771,17 +1068,237 @@ export class SpellsTab {
     const grid = document.createElement("div");
     grid.className = "grid-4";
 
-    // Common timing + id fields
-    grid.appendChild(makeTextField("At (Timing: @0.00, &, >id)", cue.at ?? "@0.00", (v) => {
-      cue.at = v;
-      this.onDirty();
-    }));
+    // Structured timing picker (replaces error-prone raw '@0.00 / & / >id' string entry)
+    const earlierIds = [];
+    for (let i = 0; i < cIdx; i++) {
+      const prev = def.cues[i];
+      if (prev && typeof prev.id === "string" && prev.id.trim() !== "") {
+        earlierIds.push({ id: prev.id.trim(), label: `#${i + 1} ${prev.type} (${prev.id.trim()})` });
+      }
+    }
 
-    grid.appendChild(makeTextField("Cue ID (Optional)", cue.id || "", (v) => {
+    const rawAt = String(cue.at ?? "@0.00").trim();
+    let atMode = "time";
+    let atTimeSec = 0;
+    let selectedCueIds = [];
+    let atOffsetSec = 0;
+
+    if (rawAt === "&" || rawAt.startsWith("&+")) {
+      atMode = "with_prev";
+      atOffsetSec = rawAt.startsWith("&+") ? (parseFloat(rawAt.slice(2)) || 0) : 0;
+    } else if (rawAt === ">" || rawAt.startsWith(">+")) {
+      atMode = "after_prev";
+      atOffsetSec = rawAt.startsWith(">+") ? (parseFloat(rawAt.slice(2)) || 0) : 0;
+    } else if (rawAt.startsWith(">")) {
+      atMode = "after_cue";
+      const m = rawAt.match(/^>([A-Za-z0-9_,-]+)(?:\+([0-9.]+))?$/);
+      if (m) {
+        selectedCueIds = m[1].split(",").map((s) => s.trim()).filter(Boolean);
+        atOffsetSec = m[2] ? (parseFloat(m[2]) || 0) : 0;
+      }
+    } else {
+      atMode = "time";
+      atTimeSec = parseFloat(rawAt.replace(/^@/, "")) || 0;
+    }
+
+    const rebuildAtString = () => {
+      if (atMode === "time") {
+        cue.at = `@${Number(atTimeSec || 0).toFixed(2)}`;
+      } else if (atMode === "with_prev") {
+        cue.at = atOffsetSec > 0 ? `&+${Number(atOffsetSec).toFixed(2)}` : "&";
+      } else if (atMode === "after_prev") {
+        cue.at = atOffsetSec > 0 ? `>+${Number(atOffsetSec).toFixed(2)}` : ">";
+      } else if (atMode === "after_cue") {
+        const refs = selectedCueIds.length > 0 ? selectedCueIds : (earlierIds[0] ? [earlierIds[0].id] : []);
+        if (refs.length > 0) {
+          const joined = refs.join(",");
+          cue.at = atOffsetSec > 0 ? `>${joined}+${Number(atOffsetSec).toFixed(2)}` : `>${joined}`;
+        } else {
+          cue.at = ">";
+        }
+      }
+      this.onDirty();
+    };
+
+    const timingWrap = document.createElement("div");
+    timingWrap.className = "field";
+    const timingLbl = document.createElement("label");
+    timingLbl.textContent = "When To Fire";
+    timingWrap.appendChild(timingLbl);
+
+    const timingRow = document.createElement("div");
+    timingRow.style.display = "flex";
+    timingRow.style.gap = "6px";
+    timingRow.style.alignItems = "center";
+
+    const modeSel = document.createElement("select");
+    modeSel.className = "select";
+    modeSel.disabled = readOnly;
+    modeSel.style.flex = "1 1 auto";
+    const modeOpts = [
+      { value: "time", label: "At Time (@)" },
+      { value: "after_cue", label: "After Cue (>id)" },
+      { value: "with_prev", label: "With Previous (&)" },
+      { value: "after_prev", label: "After Previous (>)" }
+    ];
+    for (const o of modeOpts) {
+      const opt = document.createElement("option");
+      opt.value = o.value;
+      opt.textContent = o.label;
+      if (o.value === atMode) opt.selected = true;
+      modeSel.appendChild(opt);
+    }
+    modeSel.addEventListener("change", () => {
+      atMode = modeSel.value;
+      if (atMode === "after_cue") {
+        selectedCueIds = selectedCueIds.filter((id) => earlierIds.some((e) => e.id === id));
+        if (selectedCueIds.length === 0 && earlierIds[0]) {
+          selectedCueIds = [earlierIds[0].id];
+        }
+      }
+      rebuildAtString();
+      this.render();
+    });
+    timingRow.appendChild(modeSel);
+
+    if (atMode === "time") {
+      const secInput = document.createElement("input");
+      secInput.className = "input";
+      secInput.type = "number";
+      secInput.step = "0.05";
+      secInput.min = "0";
+      secInput.value = String(atTimeSec);
+      secInput.disabled = readOnly;
+      secInput.style.width = "76px";
+      secInput.style.flexShrink = "0";
+      secInput.title = "Seconds after cast start";
+      secInput.addEventListener("input", () => {
+        atTimeSec = Math.max(0, parseFloat(secInput.value) || 0);
+        rebuildAtString();
+      });
+      timingRow.appendChild(secInput);
+    } else if (atMode === "after_cue") {
+      const offInput = document.createElement("input");
+      offInput.className = "input";
+      offInput.type = "number";
+      offInput.step = "0.05";
+      offInput.min = "0";
+      offInput.value = String(atOffsetSec);
+      offInput.disabled = readOnly;
+      offInput.style.width = "68px";
+      offInput.style.flexShrink = "0";
+      offInput.title = "Optional extra delay (sec) after each selected cue finishes";
+      offInput.placeholder = "+0s";
+      offInput.addEventListener("input", () => {
+        atOffsetSec = Math.max(0, parseFloat(offInput.value) || 0);
+        rebuildAtString();
+      });
+      timingRow.appendChild(offInput);
+    } else {
+      const offInput = document.createElement("input");
+      offInput.className = "input";
+      offInput.type = "number";
+      offInput.step = "0.05";
+      offInput.min = "0";
+      offInput.value = String(atOffsetSec);
+      offInput.disabled = readOnly;
+      offInput.style.width = "68px";
+      offInput.style.flexShrink = "0";
+      offInput.title = "Optional extra delay (sec)";
+      offInput.placeholder = "+0s";
+      offInput.addEventListener("input", () => {
+        atOffsetSec = Math.max(0, parseFloat(offInput.value) || 0);
+        rebuildAtString();
+      });
+      timingRow.appendChild(offInput);
+    }
+
+    timingWrap.appendChild(timingRow);
+
+    if (atMode === "after_cue") {
+      const multiBox = document.createElement("div");
+      multiBox.style.display = "flex";
+      multiBox.style.flexWrap = "wrap";
+      multiBox.style.gap = "6px";
+      multiBox.style.marginTop = "5px";
+
+      if (earlierIds.length === 0) {
+        const hint = document.createElement("span");
+        hint.style.fontSize = "11px";
+        hint.style.color = "var(--text-muted)";
+        hint.textContent = "Add a Cue ID to an earlier cue above to select it here.";
+        multiBox.appendChild(hint);
+      } else {
+        const selectedSet = new Set(selectedCueIds);
+        for (const e of earlierIds) {
+          const pill = document.createElement("label");
+          pill.style.display = "inline-flex";
+          pill.style.alignItems = "center";
+          pill.style.gap = "4px";
+          pill.style.padding = "2px 8px";
+          pill.style.borderRadius = "99px";
+          pill.style.fontSize = "12px";
+          pill.style.textTransform = "none";
+          pill.style.letterSpacing = "normal";
+          pill.style.color = "var(--text)";
+          pill.style.border = "1px solid var(--border)";
+          pill.style.background = selectedSet.has(e.id) ? "var(--surface-3)" : "var(--surface-2)";
+          pill.style.cursor = readOnly ? "default" : "pointer";
+          const cb = document.createElement("input");
+          cb.type = "checkbox";
+          cb.checked = selectedSet.has(e.id);
+          cb.disabled = readOnly;
+          cb.addEventListener("change", () => {
+            if (cb.checked) selectedSet.add(e.id);
+            else selectedSet.delete(e.id);
+            selectedCueIds = earlierIds.map((x) => x.id).filter((id) => selectedSet.has(id));
+            rebuildAtString();
+            this.render();
+          });
+          pill.append(cb, document.createTextNode(e.label));
+          multiBox.appendChild(pill);
+        }
+      }
+      timingWrap.appendChild(multiBox);
+    }
+
+    if (atMode === "after_cue" || cue.target === "impact" || cue.requireImpact === true) {
+      const reqWrap = document.createElement("label");
+      reqWrap.style.display = "inline-flex";
+      reqWrap.style.alignItems = "center";
+      reqWrap.style.gap = "6px";
+      reqWrap.style.marginTop = "4px";
+      reqWrap.style.fontSize = "12px";
+      reqWrap.style.textTransform = "none";
+      reqWrap.style.letterSpacing = "normal";
+      reqWrap.style.color = "var(--text)";
+      reqWrap.style.cursor = "pointer";
+      reqWrap.title = "Cancel/skip this cue if the tracked projectile times out without an actual impact";
+      const reqCb = document.createElement("input");
+      reqCb.type = "checkbox";
+      reqCb.checked = cue.requireImpact === true;
+      reqCb.disabled = readOnly;
+      reqCb.addEventListener("change", () => {
+        if (reqCb.checked) cue.requireImpact = true;
+        else delete cue.requireImpact;
+        this.onDirty();
+      });
+      reqWrap.append(reqCb, document.createTextNode("Cancel if no impact"));
+      timingWrap.appendChild(reqWrap);
+    }
+
+    grid.appendChild(timingWrap);
+
+    const cueIdField = makeTextField("Cue ID (Optional)", cue.id || "", (v) => {
       if (v.trim() === "") delete cue.id;
       else cue.id = v.trim();
       this.onDirty();
-    }));
+    });
+    const cueIdInput = cueIdField.querySelector("input");
+    if (cueIdInput) {
+      cueIdInput.addEventListener("blur", () => this.render());
+    }
+    grid.appendChild(cueIdField);
 
     // Asset dropdown tailored to cue.type!
     const t = cue.type;
@@ -800,11 +1317,47 @@ export class SpellsTab {
         cue.asset = v;
         this.onDirty();
       }));
-    } else if (t === "anim" || t === "weaponAnim" || t === "targetAnim") {
-      grid.appendChild(this.makeAssetField("Montage Asset (Detected)", cue.asset || "", () => this.catalogStore.getMontageOptions(), (v) => {
+    } else if (t === "custom_spell") {
+      const fieldEl = this.makeAssetField("Custom Spell", cue.asset || "", () => this.getCustomSpellOptions(), (v) => {
         cue.asset = v;
         this.onDirty();
+        this.render();
+      });
+      const cueErrs = spellErrors.filter((e) => e.field === `cues[${cIdx}].asset`);
+      if (cueErrs.length) {
+        fieldEl.classList.add("field-invalid");
+        const errEl = document.createElement("div");
+        errEl.className = "field-error-msg";
+        errEl.textContent = cueErrs.map((e) => e.message).join(" ");
+        fieldEl.appendChild(errEl);
+      }
+      grid.appendChild(fieldEl);
+    } else if (t === "anim" || t === "weaponAnim" || t === "targetAnim") {
+      grid.appendChild(this.makeAssetField("Montage Asset (Detected)", cue.asset || "", () => this.catalogStore.getMontageOptions(), (v) => {
+        if (!v || v.trim() === "") delete cue.asset;
+        else cue.asset = v;
+        this.onDirty();
       }));
+      if (t === "anim") {
+        const updateDir = (key, val) => {
+          if (!cue.directional) cue.directional = {};
+          if (!val || val.trim() === "") delete cue.directional[key];
+          else cue.directional[key] = val.trim();
+          const hasAny = ["forward", "back", "right", "left"].some((d) => cue.directional[d]);
+          if (!hasAny) delete cue.directional;
+          this.onDirty();
+        };
+        const dir = cue.directional || {};
+        grid.appendChild(this.makeAssetField("Directional Forward", dir.forward || "", () => this.catalogStore.getMontageOptions(), (v) => updateDir("forward", v)));
+        grid.appendChild(this.makeAssetField("Directional Back", dir.back || "", () => this.catalogStore.getMontageOptions(), (v) => updateDir("back", v)));
+        grid.appendChild(this.makeAssetField("Directional Right", dir.right || "", () => this.catalogStore.getMontageOptions(), (v) => updateDir("right", v)));
+        grid.appendChild(this.makeAssetField("Directional Left", dir.left || "", () => this.catalogStore.getMontageOptions(), (v) => updateDir("left", v)));
+        grid.appendChild(makeSelectField("Directional Default", dir.default || "back", ["back", "forward", "right", "left"], (v) => {
+          if (!cue.directional) return;
+          cue.directional.default = v;
+          this.onDirty();
+        }));
+      }
     } else if (t === "actor" || t === "decal" || t === "shake") {
       grid.appendChild(makeTextField("Asset Path / Name", cue.asset || "", (v) => {
         cue.asset = v;
@@ -813,9 +1366,9 @@ export class SpellsTab {
     }
 
     // Spatial target
-    if (t !== "anim" && t !== "weaponAnim") {
-      grid.appendChild(makeTextField("Target (player, impact, lock…)", cue.target || "", (v) => {
-        if (v.trim() === "") delete cue.target;
+    if (t !== "anim" && t !== "weaponAnim" && t !== "stamina") {
+      grid.appendChild(makeSpatialTargetField(cue, def, (v) => {
+        if (!v || v.trim() === "") delete cue.target;
         else cue.target = v.trim();
         this.onDirty();
       }));
@@ -846,22 +1399,52 @@ export class SpellsTab {
       }));
     }
 
-    if (t === "spell") {
-      grid.appendChild(makeCheckboxField("Track Impact", cue.trackImpact === true, (checked) => {
-        cue.trackImpact = checked;
+    if (t === "stamina") {
+      grid.appendChild(makeNumberField("Stamina Cost", cue.cost ?? cue.staminaCost ?? 10, 0, 1, (v) => {
+        cue.cost = v;
+        delete cue.staminaCost;
         this.onDirty();
       }));
-      grid.appendChild(makeNumberField("Impact Timeout (sec)", cue.impactTimeout ?? 1.8, 0.1, 0.1, (v) => {
-        cue.impactTimeout = v;
+    } else {
+      grid.appendChild(makeNumberField("Stamina Cost (optional)", cue.staminaCost ?? "", 0, 1, (v) => {
+        if (v === null || v === 0) delete cue.staminaCost;
+        else cue.staminaCost = v;
         this.onDirty();
-      }));
+      }, true));
+    }
+
+    if (t === "spell" || t === "custom_spell") {
+      grid.appendChild(makeNumberField("Cast Speed (Rate)", cue.rate ?? 1.0, 0.1, 0.1, (v) => {
+        cue.rate = v;
+        this.onDirty();
+      }, false, 10));
+      grid.appendChild(makeNumberField("Staff Rate Mult (optional)", cue.staffRate ?? "", 0.1, 0.1, (v) => {
+        if (v === null) delete cue.staffRate;
+        else cue.staffRate = v;
+        this.onDirty();
+      }, true, 10));
+      grid.appendChild(makeNumberField("Wand Rate Mult (optional)", cue.wandRate ?? "", 0.1, 0.1, (v) => {
+        if (v === null) delete cue.wandRate;
+        else cue.wandRate = v;
+        this.onDirty();
+      }, true, 10));
     }
 
     if (t === "anim" || t === "weaponAnim" || t === "targetAnim") {
       grid.appendChild(makeNumberField("Playback Rate", cue.rate ?? 1.0, 0.1, 0.1, (v) => {
         cue.rate = v;
         this.onDirty();
-      }));
+      }, false, 10));
+      grid.appendChild(makeNumberField("Staff Rate Mult (optional)", cue.staffRate ?? "", 0.1, 0.1, (v) => {
+        if (v === null) delete cue.staffRate;
+        else cue.staffRate = v;
+        this.onDirty();
+      }, true, 10));
+      grid.appendChild(makeNumberField("Wand Rate Mult (optional)", cue.wandRate ?? "", 0.1, 0.1, (v) => {
+        if (v === null) delete cue.wandRate;
+        else cue.wandRate = v;
+        this.onDirty();
+      }, true, 10));
       grid.appendChild(makeSelectField("Anim Slot", cue.slot || "auto", ANIM_SLOTS, (v) => {
         cue.slot = v;
         this.onDirty();
@@ -925,6 +1508,71 @@ export class SpellsTab {
     }
 
     card.appendChild(grid);
+
+    if (t === "spell") {
+      const impactBox = document.createElement("div");
+      impactBox.className = "cue-impact-box";
+
+      const impactRow = document.createElement("div");
+      impactRow.className = "cue-impact-row";
+
+      const chkLabel = document.createElement("label");
+      chkLabel.className = "cue-impact-toggle";
+      const chk = document.createElement("input");
+      chk.type = "checkbox";
+      chk.checked = cue.trackImpact === true;
+      const chkText = document.createElement("span");
+      chkText.textContent = "Track Projectile Impact";
+      chkLabel.append(chk, chkText);
+
+      const timeoutWrap = document.createElement("div");
+      timeoutWrap.className = "cue-impact-timeout";
+      const timeoutLbl = document.createElement("label");
+      timeoutLbl.textContent = "Impact Timeout (sec)";
+      timeoutLbl.title = "Max time to wait for projectile collision before falling back to aim/last known location.";
+      const timeoutInp = document.createElement("input");
+      timeoutInp.type = "number";
+      timeoutInp.className = "input";
+      timeoutInp.min = "0.1";
+      timeoutInp.step = "0.1";
+      timeoutInp.value = cue.impactTimeout ?? 1.8;
+      timeoutInp.addEventListener("input", () => {
+        const n = Number(timeoutInp.value);
+        if (!Number.isNaN(n)) {
+          cue.impactTimeout = n;
+          this.onDirty();
+        }
+      });
+      timeoutWrap.append(timeoutLbl, timeoutInp);
+
+      const syncTimeoutState = () => {
+        timeoutWrap.classList.toggle("is-dimmed", !chk.checked);
+      };
+      syncTimeoutState();
+
+      chk.addEventListener("change", () => {
+        cue.trackImpact = chk.checked;
+        syncTimeoutState();
+        this.onDirty();
+      });
+
+      impactRow.append(chkLabel, timeoutWrap);
+
+      const cueIdHint = cue.id ? escapeHtml(cue.id) : "proj";
+      const impactHelp = document.createElement("details");
+      impactHelp.className = "cue-impact-help";
+      impactHelp.innerHTML =
+        `<summary>What does Track Impact do?</summary>` +
+        `<div class="cue-impact-help-body">` +
+        `Follows this spell's projectile until it hits (or times out), recording the impact spot &amp; struck enemy for later cues. ` +
+        `Set a later cue's <strong>At</strong> to <code>&gt;${cueIdHint}</code> to fire on impact, and <strong>Target</strong> to <code>impact</code> ` +
+        `on <code>hit</code>, <code>vfx</code>, <code>sfx</code>, <code>targetAnim</code>, <code>decal</code>, <code>actor</code>, <code>shake</code>, or <code>chainstrike</code> cues ` +
+        `(<code>targetAnim</code> plays on the hit enemy). <em>Auto-enabled if a later cue already uses <code>&gt;id</code> or <code>target: impact</code>.</em>` +
+        `</div>`;
+
+      impactBox.append(impactRow, impactHelp);
+      card.appendChild(impactBox);
+    }
     return card;
   }
 
@@ -948,8 +1596,12 @@ function createDefaultCue(type) {
       return { type: "vfx", at: "@0.00", asset: "lightning", target: "impact", scale: 1.0, duration: 0.8 };
     case "sfx":
       return { type: "sfx", at: "@0.00", asset: "lightning", target: "player", volume: 1.0, pitch: 1.0 };
+    case "stamina":
+      return { type: "stamina", at: "@0.00", cost: 10 };
     case "spell":
       return { type: "spell", id: "proj", at: "@0.00", asset: "DA_Spell_Primary_Air_01", trackImpact: true, impactTimeout: 1.8 };
+    case "custom_spell":
+      return { type: "custom_spell", at: "@0.00", asset: "" };
     case "hit":
       return { type: "hit", at: "@0.10", target: "impact", radius: 350, damage: [65, 125], class: "Magical", force: 260 };
     case "chainstrike":
@@ -957,7 +1609,7 @@ function createDefaultCue(type) {
     case "anim":
     case "weaponAnim":
     case "targetAnim":
-      return { type, at: "@0.00", asset: "AM_Spell_Primary_Air_01", rate: 1.2, slot: "FullBody" };
+      return { type, at: "@0.00", asset: "AM_Spell_Primary_Air_01", rate: 1.0, slot: "FullBody" };
     default:
       return { type, at: "@0.00", asset: "" };
   }
@@ -1011,7 +1663,7 @@ function makeTextField(label, value, onChange) {
   return f;
 }
 
-function makeNumberField(label, value, min, step, onChange, allowBlank = false) {
+function makeNumberField(label, value, min, step, onChange, allowBlank = false, max = undefined) {
   const f = document.createElement("div");
   f.className = "field";
   f.innerHTML = `<label>${escapeHtml(label)}</label>`;
@@ -1020,16 +1672,148 @@ function makeNumberField(label, value, min, step, onChange, allowBlank = false) 
   inp.className = "input";
   inp.value = value === "" || value === undefined || value === null ? "" : String(value);
   if (min !== undefined) inp.min = String(min);
+  if (max !== undefined) inp.max = String(max);
   if (step !== undefined) inp.step = String(step);
   inp.addEventListener("input", () => {
     if (allowBlank && inp.value.trim() === "") {
       onChange(null);
       return;
     }
-    const n = parseFloat(inp.value);
-    if (!Number.isNaN(n)) onChange(n);
+    let n = parseFloat(inp.value);
+    if (!Number.isNaN(n)) {
+      if (min !== undefined && n < min) n = min;
+      if (max !== undefined && n > max) n = max;
+      onChange(n);
+    }
   });
   f.appendChild(inp);
+  return f;
+}
+
+function makeSpatialTargetField(cue, def, onChange) {
+  const f = document.createElement("div");
+  f.className = "field";
+  f.innerHTML = `<label>Target</label>`;
+
+  const parsed = validateCueTarget(cue.target);
+
+  const sel = document.createElement("select");
+  sel.className = "select";
+
+  if (parsed.mode === "__invalid__") {
+    const invOpt = document.createElement("option");
+    invOpt.value = "__invalid__";
+    invOpt.textContent = `⚠ Invalid: "${parsed.param}"`;
+    invOpt.selected = true;
+    sel.appendChild(invOpt);
+  }
+
+  SPATIAL_TARGET_OPTIONS.forEach((o) => {
+    const opt = document.createElement("option");
+    opt.value = o.value;
+    opt.textContent = o.label;
+    if (o.value === parsed.mode) opt.selected = true;
+    sel.appendChild(opt);
+  });
+
+  const paramWrap = document.createElement("div");
+  paramWrap.className = "target-param-wrap";
+
+  const errEl = document.createElement("div");
+  errEl.className = "field-error";
+
+  const actorCueIds = (Array.isArray(def?.cues) ? def.cues : [])
+    .filter((c) => c && c.type === "actor" && typeof c.id === "string" && c.id.trim() !== "")
+    .map((c) => c.id.trim());
+
+  function updateValidationUI(val) {
+    const check = validateCueTarget(val);
+    sel.classList.toggle("select-invalid", !check.valid && check.mode === "__invalid__");
+    const paramInput = paramWrap.querySelector("input, select");
+    if (paramInput) {
+      paramInput.classList.toggle("input-invalid", !check.valid);
+    }
+    errEl.textContent = check.valid ? "" : (check.error || "Invalid target.");
+    errEl.style.display = check.valid ? "none" : "block";
+  }
+
+  function renderParamControl(mode, initialParam) {
+    paramWrap.innerHTML = "";
+    if (mode === "forward:") {
+      const inp = document.createElement("input");
+      inp.type = "number";
+      inp.className = "input";
+      inp.step = "25";
+      inp.placeholder = "Distance in cm (e.g. 250)";
+      inp.value = initialParam !== "" ? initialParam : "250";
+      inp.addEventListener("input", () => {
+        const raw = inp.value.trim();
+        const combined = `forward:${raw}`;
+        onChange(combined);
+        updateValidationUI(combined);
+      });
+      paramWrap.appendChild(inp);
+      paramWrap.style.display = "block";
+    } else if (mode === "actor:") {
+      const inp = document.createElement("input");
+      inp.type = "text";
+      inp.className = "input";
+      inp.placeholder = actorCueIds.length ? `Actor cue ID (e.g. ${actorCueIds[0]})` : "Actor cue ID (e.g. orb1)";
+      inp.value = initialParam || actorCueIds[0] || "";
+      if (actorCueIds.length) {
+        const listId = `actor-ids-${Math.random().toString(36).slice(2, 8)}`;
+        const dl = document.createElement("datalist");
+        dl.id = listId;
+        actorCueIds.forEach((aid) => {
+          const opt = document.createElement("option");
+          opt.value = aid;
+          dl.appendChild(opt);
+        });
+        inp.setAttribute("list", listId);
+        paramWrap.appendChild(dl);
+      }
+      inp.addEventListener("input", () => {
+        const raw = inp.value.trim();
+        const combined = `actor:${raw}`;
+        onChange(combined);
+        updateValidationUI(combined);
+      });
+      paramWrap.appendChild(inp);
+      paramWrap.style.display = "block";
+    } else {
+      paramWrap.style.display = "none";
+    }
+  }
+
+  sel.addEventListener("change", () => {
+    const mode = sel.value;
+    if (mode === "__invalid__") return;
+    // Remove temporary invalid option once user picks a valid mode
+    const invOpt = sel.querySelector('option[value="__invalid__"]');
+    if (invOpt) invOpt.remove();
+
+    if (mode === "forward:") {
+      const dist = parsed.mode === "forward:" && parsed.param ? parsed.param : "250";
+      renderParamControl("forward:", dist);
+      const val = `forward:${dist}`;
+      onChange(val);
+      updateValidationUI(val);
+    } else if (mode === "actor:") {
+      const aid = parsed.mode === "actor:" && parsed.param ? parsed.param : (actorCueIds[0] || "");
+      renderParamControl("actor:", aid);
+      const val = `actor:${aid}`;
+      onChange(val);
+      updateValidationUI(val);
+    } else {
+      renderParamControl(mode, "");
+      onChange(mode);
+      updateValidationUI(mode);
+    }
+  });
+
+  renderParamControl(parsed.mode, parsed.param);
+  f.append(sel, paramWrap, errEl);
+  updateValidationUI(cue.target);
   return f;
 }
 
@@ -1055,13 +1839,13 @@ function makeCheckboxField(label, checked, onChange) {
   const f = document.createElement("div");
   f.className = "field";
   f.innerHTML = `<label>&nbsp;</label>`;
-  const wrap = document.createElement("div");
+  const wrap = document.createElement("label");
   wrap.className = "field-inline";
   const chk = document.createElement("input");
   chk.type = "checkbox";
   chk.checked = checked;
   chk.addEventListener("change", () => onChange(chk.checked));
-  const lbl = document.createElement("label");
+  const lbl = document.createElement("span");
   lbl.textContent = label;
   wrap.append(chk, lbl);
   f.appendChild(wrap);

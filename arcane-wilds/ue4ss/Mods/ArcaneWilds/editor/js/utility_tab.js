@@ -1,0 +1,279 @@
+// Arcane Wilds Studio - Utility Spells Configurator Tab
+// Lists every detected UtilitySpellData (USD_*) with clean human-readable names, sorted with
+// featured/known utilities first, per-spell animation speed multipliers (0.1x - 10.0x, 0/blank = inherit global),
+// and a global default speed saved to user_utility_speeds.json (hot-reloaded automatically).
+
+const FEATURED_ORDER = [
+  "USD_Rocksplosion",
+  "USD_AxtralProjection",
+  "USD_Splinter",
+];
+
+const KNOWN_UTILITY_NAMES = {
+  USD_AccessPersonalChest: "Access Personal Chest",
+  USD_AxtralProjection: "Axtral Projection",
+  USD_BonesToPeaches: "Bones to Peaches",
+  USD_CabbageRain: "Cabbage Rain",
+  USD_Confuse: "Confuse",
+  USD_CorruptionArrows: "Corruption Arrows",
+  USD_DetectAnimaVents: "Detect Anima Vents",
+  USD_DetectOre: "Detect Ore (Stone Spirits)",
+  USD_DetectOreAlt: "Detect Ore Alt (Radar)",
+  USD_DivineRock: "Divine Rock",
+  USD_EnchantChefsTools: "Enchant Chef's Tools",
+  USD_EnchantWeapon_Air: "Enchant Weapon: Air",
+  USD_EnchantWeapon_Earth: "Enchant Weapon: Earth",
+  USD_EnchantWeapon_Fire: "Enchant Weapon: Fire",
+  USD_EnchantWeapon_Water: "Enchant Weapon: Water",
+  USD_Enfeeble: "Enfeeble",
+  USD_EyeOfOculus: "Eye of Oculus",
+  USD_Farming_Compost: "Compost",
+  USD_Farming_RapidGrowth: "Rapid Growth (Farming)",
+  USD_FerociousFurnace: "Ferocious Furnace",
+  USD_FireSpirit: "Fire Spirit",
+  USD_FishCyclone: "Fish Cyclone",
+  USD_FishingFrenzy: "Fishing Frenzy",
+  USD_Harvest: "Harvest",
+  USD_HomeTeleport: "Home Teleport",
+  USD_Humidify: "Humidify",
+  USD_InfernalRod: "Infernal Rod",
+  USD_InternalAlchemy: "Internal Alchemy",
+  USD_MagicFocus: "Magic Focus",
+  USD_MagicalMending: "Magical Mending",
+  USD_PhaseDash: "Phase Dash",
+  USD_PileEmUp: "Pile 'Em Up",
+  USD_RapidGrowth: "Rapid Growth",
+  USD_Recall: "Recall",
+  USD_Rocksplosion: "Rocksplosion",
+  USD_RunesToRuneEssence: "Runes to Rune Essence",
+  USD_ShadowVeil: "Shadow Veil",
+  USD_SnareTrap: "Snare Trap",
+  USD_SpeedupStation: "Speedup Station",
+  USD_Splinter: "Splinter",
+  USD_SummonShelter: "Summon Shelter",
+  USD_Surge: "Surge",
+  USD_TempestShield: "Tempest Shield",
+  USD_Treequipment: "Treequipment",
+  USD_Vengeance: "Vengeance",
+  USD_WeaponBarbs: "Weapon Barbs",
+  USD_WeaponPoison: "Weapon Poison",
+  USD_Whetstone: "Whetstone",
+  USD_Windstep: "Windstep",
+};
+
+const KNOWN_LOOKUP_LOWER = new Map(
+  Object.entries(KNOWN_UTILITY_NAMES).map(([k, v]) => [k.toLowerCase(), { shortName: k, name: v }])
+);
+
+function clampSpeed(v) {
+  const n = parseFloat(v);
+  if (Number.isNaN(n)) return null;
+  if (n <= 0) return 0;
+  return Math.max(0.1, Math.min(10.0, n));
+}
+
+function formatReadableName(shortName) {
+  const known = KNOWN_LOOKUP_LOWER.get(String(shortName || "").toLowerCase());
+  if (known) return known.name;
+  return String(shortName || "")
+    .replace(/^USD_/i, "")
+    .replace(/_/g, " ")
+    .replace(/([a-z])([A-Z])/g, "$1 $2")
+    .trim();
+}
+
+export class UtilityTab {
+  constructor({ listEl, searchEl, globalSpeedEl, badgeEl, catalogStore, getState, onDirty }) {
+    this.listEl = listEl;
+    this.searchEl = searchEl;
+    this.globalSpeedEl = globalSpeedEl;
+    this.badgeEl = badgeEl;
+    this.catalogStore = catalogStore;
+    this.getState = getState;
+    this.onDirty = onDirty;
+    this.filterText = "";
+
+    this.searchEl?.addEventListener("input", () => {
+      this.filterText = (this.searchEl.value || "").trim().toLowerCase();
+      this.render();
+    });
+
+    this.globalSpeedEl?.addEventListener("input", () => {
+      const st = this.getState();
+      const clamped = clampSpeed(this.globalSpeedEl.value);
+      if (clamped !== null && clamped > 0) {
+        st.globalSpeed = clamped;
+        this.onDirty();
+        this.updateBadge();
+      }
+    });
+  }
+
+  getAllUtilitySpells() {
+    const map = new Map();
+    const detected = this.catalogStore?.catalog?.spells || [];
+    for (const sp of detected) {
+      const sn = String(sp?.shortName || "");
+      const cat = String(sp?.category || "").toLowerCase();
+      if (cat === "utility" || sn.startsWith("USD_")) {
+        const key = sn.toLowerCase();
+        map.set(key, {
+          shortName: sn,
+          name: formatReadableName(sn),
+          montage: sp.montage || "",
+          detected: true,
+          known: KNOWN_LOOKUP_LOWER.has(key),
+        });
+      }
+    }
+    for (const [sn, name] of Object.entries(KNOWN_UTILITY_NAMES)) {
+      const key = sn.toLowerCase();
+      if (!map.has(key)) {
+        map.set(key, { shortName: sn, name, montage: "", detected: false, known: true });
+      }
+    }
+    const st = this.getState();
+    for (const sn of Object.keys(st.speeds || {})) {
+      const key = sn.toLowerCase();
+      if (!map.has(key)) {
+        map.set(key, { shortName: sn, name: formatReadableName(sn), montage: "", detected: false, known: KNOWN_LOOKUP_LOWER.has(key) });
+      }
+    }
+
+    const speeds = st.speeds || {};
+    const rankOf = (item) => {
+      const fIdx = FEATURED_ORDER.findIndex((f) => f.toLowerCase() === item.shortName.toLowerCase());
+      if (fIdx >= 0) return [0, fIdx];
+      const hasOverride = Number(speeds[item.shortName]) > 0;
+      if (hasOverride) return [1, 0];
+      if (item.known) return [2, 0];
+      return [3, 0];
+    };
+
+    return Array.from(map.values()).sort((a, b) => {
+      const [ga, fa] = rankOf(a);
+      const [gb, fb] = rankOf(b);
+      if (ga !== gb) return ga - gb;
+      if (fa !== fb) return fa - fb;
+      return a.name.localeCompare(b.name);
+    });
+  }
+
+  updateBadge() {
+    if (!this.badgeEl) return;
+    const st = this.getState();
+    const count = Object.values(st.speeds || {}).filter((v) => Number(v) > 0).length;
+    this.badgeEl.textContent = String(count);
+  }
+
+  render() {
+    const st = this.getState();
+    st.speeds = st.speeds || {};
+    if (this.globalSpeedEl && document.activeElement !== this.globalSpeedEl) {
+      this.globalSpeedEl.value = String(st.globalSpeed ?? 1.0);
+    }
+    this.updateBadge();
+
+    const spells = this.getAllUtilitySpells().filter((sp) => {
+      if (!this.filterText) return true;
+      return sp.name.toLowerCase().includes(this.filterText) || sp.shortName.toLowerCase().includes(this.filterText);
+    });
+
+    this.listEl.innerHTML = "";
+    if (!spells.length) {
+      const empty = document.createElement("div");
+      empty.className = "empty-state";
+      empty.textContent = "No utility spells match your filter.";
+      this.listEl.appendChild(empty);
+      return;
+    }
+
+    for (const sp of spells) {
+      const row = document.createElement("div");
+      row.className = "combo-card";
+      row.style.display = "flex";
+      row.style.alignItems = "center";
+      row.style.justifyContent = "space-between";
+      row.style.padding = "10px 14px";
+      row.style.gap = "12px";
+
+      const info = document.createElement("div");
+      info.style.display = "flex";
+      info.style.flexDirection = "column";
+      info.style.gap = "2px";
+
+      const title = document.createElement("div");
+      title.style.fontWeight = "600";
+      title.textContent = `${sp.name} `;
+      const code = document.createElement("code");
+      code.style.opacity = "0.65";
+      code.style.fontSize = "11px";
+      code.textContent = sp.shortName;
+      title.appendChild(code);
+      info.appendChild(title);
+
+      if (sp.montage) {
+        const sub = document.createElement("div");
+        sub.style.fontSize = "11px";
+        sub.style.opacity = "0.65";
+        sub.textContent = `Montage: ${sp.montage}`;
+        info.appendChild(sub);
+      }
+
+      const controls = document.createElement("div");
+      controls.style.display = "flex";
+      controls.style.alignItems = "center";
+      controls.style.gap = "8px";
+
+      const lbl = document.createElement("span");
+      lbl.style.fontSize = "12px";
+      lbl.style.opacity = "0.8";
+      lbl.textContent = "Anim Speed (0 = global):";
+
+      const inp = document.createElement("input");
+      inp.type = "number";
+      inp.className = "input";
+      inp.min = "0";
+      inp.max = "10";
+      inp.step = "0.1";
+      inp.placeholder = `${Number(st.globalSpeed ?? 1.0).toFixed(1)} (global)`;
+      inp.style.width = "125px";
+      const curVal = st.speeds[sp.shortName];
+      inp.value = (curVal !== undefined && Number(curVal) > 0) ? String(curVal) : "";
+
+      inp.addEventListener("input", () => {
+        const raw = inp.value.trim();
+        if (raw === "") {
+          delete st.speeds[sp.shortName];
+        } else {
+          const clamped = clampSpeed(raw);
+          if (clamped === 0) {
+            delete st.speeds[sp.shortName];
+          } else if (clamped !== null) {
+            st.speeds[sp.shortName] = clamped;
+          }
+        }
+        this.onDirty();
+        this.updateBadge();
+      });
+
+      const clearBtn = document.createElement("button");
+      clearBtn.className = "btn btn-ghost";
+      clearBtn.textContent = "Global";
+      clearBtn.title = "Inherit Global Utility Speed";
+      clearBtn.addEventListener("click", () => {
+        delete st.speeds[sp.shortName];
+        inp.value = "";
+        this.onDirty();
+        this.updateBadge();
+      });
+
+      controls.appendChild(lbl);
+      controls.appendChild(inp);
+      controls.appendChild(clearBtn);
+      row.appendChild(info);
+      row.appendChild(controls);
+      this.listEl.appendChild(row);
+    }
+  }
+}
