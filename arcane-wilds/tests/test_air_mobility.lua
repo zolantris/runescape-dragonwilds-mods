@@ -155,6 +155,13 @@ T.Suite("AirMobility - Forward Direction & Air Surge", function()
         T.AssertNear(dx, -1.0, 1e-5)
         T.AssertNear(dy, 0.0, 1e-5)
 
+        -- Regression: UE5 exposes K2_GetActorRotation() (not GetActorRotation()) on AActor
+        local pawnK2, pcK2 = MakePawnAndPC({ controlYaw = 90 })
+        pawnK2.K2_GetActorRotation = function() return { Pitch = 0, Yaw = 270, Roll = 0 } end
+        dx, dy = AirMobility.ResolveForwardVector(pcK2, pawnK2)
+        T.AssertNear(dx, 0.0, 1e-5)
+        T.AssertNear(dy, -1.0, 1e-5)
+
         local pawn3, pc3 = MakePawnAndPC({ controlYaw = 90 })
         dx, dy = AirMobility.ResolveForwardVector(pc3, pawn3)
         T.AssertNear(dx, 0.0, 1e-5)
@@ -639,5 +646,21 @@ T.Suite("AirMobility - Timeline Surge Cue", function()
         mc.bWantsToCrouch = true
         T.AssertFalse(AirMobility.TickHoldSurge(2.2, cfg, state, pc, pawn, false, false, triggerFn, stopFn))
         T.AssertFalse(mc.bWantsToCrouch)
+    end)
+
+    T.Test("SteerTowardsInput smoothly turns character yaw toward movement input without snapping", function()
+        Mock.Reset()
+        local pawn, pc = MakePawnAndPC({ actorYaw = 0 })
+        local lastRot = nil
+        pawn.K2_SetActorRotation = function(_, rot) lastRot = rot end
+        -- Active input pointing +Y (90 deg)
+        pawn.GetLastMovementInputVector = function() return { X = 0, Y = 1, Z = 0 } end
+
+        -- At 180 deg/s over dt=0.1s, yaw should turn +18 deg (from 0 -> 18), not snap to 90
+        local dx, dy = AirMobility.SteerTowardsInput(pawn, pc, 1.0, 0.0, 0.1, 180.0)
+        T.AssertNotNil(lastRot)
+        T.AssertNear(lastRot.Yaw, 18.0, 1e-4)
+        T.AssertNear(dx, math.cos(math.rad(18.0)), 1e-4)
+        T.AssertNear(dy, math.sin(math.rad(18.0)), 1e-4)
     end)
 end)

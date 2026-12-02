@@ -133,7 +133,7 @@ function Format-KvValue {
 function Save-KvConfigFileAtomically {
     param(
         [string]$TargetPath,
-        [hashtable]$Updates
+        [System.Collections.IDictionary]$Updates
     )
     $remaining = [ordered]@{}
     foreach ($k in $Updates.Keys) {

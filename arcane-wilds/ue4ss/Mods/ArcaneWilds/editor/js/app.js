@@ -842,6 +842,12 @@ const configTab = new ConfigTab({
   badgeEl: el.badgeConfigCount,
   modeBadgeEl: document.getElementById("config-mode-badge"),
   getState: () => state.modConfig,
+  getSpellNames: () => {
+    const names = new Set();
+    for (const k of Object.keys(state.userSpells?.spells || {})) names.add(k);
+    for (const k of Object.keys(state.defaultSpells?.spells || {})) names.add(k);
+    return Array.from(names).sort((a, b) => a.localeCompare(b));
+  },
   onDirty: () => {
     state.dirtyConfig = true;
   },

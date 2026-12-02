@@ -277,16 +277,6 @@
       "default": true
     },
     {
-      "key": "UtilitySpellSpeedMultiplier",
-      "type": "slider",
-      "label": "Utility Spell Animation Speed (Global)",
-      "description": "Fallback playback speed multiplier for utility spells (0.1x to 10.0x) when no per-spell override is set in Arcane Wilds Studio.",
-      "min": 0.1,
-      "max": 10.0,
-      "step": 0.1,
-      "default": 1.0
-    },
-    {
       "key": "KeepGroundSmashAnchored",
       "type": "toggle",
       "label": "Anchor 4th Air Spell Movement",
@@ -468,55 +458,15 @@
       "key": "EnableHoldAirSurge",
       "type": "toggle",
       "label": "Hold Dodge in Air for Continuous Surge",
-      "description": "Hold your Dodge/Evade key while airborne to continuously surge forward without losing height until you release, land, or run out of stamina.",
+      "description": "Hold your Dodge/Evade key while airborne to continuously cast the Hold Air Surge Spell until you release, land, or run out of stamina.",
       "default": true
-    },
-    {
-      "key": "AirSurgeHoldSpeed",
-      "type": "slider",
-      "label": "Hold Air Surge Speed (cm/s)",
-      "description": "Continuous forward speed while holding Air Surge in mid-air (preserves higher momentum).",
-      "min": 400,
-      "max": 6000,
-      "step": 100,
-      "default": 2200
     },
     {
       "key": "AirSurgeHoldSpell",
       "type": "text",
       "label": "Hold Air Surge Looping Spell",
-      "description": "Spell Studio spell looped while holding Air Surge for VFX, SFX, and air-dash animation (cleanly stopped on release).",
+      "description": "Spell Studio spell looped while holding Air Surge (configure speed, distance, gravity, stamina, VFX, SFX, and animation in Spell Studio).",
       "default": "AirSurgeDirectional"
-    },
-    {
-      "key": "AirSurgeHoldLoopIntervalSec",
-      "type": "slider",
-      "label": "Hold Surge Spell Loop Interval (s)",
-      "description": "How often (in seconds) Hold Air Surge re-triggers its looping VFX/SFX/animation spell.",
-      "min": 0.1,
-      "max": 2.0,
-      "step": 0.05,
-      "default": 0.3
-    },
-    {
-      "key": "AirSurgeHoldStaminaPerSec",
-      "type": "slider",
-      "label": "Hold Air Surge Stamina / Sec",
-      "description": "Stamina drained per second while holding Air Surge (0 = free).",
-      "min": 0,
-      "max": 100,
-      "step": 1,
-      "default": 18
-    },
-    {
-      "key": "AirSurgeHoldMinStamina",
-      "type": "slider",
-      "label": "Hold Air Surge Min Stamina Cutoff",
-      "description": "Minimum stamina required to sustain continuous Hold Air Surge.",
-      "min": 0,
-      "max": 50,
-      "step": 1,
-      "default": 5
     },
     {
       "key": "AirSurgeKey",
@@ -526,44 +476,14 @@
       "default": "AUTO"
     },
     {
-      "key": "AirSurgeSpeed",
-      "type": "slider",
-      "label": "Air Surge Speed",
-      "description": "Horizontal launch velocity (cm/s) applied when triggering Air Surge.",
-      "min": 400,
-      "max": 4000,
-      "step": 100,
-      "default": 1400
-    },
-    {
-      "key": "AirSurgeDuration",
-      "type": "slider",
-      "label": "Air Surge Hover Duration (s)",
-      "description": "Duration in seconds that gravity is suspended during Air Surge so you do not lose height.",
-      "min": 0.0,
-      "max": 1.5,
-      "step": 0.05,
-      "default": 0.25
-    },
-    {
       "key": "AirSurgeCooldown",
       "type": "slider",
       "label": "Air Surge Cooldown (s)",
-      "description": "Minimum time in seconds between consecutive Air Surges.",
+      "description": "Minimum time in seconds between consecutive tap Air Surges.",
       "min": 0.1,
       "max": 5.0,
       "step": 0.05,
       "default": 0.35
-    },
-    {
-      "key": "AirSurgeUpwardBoost",
-      "type": "slider",
-      "label": "Air Surge Upward Boost (Z)",
-      "description": "Optional vertical velocity (cm/s) added on Air Surge (0 = perfectly flat horizontal surge).",
-      "min": -200,
-      "max": 1000,
-      "step": 25,
-      "default": 0
     },
     {
       "type": "header",

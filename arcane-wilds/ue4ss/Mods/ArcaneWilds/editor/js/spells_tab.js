@@ -1417,11 +1417,7 @@ export class SpellsTab {
 
     if (t === "surge") {
       grid.appendChild(makeSelectField("Direction", cue.direction ?? "input", [
-        { value: "input", label: "Directional Input (WASD / Stick)" },
-        { value: "forward", label: "Forward" },
-        { value: "back", label: "Back" },
-        { value: "left", label: "Left" },
-        { value: "right", label: "Right" },
+        "input", "forward", "back", "left", "right",
       ], (v) => {
         cue.direction = v;
         this.onDirty();
@@ -1447,7 +1443,7 @@ export class SpellsTab {
         cue.gravityScale = v;
         this.onDirty();
       }, false, 5.0));
-      grid.appendChild(makeToggleField("Air Only", cue.airOnly === true, (v) => {
+      grid.appendChild(makeCheckboxField("Air Only", cue.airOnly === true, (v) => {
         cue.airOnly = v;
         this.onDirty();
       }));

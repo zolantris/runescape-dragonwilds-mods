@@ -931,6 +931,88 @@ T.Suite("equipment_runes coverage", function()
         _G.RegisterHook = origRegisterHook
         if not ok then error(err, 0) end
     end)
+
+    T.Test("Regression: TriggerSpellEntryForPlayer attaches SpellCastingEquipment so weapon/magic/perk scaling applies", function()
+        Mock.Reset()
+        WithUserdataMocks(function()
+            local staffData = MakeUObj("HeldEquipmentData /Game/ITEM_Staff_Master.ITEM_Staff_Master", { AmmoType = 5 })
+            local staffEquip = MakeUObj("Equipment /Game/EQ_Staff_Master.EQ_Staff_Master", { ItemData = staffData })
+            local wandData = MakeUObj("HeldEquipmentData /Game/ITEM_Wand_Ancestral.ITEM_Wand_Ancestral", { AmmoType = 5 })
+            local wandEquip = MakeUObj("Equipment /Game/EQ_Wand_Ancestral.EQ_Wand_Ancestral", { ItemData = wandData })
+            local shieldEquip = MakeUObj("Equipment /Game/EQ_Shield.EQ_Shield", {})
+
+            local rightSlot, leftSlot = staffEquip, nil
+            local loadout = MakeUObj("LoadoutComponent /Game/L.L", {
+                GetEquipmentFromSlot = function(_, slot)
+                    if slot == 7 then return rightSlot end
+                    if slot == 8 then return leftSlot end
+                    return nil
+                end
+            })
+            local pc = MakeUObj("DominionPlayerController /Game/PC.PC", {
+                GetLoadout = function() return loadout end
+            })
+            local spellActor = MakeUObj("DominionSpellActor /Game/SpellActor.SpellActor", {
+                SpellCastingEquipment = nil
+            })
+            local combatMagic = MakeUObj("PlayerCombatMagicComponent /Game/CM.CM", {
+                CurrentSpellActor = nil
+            })
+            local pawn = MakeUObj("DominionPlayerCharacter /Game/Pawn.Pawn", {
+                Controller = pc,
+                PlayerCombatMagicComponent = combatMagic
+            })
+
+            -- Prefers right-hand staff
+            T.AssertEq(EquipmentRunes.GetEquippedMagicWeaponObject(pawn, loadout), staffEquip)
+
+            -- Prefers left-hand wand when right hand is non-magic
+            rightSlot, leftSlot = shieldEquip, wandEquip
+            T.AssertEq(EquipmentRunes.GetEquippedMagicWeaponObject(pawn, loadout), wandEquip)
+
+            -- Falls back to right hand if neither matches magic keywords
+            rightSlot, leftSlot = shieldEquip, nil
+            T.AssertEq(EquipmentRunes.GetEquippedMagicWeaponObject(pawn, loadout), shieldEquip)
+
+            -- Restore right-hand staff and verify TriggerSpellEntryForPlayer attaches SpellCastingEquipment
+            rightSlot, leftSlot = staffEquip, nil
+            local bpLib = MakeUObj("DominionRuntimeBlueprintLibrary /Script/Dominion.Default__DominionRuntimeBlueprintLibrary", {
+                TriggerModularAbilityForPlayer = function()
+                    combatMagic.CurrentSpellActor = spellActor
+                end
+            })
+            Mock.RegisterPath("/Script/Dominion.Default__DominionRuntimeBlueprintLibrary", bpLib)
+
+            local spellObj = MakeUObj("DominionSpellData /Game/DA_Spell_Primary_Fire_01.DA_Spell_Primary_Fire_01", {})
+            local state = MakeState()
+            local logs = {}
+            local okCast = CombatEngine.TriggerSpellEntryForPlayer(
+                { ConsumeRunesOnSwappedCasts = false },
+                state,
+                pawn,
+                { shortName = "DA_Spell_Primary_Fire_01", spellObj = spellObj },
+                function(m) table.insert(logs, m) end,
+                combatMagic
+            )
+            T.AssertTrue(okCast)
+            T.AssertEq(spellActor.SpellCastingEquipment, staffEquip)
+
+            -- Calling AttachSpellCastingEquipment again preserves already-set equipment
+            local okAgain, reason = CombatEngine.AttachSpellCastingEquipment(pawn, combatMagic)
+            T.AssertFalse(okAgain)
+            T.AssertEq(reason, "already-set")
+
+            -- Edge cases: invalid args / no spell actor
+            local okNil, rNil = CombatEngine.AttachSpellCastingEquipment(nil, combatMagic)
+            T.AssertFalse(okNil)
+            T.AssertEq(rNil, "invalid-args")
+
+            combatMagic.CurrentSpellActor = nil
+            local okNoActor, rNoActor = CombatEngine.AttachSpellCastingEquipment(pawn, combatMagic)
+            T.AssertFalse(okNoActor)
+            T.AssertEq(rNoActor, "no-spell-actor")
+        end)
+    end)
 end)
 
 -- ============================================================================

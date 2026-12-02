@@ -177,7 +177,15 @@ function AirMobility.ResolveForwardVector(pc, pawn)
         end
     end
     local yawDeg = nil
-    if IsValidUObject(pawn) and HasUFunc(pawn, "GetActorRotation") then
+    if IsValidUObject(pawn) and HasUFunc(pawn, "K2_GetActorRotation") then
+        pcall(function()
+            local rot = pawn:K2_GetActorRotation()
+            if rot and rot.Yaw ~= nil then
+                yawDeg = tonumber(rot.Yaw)
+            end
+        end)
+    end
+    if yawDeg == nil and IsValidUObject(pawn) and HasUFunc(pawn, "GetActorRotation") then
         pcall(function()
             local rot = pawn:GetActorRotation()
             if rot and rot.Yaw ~= nil then
@@ -425,7 +433,7 @@ function AirMobility.ExecuteSurgeCue(now, params, state, pc, pawn, debugLogFn)
     local dirSpec = tostring(params.direction or "input"):lower()
     local resolvedCard = dirSpec
     if dirSpec == "input" or dirSpec == "directional" then
-        resolvedCard = DirectionResolver.Resolve(pawn, pc, "forward")
+        resolvedCard = DirectionResolver.ResolvePlayerDirection(pawn, pc, "forward")
     end
     local dirX, dirY = RotateHorizontalByCard(fx, fy, resolvedCard)
 
@@ -534,6 +542,29 @@ local function SuppressCrouch(pawn)
     end
 end
 
+-- Smoothly steer the character's facing yaw toward active WASD / controller stick input
+-- at turnRateDegPerSec, returning the updated horizontal unit vector (dirX, dirY).
+function AirMobility.SteerTowardsInput(pawn, pc, curDirX, curDirY, dt, turnRateDegPerSec)
+    local inX, inY = DirectionResolver.GetPlayerMovementInput(pawn, pc)
+    if not inX or not inY or (inX * inX + inY * inY) <= 1e-4 then
+        return curDirX, curDirY
+    end
+    local curYaw = math.deg(math.atan(curDirY, curDirX))
+    local targetYaw = math.deg(math.atan(inY, inX))
+    local diff = ((targetYaw - curYaw + 180.0) % 360.0) - 180.0
+    local maxStep = math.max(1.0, tonumber(turnRateDegPerSec) or 180.0) * Clamp(dt or 0.025, 0.0, 0.2)
+    local step = Clamp(diff, -maxStep, maxStep)
+    local newYaw = curYaw + step
+
+    if IsValidUObject(pawn) and HasUFunc(pawn, "K2_SetActorRotation") then
+        pcall(function()
+            pawn:K2_SetActorRotation({ Pitch = 0.0, Yaw = newYaw, Roll = 0.0 }, false)
+        end)
+    end
+    local rad = math.rad(newYaw)
+    return math.cos(rad), math.sin(rad)
+end
+
 -- Continuous hold-to-surge while airborne: sustains forward momentum + zero gravity,
 -- drains stamina per second, and optionally loops AirSurgeHoldSpell (VFX/SFX/anim)
 -- every AirSurgeHoldLoopIntervalSec until the player releases, lands, or runs out of stamina.
@@ -594,10 +625,12 @@ function AirMobility.TickHoldSurge(now, config, state, pc, pawn, keyDown, airbor
         end
     end
 
+    local holdDt = state._LastHoldSurgeTick and Clamp(now - state._LastHoldSurgeTick, 0.0, 0.2) or 0.025
     local holdSpeed = Clamp(tonumber(config.AirSurgeHoldSpeed) or tonumber(config.AirSurgeSpeed) or 2200.0, 200.0, 6000.0)
     local effSpeed = math.min(6000.0, math.max(holdSpeed, ReadHorizontalSpeed(pawn)))
     local liftZ = Clamp(tonumber(config.AirSurgeUpwardBoost) or 0.0, -500.0, 1500.0)
-    local dirX, dirY = AirMobility.ResolveForwardVector(pc, pawn)
+    local rawDirX, rawDirY = AirMobility.ResolveForwardVector(pc, pawn)
+    local dirX, dirY = AirMobility.SteerTowardsInput(pawn, pc, rawDirX, rawDirY, holdDt, 180.0)
     local vel = { X = dirX * effSpeed, Y = dirY * effSpeed, Z = liftZ }
 
     if HasUFunc(pawn, "LaunchCharacter") then

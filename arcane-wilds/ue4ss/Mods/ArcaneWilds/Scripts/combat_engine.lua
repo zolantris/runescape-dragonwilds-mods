@@ -802,6 +802,36 @@ local function CanTriggerSpecialWithGuards(config, pawn, combatMagic, entry, deb
     return true
 end
 
+function CombatEngine.AttachSpellCastingEquipment(pawn, combatMagic, debugLogFn)
+    if not pawn or not pawn:IsValid() or not combatMagic or not combatMagic:IsValid() then
+        return false, "invalid-args"
+    end
+    local actor = nil
+    pcall(function() actor = combatMagic.CurrentSpellActor end)
+    if not actor or not actor:IsValid() then
+        return false, "no-spell-actor"
+    end
+    local existing = nil
+    pcall(function() existing = actor.SpellCastingEquipment end)
+    if existing and existing:IsValid() then
+        return false, "already-set"
+    end
+    local equipObj = EquipmentRunes.GetEquippedMagicWeaponObject(pawn)
+    if not equipObj or not equipObj:IsValid() then
+        return false, "no-equipment"
+    end
+    local ok = pcall(function()
+        actor.SpellCastingEquipment = equipObj
+    end)
+    if ok then
+        if debugLogFn then
+            debugLogFn("Attached SpellCastingEquipment to CurrentSpellActor: " .. SpellScanner.SafeGetName(equipObj))
+        end
+        return true, equipObj
+    end
+    return false, "assign-failed"
+end
+
 local function TryTriggerSpecialAbility(pawn, spellObj, debugLogFn)
     if not pawn or not pawn:IsValid() or not spellObj or not spellObj:IsValid() then
         return false
@@ -1155,6 +1185,7 @@ function CombatEngine.TriggerSpellEntryForPlayer(config, state, pawn, entry, deb
         end
         local okSpec = TryTriggerSpecialAbility(pawn, entry.spellObj, debugLogFn)
         if okSpec then
+            CombatEngine.AttachSpellCastingEquipment(pawn, combatMagic, debugLogFn)
             state.ModCastInFlightSpellObj = entry.spellObj
             state.ModCastInFlightStartedTime = now
             state.CastStartedWeaponName = state.LastKnownWeaponName
@@ -1195,6 +1226,7 @@ function CombatEngine.TriggerSpellEntryForPlayer(config, state, pawn, entry, deb
         end
         -- Already running on the serialized Game Thread via main.lua
         fireAbility()
+        CombatEngine.AttachSpellCastingEquipment(pawn, combatMagic, debugLogFn)
         state.ModCastInFlightSpellObj = entry.spellObj
         state.ModCastInFlightStartedTime = now
         state.CastStartedWeaponName = state.LastKnownWeaponName

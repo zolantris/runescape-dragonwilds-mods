@@ -910,7 +910,12 @@ local function TickAutoAttack(now, pc, pawn, combatMagic)
     if combatMagic and combatMagic:IsValid() then
         pcall(function()
             local actor = combatMagic.CurrentSpellActor
-            if actor and actor:IsValid() then isBusy = true end
+            if actor and actor:IsValid() then
+                isBusy = true
+                if State.ModCastInFlightSpellObj then
+                    CombatEngine.AttachSpellCastingEquipment(pawn, combatMagic, DebugLog)
+                end
+            end
         end)
     end
 

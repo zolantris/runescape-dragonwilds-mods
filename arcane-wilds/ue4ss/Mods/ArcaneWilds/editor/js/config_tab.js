@@ -63,13 +63,19 @@ function isReadOnlyHint(setting) {
   );
 }
 
+const SPELL_PICKER_KEYS = new Set([
+  "AirSurgeSpell",
+  "AirSurgeHoldSpell",
+]);
+
 export class ConfigTab {
-  constructor({ containerEl, searchEl, badgeEl, modeBadgeEl, getState, onDirty }) {
+  constructor({ containerEl, searchEl, badgeEl, modeBadgeEl, getState, getSpellNames, onDirty }) {
     this.containerEl = containerEl;
     this.searchEl = searchEl;
     this.badgeEl = badgeEl;
     this.modeBadgeEl = modeBadgeEl;
     this.getState = getState;
+    this.getSpellNames = getSpellNames || (() => []);
     this.onDirty = onDirty;
     this.filterText = "";
 
@@ -358,6 +364,33 @@ export class ConfigTab {
 
       sliderWrap.append(range, num);
       controlWrap.appendChild(sliderWrap);
+    } else if (!readOnly && SPELL_PICKER_KEYS.has(setting.key)) {
+      const sel = document.createElement("select");
+      sel.className = "select config-text-input";
+      const curStr = String(curVal ?? "");
+      const spellNames = this.getSpellNames();
+      const options = [""];
+      for (const name of spellNames) {
+        if (!options.includes(name)) options.push(name);
+      }
+      if (curStr && !options.includes(curStr)) options.push(curStr);
+
+      for (const optVal of options) {
+        const opt = document.createElement("option");
+        opt.value = optVal;
+        opt.textContent = optVal === "" ? "(None / Built-in Launch)" : optVal;
+        if (optVal === curStr) opt.selected = true;
+        sel.appendChild(opt);
+      }
+      sel.addEventListener("change", () => {
+        commitValue(sel.value);
+      });
+
+      syncControlVisual = (v) => {
+        sel.value = String(v ?? "");
+      };
+
+      controlWrap.appendChild(sel);
     } else {
       const textInput = document.createElement("input");
       textInput.type = "text";

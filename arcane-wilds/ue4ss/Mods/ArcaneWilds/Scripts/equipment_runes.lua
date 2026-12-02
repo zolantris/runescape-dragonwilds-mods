@@ -217,6 +217,43 @@ local function InspectHeldWeaponData(heldData, handCategoryTagStr)
     return isMagicWeapon, isWand, shortName
 end
 
+function EquipmentRunes.GetEquippedMagicWeaponObject(pawn, loadout)
+    if not IsValidUObj(pawn) then return nil end
+    local lo = IsValidUObj(loadout) and loadout or ResolveLoadoutComponent(pawn)
+    if not IsValidUObj(lo) or not lo.GetEquipmentFromSlot then return nil end
+
+    local rightEq, leftEq = nil, nil
+    pcall(function()
+        local eq = lo:GetEquipmentFromSlot(LOADOUT_SLOT_HELD_RIGHT)
+        if IsValidUObj(eq) then rightEq = eq end
+    end)
+    pcall(function()
+        local eq = lo:GetEquipmentFromSlot(LOADOUT_SLOT_HELD_LEFT)
+        if IsValidUObj(eq) then leftEq = eq end
+    end)
+
+    -- Prefer whichever held slot is a magic weapon (staff/wand); fall back to right hand
+    if rightEq then
+        local rName = SpellScanner.SafeGetName(rightEq):lower()
+        local rData = nil
+        pcall(function() rData = rightEq.ItemData end)
+        local rDataName = IsValidUObj(rData) and SpellScanner.SafeGetName(rData):lower() or ""
+        if rName:find("staff") or rName:find("wand") or rDataName:find("staff") or rDataName:find("wand") then
+            return rightEq
+        end
+    end
+    if leftEq then
+        local lName = SpellScanner.SafeGetName(leftEq):lower()
+        local lData = nil
+        pcall(function() lData = leftEq.ItemData end)
+        local lDataName = IsValidUObj(lData) and SpellScanner.SafeGetName(lData):lower() or ""
+        if lName:find("staff") or lName:find("wand") or lDataName:find("staff") or lDataName:find("wand") then
+            return leftEq
+        end
+    end
+    return rightEq or leftEq
+end
+
 function EquipmentRunes.GetEquippedMagicWeaponInfo(pawn, loadout)
     local info = {
         hasMagicWeapon = false,
