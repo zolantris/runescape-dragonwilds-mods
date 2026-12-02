@@ -5,6 +5,16 @@
 
 local InputBlocker = {}
 
+InputBlocker.SPECIAL_ACTION_PATH = "/Game/Gameplay/Inputs/Actions/Basic/IA_SpecialAction.IA_SpecialAction"
+InputBlocker.DEFAULT_SPECIAL_KEYS = {
+    "MiddleMouseButton",
+    "Gamepad_RightShoulder",
+    "Gamepad_RightTrigger"
+}
+InputBlocker.DEFAULT_IGNORED_WEAPON_PATTERNS = {
+    "ITEM_ConjurerGrimoireWeapon_*"
+}
+
 local BLOCKER_PRIORITY = 100000
 
 local ADD_CONTEXT_OPTS = {
@@ -86,7 +96,20 @@ local function ValidateMapKeySignature()
     return (names[1] == "Action" and names[2] == "ToKey")
 end
 
+local function ProtectFromGC(obj)
+    if not IsValidUObject(obj) then return end
+    local rooted = false
+    if type(obj.AddToRoot) == "function" then
+        rooted = pcall(function() obj:AddToRoot() end)
+    end
+    if not rooted and type(obj.SetFlags) == "function" and type(EObjectFlags) == "table" and EObjectFlags.RF_Standalone then
+        pcall(function() obj:SetFlags(EObjectFlags.RF_Standalone) end)
+    end
+end
+
 local function ConfigureBlockerObjects(imc, ia)
+    ProtectFromGC(imc)
+    ProtectFromGC(ia)
     pcall(function() ia.bConsumeInput = true end)
     pcall(function() ia.bConsumesActionAndAxisMappings = true end)
     pcall(function() ia.bReserveAllMappings = false end)
@@ -173,19 +196,145 @@ local function EnsureBlockerObjects(state, logFn, debugLogFn)
 end
 
 local function FindLiveEnhancedInputSubsystem(state)
-    if IsValidUObject(state._QuickCastSub) and not IsDefaultCDO(state._QuickCastSub) then
+    if state and IsValidUObject(state._QuickCastSub) and not IsDefaultCDO(state._QuickCastSub) then
         return state._QuickCastSub
     end
     local sub = FindLiveInstance("EnhancedInputLocalPlayerSubsystem")
     if IsValidUObject(sub) then
-        state._QuickCastSub = sub
+        if state then state._QuickCastSub = sub end
         return sub
     end
-    state._QuickCastSub = nil
+    if state then state._QuickCastSub = nil end
     return nil
 end
 
-local function AddModifierExclusionKeys(config, modName, normalizeKeyFn, excluded)
+local function ExtractKeyNameString(keyObj)
+    if keyObj == nil then return "" end
+    if type(keyObj) == "string" then
+        return (keyObj:gsub("^%s*(.-)%s*$", "%1"))
+    end
+    local nameStr = ""
+    pcall(function()
+        local kn = keyObj.KeyName
+        if kn ~= nil then
+            if type(kn) == "string" then
+                nameStr = kn
+            elseif type(kn.ToString) == "function" then
+                nameStr = kn:ToString()
+            else
+                nameStr = tostring(kn)
+            end
+        elseif type(keyObj.ToString) == "function" then
+            nameStr = keyObj:ToString()
+        end
+    end)
+    nameStr = tostring(nameStr or ""):gsub("^%s*(.-)%s*$", "%1")
+    if nameStr == "None" then return "" end
+    return nameStr
+end
+
+local function CopyKeyList(keys)
+    local out = {}
+    if type(keys) == "table" then
+        for _, k in ipairs(keys) do
+            if type(k) == "string" and k ~= "" then
+                out[#out + 1] = k
+            end
+        end
+    end
+    return out
+end
+
+function InputBlocker.ResolveActionKeys(state, actionPath, fallbackKeys)
+    local resolved = {}
+    local seen = {}
+    local function addKey(rawKey)
+        local k = ExtractKeyNameString(rawKey)
+        if k ~= "" and not seen[k] then
+            seen[k] = true
+            resolved[#resolved + 1] = k
+        end
+    end
+
+    if type(actionPath) == "string" and actionPath ~= "" and type(StaticFindObject) == "function" then
+        local ia = nil
+        if state and type(state._ResolvedInputActions) == "table" then
+            local cached = state._ResolvedInputActions[actionPath]
+            if IsValidUObject(cached) then
+                ia = cached
+            end
+        end
+        if not ia then
+            pcall(function() ia = StaticFindObject(actionPath) end)
+            if IsValidUObject(ia) and state then
+                state._ResolvedInputActions = state._ResolvedInputActions or {}
+                state._ResolvedInputActions[actionPath] = ia
+            end
+        end
+
+        local sub = FindLiveEnhancedInputSubsystem(state)
+        if IsValidUObject(ia) and IsValidUObject(sub) then
+            local okQuery, keysArr = pcall(function()
+                return sub:QueryKeysMappedToAction(ia)
+            end)
+            if okQuery and keysArr ~= nil then
+                if type(keysArr.ForEach) == "function" then
+                    pcall(function()
+                        keysArr:ForEach(function(_, elemWrapper)
+                            local elem = elemWrapper
+                            pcall(function()
+                                if type(elemWrapper.get) == "function" then
+                                    elem = elemWrapper:get()
+                                end
+                            end)
+                            addKey(elem)
+                        end)
+                    end)
+                elseif type(keysArr) == "table" then
+                    for _, elem in ipairs(keysArr) do
+                        addKey(elem)
+                    end
+                end
+            end
+        end
+    end
+
+    if #resolved > 0 then
+        return resolved
+    end
+    return CopyKeyList(fallbackKeys)
+end
+
+function InputBlocker.GetSpecialActionKeys(state)
+    return InputBlocker.ResolveActionKeys(state, InputBlocker.SPECIAL_ACTION_PATH, InputBlocker.DEFAULT_SPECIAL_KEYS)
+end
+
+-- Shared actions: one name usable in quick-cast key lists / modifiers that expands to keyboard + controller keys.
+-- RUN = Shift or thumbstick (L3) click, so the same binding works on keyboard and Xbox controller.
+InputBlocker.DEFAULT_RUN_KEYS = { "LeftShift", "RightShift", "Gamepad_LeftThumbstick" }
+
+local SHARED_ACTION_ALIASES = {
+    SPECIAL = "SPECIAL", SPECIALACTION = "SPECIAL", SPECIAL_ACTION = "SPECIAL",
+    RUN = "RUN", SPRINT = "RUN",
+}
+
+-- Returns the canonical shared action name for a token (or nil if not a shared action).
+function InputBlocker.GetSharedActionName(token)
+    return SHARED_ACTION_ALIASES[tostring(token or ""):gsub("^%s*(.-)%s*$", "%1"):upper()]
+end
+
+-- Returns the resolved key list for a shared action token, or nil if the token is not a shared action.
+function InputBlocker.ResolveSharedAction(state, token)
+    local name = InputBlocker.GetSharedActionName(token)
+    if name == "SPECIAL" then
+        return InputBlocker.GetSpecialActionKeys(state)
+    elseif name == "RUN" then
+        return CopyKeyList(InputBlocker.DEFAULT_RUN_KEYS)
+    end
+    return nil
+end
+
+local function AddModifierExclusionKeys(config, modName, normalizeKeyFn, excluded, state)
     local m = tostring(modName or "NONE"):upper()
     if m == "BLOCK" or m == "RMB" or m == "MODIFIER" then
         local mk = tostring(config and config.ModifierKey or "RMB"):upper()
@@ -206,11 +355,19 @@ local function AddModifierExclusionKeys(config, modName, normalizeKeyFn, exclude
             excluded["ThumbMouseButton"] = true
         elseif mk == "MOUSE5" then
             excluded["ThumbMouseButton2"] = true
-        elseif mk == "MMB" then
+        elseif mk == "MMB" or mk == "MB3" then
             excluded["MiddleMouseButton"] = true
+        elseif InputBlocker.GetSharedActionName(mk) then
+            for _, sk in ipairs(InputBlocker.ResolveSharedAction(state, mk)) do
+                excluded[sk] = true
+            end
         else
             local normMk = normalizeKeyFn and normalizeKeyFn(mk) or mk
             if normMk ~= "" then excluded[normMk] = true end
+        end
+    elseif InputBlocker.GetSharedActionName(m) then
+        for _, sk in ipairs(InputBlocker.ResolveSharedAction(state, m)) do
+            excluded[sk] = true
         end
     elseif m == "SHIFT" then
         excluded["LeftShift"] = true
@@ -227,11 +384,51 @@ local function AddModifierExclusionKeys(config, modName, normalizeKeyFn, exclude
     end
 end
 
-function InputBlocker.CollectActiveSuppressedKeys(config, pc, bindings, parseKeyListFn, isModifierSatisfiedFn, normalizeKeyFn)
+local function MatchesWeaponPattern(weaponNameLower, rawPattern)
+    if type(rawPattern) ~= "string" then return false end
+    local pat = rawPattern:gsub("^%s*(.-)%s*$", "%1"):lower()
+    if pat == "" then return false end
+    local luaPat = "^" .. pat:gsub("([%(%)%.%%%+%-%?%[%]%^%$])", "%%%1"):gsub("%*", ".*") .. "$"
+    return weaponNameLower:match(luaPat) ~= nil
+end
+
+function InputBlocker.IsWeaponIgnored(config, state)
+    local w = state and state.LastKnownWeaponName
+    if type(w) ~= "string" or w == "" then return false end
+    local lower = w:lower()
+
+    for _, pat in ipairs(InputBlocker.DEFAULT_IGNORED_WEAPON_PATTERNS) do
+        if MatchesWeaponPattern(lower, pat) then
+            return true
+        end
+    end
+
+    local custom = config and config.QuickCastIgnoredWeaponPatterns
+    if type(custom) == "table" then
+        for _, pat in ipairs(custom) do
+            if MatchesWeaponPattern(lower, pat) then
+                return true
+            end
+        end
+    elseif type(custom) == "string" and custom ~= "" then
+        for tok in custom:gmatch("[^,|;]+") do
+            if MatchesWeaponPattern(lower, tok) then
+                return true
+            end
+        end
+    end
+
+    return false
+end
+
+function InputBlocker.CollectActiveSuppressedKeys(config, pc, bindings, parseKeyListFn, isModifierSatisfiedFn, normalizeKeyFn, state)
     if not config or config.Enabled == false or config.EnableQuickCastHotkeys == false or config.QuickCastSuppressGameActions == false then
         return {}
     end
     if not pc or not IsValidUObject(pc) or not bindings or #bindings == 0 then
+        return {}
+    end
+    if InputBlocker.IsWeaponIgnored(config, state) then
         return {}
     end
 
@@ -251,10 +448,20 @@ function InputBlocker.CollectActiveSuppressedKeys(config, pc, bindings, parseKey
                 effMod = "NONE"
             end
             if effMod ~= "NONE" and effMod ~= "" and isModifierSatisfiedFn(pc, effMod) then
-                AddModifierExclusionKeys(config, effMod, normalizeKeyFn, excludedModKeys)
+                AddModifierExclusionKeys(config, effMod, normalizeKeyFn, excludedModKeys, state)
             end
         end
     end
+
+    -- Primary (LMB / RT) and Secondary (MMB / RB) attack keys are distinct from Special actions
+    -- and must never be intercepted unless the user is actively holding Block.
+    local primaryOrSecondaryAttackKeys = {
+        LeftMouseButton = true,
+        Gamepad_RightTrigger = true,
+        MiddleMouseButton = true,
+        Gamepad_RightShoulder = true,
+    }
+    local isBlocking = isModifierSatisfiedFn(pc, "BLOCK") == true
 
     for _, binding in ipairs(bindings) do
         local targetStr = tostring(binding.target or ""):gsub("^%s*(.-)%s*$", "%1")
@@ -268,7 +475,10 @@ function InputBlocker.CollectActiveSuppressedKeys(config, pc, bindings, parseKey
                     if config.QuickCastRequireModifier == false and (effMod == "BLOCK" or effMod == "RMB" or effMod == "MODIFIER") then
                         effMod = "NONE"
                     end
-                    if effMod ~= "NONE" and effMod ~= "" and isModifierSatisfiedFn(pc, effMod) then
+                    -- Never intercept primary/secondary attack keys (LMB / RT / MMB / RB) unless actively holding Block
+                    if primaryOrSecondaryAttackKeys[k] and not isBlocking then
+                        -- allow normal primary/secondary attack through
+                    elseif effMod ~= "NONE" and effMod ~= "" and isModifierSatisfiedFn(pc, effMod) then
                         seen[k] = true
                         table.insert(activeKeys, k)
                     end
@@ -413,15 +623,18 @@ function InputBlocker.Clear(state, logFn, debugLogFn)
             if debugLogFn then
                 debugLogFn("Quick-Cast input blocker OFF (game hotbar & menu shortcuts restored)")
             end
-        elseif logFn then
-            logFn("[WARN] Quick-Cast blocker RemoveMappingContext failed: " .. tostring(err))
+        else
+            state._QuickCastSub = nil
+            if logFn then
+                logFn("[WARN] Quick-Cast blocker RemoveMappingContext failed: " .. tostring(err))
+            end
         end
     end
 end
 
 function InputBlocker.Sync(config, state, pc, bindings, parseKeyListFn, isModifierSatisfiedFn, normalizeKeyFn, logFn, debugLogFn)
     local keys = InputBlocker.CollectActiveSuppressedKeys(
-        config, pc, bindings, parseKeyListFn, isModifierSatisfiedFn, normalizeKeyFn)
+        config, pc, bindings, parseKeyListFn, isModifierSatisfiedFn, normalizeKeyFn, state)
 
     if #keys == 0 then
         InputBlocker.Clear(state, logFn, debugLogFn)
@@ -476,6 +689,7 @@ function InputBlocker.Sync(config, state, pc, bindings, parseKeyListFn, isModifi
         return true
     else
         state._QuickCastInputBlocked = false
+        state._QuickCastSub = nil
         if not state._LoggedQuickCastApplyError and logFn then
             state._LoggedQuickCastApplyError = true
             logFn("[WARN] Quick-Cast blocker AddMappingContext failed: " .. tostring(errAdd))

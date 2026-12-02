@@ -86,11 +86,14 @@ require("test_combo_rules")
 require("test_config_hotreload")
 require("test_input_blocker")
 require("test_overlap_and_lockon")
+require("test_directional")
+require("test_stamina_cost")
 require("test_air4_fixes")
 require("test_core_utils_coverage")
 require("test_combat_and_progression_coverage")
 require("test_timeline_and_spells_coverage")
 require("test_main_coverage")
+require("test_casting_lockout_guard")
 
 local coverageOk = true
 if collector then
