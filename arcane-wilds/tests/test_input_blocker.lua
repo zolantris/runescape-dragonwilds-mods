@@ -304,4 +304,251 @@ T.Suite("input_blocker", function()
         T.AssertEq(#keysLb, 1)
         T.AssertEq(keysLb[1], "Gamepad_DPad_Up")
     end)
-end)
+
+    T.Test("GetSpecialActionKeys queries IA_SpecialAction from EnhancedInputSubsystem and falls back cleanly", function()
+        local env = SetupEnhancedInputEnvironment()
+        local state = {}
+
+        -- Without IA_SpecialAction registered, falls back to default MB3 / RB / RT keys
+        local fallbackKeys = InputBlocker.GetSpecialActionKeys(state)
+        T.AssertEq(#fallbackKeys, 3)
+        T.AssertEq(fallbackKeys[1], "MiddleMouseButton")
+        T.AssertEq(fallbackKeys[2], "Gamepad_RightShoulder")
+        T.AssertEq(fallbackKeys[3], "Gamepad_RightTrigger")
+
+        -- Register IA_SpecialAction and mock QueryKeysMappedToAction returning TArray with ForEach
+        local sub = nil
+        for _, inst in ipairs(FindAllOf("EnhancedInputLocalPlayerSubsystem")) do
+            if not tostring(inst:GetFullName()):find("Default__", 1, true) then
+                sub = inst
+                break
+            end
+        end
+        local iaSpecial = Mock.MakeUObject("InputAction " .. InputBlocker.SPECIAL_ACTION_PATH, {})
+        Mock.RegisterPath(InputBlocker.SPECIAL_ACTION_PATH, iaSpecial)
+        sub.QueryKeysMappedToAction = function(_, action)
+            T.AssertEq(action, iaSpecial)
+            local items = {
+                { KeyName = FName("MiddleMouseButton") },
+                { KeyName = FName("Gamepad_RightTrigger") },
+                { KeyName = FName("None") },
+                { KeyName = FName("MiddleMouseButton") }, -- duplicate
+            }
+            return {
+                ForEach = function(_, cb)
+                    for i, v in ipairs(items) do
+                        cb(i, { get = function() return v end })
+                    end
+                end
+            }
+        end
+
+        local liveKeys = InputBlocker.GetSpecialActionKeys(state)
+        T.AssertEq(#liveKeys, 2)
+        T.AssertEq(liveKeys[1], "MiddleMouseButton")
+        T.AssertEq(liveKeys[2], "Gamepad_RightTrigger")
+
+        -- Also works when QueryKeysMappedToAction returns a plain Lua table of strings/structs
+        sub.QueryKeysMappedToAction = function()
+            return { "Gamepad_RightShoulder", { KeyName = "MiddleMouseButton" } }
+        end
+        local tableKeys = InputBlocker.GetSpecialActionKeys(state)
+        T.AssertEq(#tableKeys, 2)
+        T.AssertEq(tableKeys[1], "Gamepad_RightShoulder")
+        T.AssertEq(tableKeys[2], "MiddleMouseButton")
+
+        -- SPECIAL modifier excludes its own resolved keys from suppression
+        local config = ConfigManager.CreateDefaultConfig()
+        local bindings = {
+            { modifier = "SPECIAL", keysRaw = "1, Gamepad_RightShoulder", target = "DA_Spell_Secondary_Fire_HOLD" }
+        }
+        local suppressed = InputBlocker.CollectActiveSuppressedKeys(
+            config, env.pc, bindings, ParseKeyList,
+            function(_, m) return m == "SPECIAL" end, NormalizeKey, state)
+        T.AssertEq(#suppressed, 1)
+        T.AssertEq(suppressed[1], "One")
+    end)
+
+    T.Test("protects dynamically constructed IMC/IA from GC via AddToRoot or RF_Standalone fallback", function()
+        local env = SetupEnhancedInputEnvironment()
+        local config = ConfigManager.CreateDefaultConfig()
+        local bindings = { { modifier = "BLOCK", keysRaw = "1", target = "SaradominGodsword" } }
+        local alwaysBlock = function(_, m) return m == "BLOCK" end
+
+        -- Case 1: AddToRoot available
+        local origConstruct = Mock.OnStaticConstructObject
+        local rootedCount = 0
+        Mock.OnStaticConstructObject = function(cls, outer)
+            local obj = origConstruct(cls, outer)
+            if obj then
+                obj.AddToRoot = function(self)
+                    self._rooted = true
+                    rootedCount = rootedCount + 1
+                end
+            end
+            return obj
+        end
+
+        local state1 = {}
+        T.AssertTrue(InputBlocker.Sync(config, state1, env.pc, bindings, ParseKeyList, alwaysBlock, NormalizeKey))
+        T.AssertEq(rootedCount, 2, "both IMC and IA should be rooted via AddToRoot")
+        T.AssertTrue(state1._QuickCastIMC._rooted)
+        T.AssertTrue(state1._QuickCastIA._rooted)
+
+        -- Case 2: AddToRoot unavailable, falls back to SetFlags(EObjectFlags.RF_Standalone)
+        local origFlags = _G.EObjectFlags
+        _G.EObjectFlags = { RF_Standalone = 0x00000002 }
+        local flaggedCount = 0
+        Mock.OnStaticConstructObject = function(cls, outer)
+            local obj = origConstruct(cls, outer)
+            if obj then
+                obj.SetFlags = function(self, flags)
+                    self._flags = flags
+                    flaggedCount = flaggedCount + 1
+                end
+            end
+            return obj
+        end
+
+        local okFallback, errFallback = pcall(function()
+            local state2 = {}
+            T.AssertTrue(InputBlocker.Sync(config, state2, env.pc, bindings, ParseKeyList, alwaysBlock, NormalizeKey))
+            T.AssertEq(flaggedCount, 2, "both IMC and IA should receive RF_Standalone flag")
+            T.AssertEq(state2._QuickCastIMC._flags, 0x00000002)
+            T.AssertEq(state2._QuickCastIA._flags, 0x00000002)
+        end)
+        _G.EObjectFlags = origFlags
+        T.AssertTrue(okFallback, tostring(errFallback))
+    end)
+
+    T.Test("clears cached subsystem when AddMappingContext or RemoveMappingContext fails", function()
+        local env = SetupEnhancedInputEnvironment()
+        local config = ConfigManager.CreateDefaultConfig()
+        local bindings = { { modifier = "BLOCK", keysRaw = "1", target = "SaradominGodsword" } }
+        local state = {}
+        local held = true
+
+        -- First succeed so subsystem is cached
+        T.AssertTrue(InputBlocker.Sync(config, state, env.pc, bindings, ParseKeyList, function() return held end, NormalizeKey))
+        T.AssertNotNil(state._QuickCastSub)
+
+        -- Simulate RemoveMappingContext failure -> cached subsystem must be cleared
+        env.liveSub.RemoveMappingContext = function() error("stale subsystem") end
+        held = false
+        local logs = {}
+        InputBlocker.Sync(config, state, env.pc, bindings, ParseKeyList, function() return held end, NormalizeKey, function(m) logs[#logs + 1] = m end)
+        T.AssertNil(state._QuickCastSub, "failed RemoveMappingContext should clear cached subsystem")
+        T.AssertEq(#logs, 1)
+
+        -- Simulate AddMappingContext failure -> cached subsystem must be cleared
+        env.liveSub.AddMappingContext = function() error("stale subsystem") end
+        held = true
+        local okAdd = InputBlocker.Sync(config, state, env.pc, bindings, ParseKeyList, function() return held end, NormalizeKey, function(m) logs[#logs + 1] = m end)
+        T.AssertFalse(okAdd)
+        T.AssertNil(state._QuickCastSub, "failed AddMappingContext should clear cached subsystem")
+    end)
+
+    T.Test("skips and clears input blocker for ITEM_ConjurerGrimoireWeapon_* variants and custom ignored weapon patterns", function()
+        local env = SetupEnhancedInputEnvironment()
+        local config = ConfigManager.CreateDefaultConfig()
+        local bindings = { { modifier = "BLOCK", keysRaw = "1, GP_X", target = "SaradominGodsword" } }
+        local alwaysBlock = function(_, m) return m == "BLOCK" end
+        local state = { LastKnownWeaponName = "ITEM_Staff_Oak" }
+
+        -- Active with staff
+        T.AssertTrue(InputBlocker.Sync(config, state, env.pc, bindings, ParseKeyList, alwaysBlock, NormalizeKey))
+        T.AssertTrue(state._QuickCastInputBlocked)
+        T.AssertEq(#env.subState.addedCalls, 1)
+
+        -- Swap to any ITEM_ConjurerGrimoireWeapon_* variant -> immediately clears blocker
+        for _, variant in ipairs({ "ITEM_ConjurerGrimoireWeapon_Acolyte", "ITEM_ConjurerGrimoireWeapon_Master", "item_conjurergrimoireweapon_shadow" }) do
+            state.LastKnownWeaponName = variant
+            T.AssertTrue(InputBlocker.IsWeaponIgnored(config, state), variant .. " should be ignored")
+            T.AssertFalse(InputBlocker.Sync(config, state, env.pc, bindings, ParseKeyList, alwaysBlock, NormalizeKey))
+            T.AssertFalse(state._QuickCastInputBlocked)
+        end
+        T.AssertEq(#env.subState.removedCalls, 1)
+        T.AssertEq(#env.subState.addedCalls, 1)
+
+        -- Custom ignored weapon patterns via table and delimited string
+        config.QuickCastIgnoredWeaponPatterns = { "ITEM_ShadowTome_*" }
+        state.LastKnownWeaponName = "ITEM_ShadowTome_Tier3"
+        T.AssertTrue(InputBlocker.IsWeaponIgnored(config, state))
+        state.LastKnownWeaponName = "ITEM_Staff_Oak"
+        T.AssertFalse(InputBlocker.IsWeaponIgnored(config, state))
+
+        config.QuickCastIgnoredWeaponPatterns = "ITEM_CustomBook_*, ITEM_ExactRelic"
+        state.LastKnownWeaponName = "ITEM_CustomBook_Void"
+        T.AssertTrue(InputBlocker.IsWeaponIgnored(config, state))
+        state.LastKnownWeaponName = "ITEM_ExactRelic"
+        T.AssertTrue(InputBlocker.IsWeaponIgnored(config, state))
+        state.LastKnownWeaponName = "ITEM_ExactRelic_Extra"
+        T.AssertFalse(InputBlocker.IsWeaponIgnored(config, state))
+
+        -- Swap back to staff -> blocker resumes normally
+        state.LastKnownWeaponName = "ITEM_Staff_Oak"
+        T.AssertTrue(InputBlocker.Sync(config, state, env.pc, bindings, ParseKeyList, alwaysBlock, NormalizeKey))
+        T.AssertTrue(state._QuickCastInputBlocked)
+        T.AssertEq(#env.subState.addedCalls, 2)
+    end)
+
+    T.Test("regression: never suppresses secondary attack keys (MiddleMouseButton / Gamepad_RightShoulder) unless holding Block", function()
+        local env = SetupEnhancedInputEnvironment()
+        local config = ConfigManager.CreateDefaultConfig()
+        local bindings = {
+            { modifier = "SHIFT", keysRaw = "MiddleMouseButton,Gamepad_RightShoulder,1", target = "SaradominStrike" }
+        }
+        local state = {}
+
+        -- SHIFT held, but NOT holding Block -> "One" is suppressed, MMB and RB must NOT be suppressed
+        local keysNotBlocking = InputBlocker.CollectActiveSuppressedKeys(
+            config, env.pc, bindings, ParseKeyList,
+            function(_, modName) return modName == "SHIFT" end,
+            NormalizeKey, state
+        )
+        local keySet = {}
+        for _, k in ipairs(keysNotBlocking) do keySet[k] = true end
+        T.AssertTrue(keySet["One"])
+        T.AssertNil(keySet["MiddleMouseButton"], "MiddleMouseButton must not be suppressed when not blocking")
+        T.AssertNil(keySet["Gamepad_RightShoulder"], "Gamepad_RightShoulder (RB) must not be suppressed when not blocking")
+
+        -- Both SHIFT and BLOCK held -> MMB and RB may be suppressed while blocking
+        local keysBlocking = InputBlocker.CollectActiveSuppressedKeys(
+            config, env.pc, bindings, ParseKeyList,
+            function(_, modName) return modName == "SHIFT" or modName == "BLOCK" end,
+            NormalizeKey, state
+        )
+        local keySetBlocking = {}
+        for _, k in ipairs(keysBlocking) do keySetBlocking[k] = true end
+        T.AssertTrue(keySetBlocking["MiddleMouseButton"])
+        T.AssertTrue(keySetBlocking["Gamepad_RightShoulder"])
+    end)
+    T.Test("shared action RUN resolves to Shift + L3 and is recognized case-insensitively", function()
+        T.AssertEq(InputBlocker.GetSharedActionName("run"), "RUN")
+        T.AssertEq(InputBlocker.GetSharedActionName("  Sprint "), "RUN")
+        T.AssertEq(InputBlocker.GetSharedActionName("special_action"), "SPECIAL")
+        T.AssertNil(InputBlocker.GetSharedActionName("Shift"))
+        T.AssertNil(InputBlocker.GetSharedActionName(nil))
+        T.AssertNil(InputBlocker.ResolveSharedAction({}, "1"))
+        local keys = InputBlocker.ResolveSharedAction({}, "RUN")
+        T.AssertEq(#keys, 3)
+        T.AssertEq(keys[1], "LeftShift")
+        T.AssertEq(keys[2], "RightShift")
+        T.AssertEq(keys[3], "Gamepad_LeftThumbstick")
+        -- returned list is a copy (mutating it must not corrupt defaults)
+        keys[1] = "X"
+        T.AssertEq(InputBlocker.DEFAULT_RUN_KEYS[1], "LeftShift")
+    end)
+
+    T.Test("RUN modifier excludes shift and thumbstick keys from suppression", function()
+        local env = SetupEnhancedInputEnvironment()
+        local config = ConfigManager.CreateDefaultConfig()
+        local bindings = {
+            { modifier = "RUN", keysRaw = "1, Gamepad_LeftThumbstick, LeftShift", target = "AirBlast" }
+        }
+        local suppressed = InputBlocker.CollectActiveSuppressedKeys(
+            config, env.pc, bindings, ParseKeyList,
+            function(_, m) return m == "RUN" end, NormalizeKey, {})
+        T.AssertEq(#suppressed, 1)
+        T.AssertEq(suppressed[1], "One")
+    end)end)
