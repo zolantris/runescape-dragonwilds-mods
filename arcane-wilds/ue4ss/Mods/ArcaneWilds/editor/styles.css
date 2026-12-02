@@ -172,8 +172,8 @@ code {
 /* Main */
 .app-main {
   flex: 1;
-  padding: 18px 20px 36px;
-  max-width: 1480px;
+  padding: 18px 24px 36px;
+  max-width: none;
   width: 100%;
   margin: 0 auto;
 }
@@ -325,9 +325,12 @@ code {
   position: absolute;
   top: calc(100% + 3px);
   left: 0;
-  right: 0;
-  max-height: 260px;
+  min-width: 100%;
+  width: max-content;
+  max-width: min(720px, 85vw);
+  max-height: 360px;
   overflow-y: auto;
+  overflow-x: hidden;
   background: var(--surface);
   border: 1px solid var(--border-strong);
   border-radius: var(--radius-sm);
@@ -352,11 +355,19 @@ code {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 8px;
+  gap: 10px;
 }
 
-.combobox-option-label { font-weight: 600; font-size: 13px; }
+.combobox-option-label {
+  font-weight: 600;
+  font-size: 13px;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 .combobox-option-badge {
+  flex-shrink: 0;
   font-size: 10px;
   padding: 1px 6px;
   border-radius: 99px;
@@ -396,6 +407,9 @@ code {
 }
 
 .combo-row.disabled { opacity: 0.65; }
+.cue-card.disabled { opacity: 0.5; border-style: dashed; }
+.cue-enable-toggle { display: inline-flex; align-items: center; cursor: pointer; }
+.cue-enable-toggle input[type="checkbox"] { width: 15px; height: 15px; margin: 0; accent-color: var(--accent); cursor: pointer; }
 
 .combo-row-header {
   display: flex;
@@ -770,6 +784,23 @@ code {
 .toast-error { border-left-color: var(--danger); }
 .toast-warn { border-left-color: var(--warn); }
 
+.input-invalid,
+.select-invalid {
+  border-color: var(--danger) !important;
+  box-shadow: 0 0 0 2px rgba(223, 84, 97, 0.25);
+}
+
+.field-error {
+  margin-top: 4px;
+  font-size: 11px;
+  color: #ff8c96;
+  line-height: 1.3;
+}
+
+.target-param-wrap {
+  margin-top: 6px;
+}
+
 .layer-section-title {
   font-size: 11px;
   font-weight: 700;
@@ -883,21 +914,71 @@ code {
   padding: 12px;
 }
 
+.qc-hint {
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  padding: 9px 12px;
+  font-size: 12px;
+  color: var(--text-muted);
+  line-height: 1.45;
+}
+
+.qc-hint code {
+  font-family: var(--mono);
+  font-size: 11px;
+  color: var(--text);
+  background: var(--bg);
+  padding: 1px 5px;
+  border-radius: 3px;
+}
+
 .qc-row {
   background: var(--surface);
   border: 1px solid var(--border);
   border-radius: var(--radius);
   padding: 12px 14px;
   display: grid;
-  grid-template-columns: auto 120px 155px 170px 1fr auto;
+  grid-template-columns: auto 165px 195px 230px 1fr auto;
   align-items: center;
-  gap: 12px;
+  gap: 10px;
+}
+
+.qc-row-header {
+  background: transparent;
+  border: none;
+  padding: 2px 14px 0;
+  font-size: 11px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.4px;
+  color: var(--text-muted);
+}
+
+.qc-keys-wrap {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.qc-keys-wrap .input {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.qc-key-picker {
+  flex: 0 0 74px;
+  width: 74px;
+  padding: 6px 6px;
+  font-size: 12px;
 }
 
 @media (max-width: 960px) {
   .spells-layout { grid-template-columns: 1fr; }
   .combo-row-header { grid-template-columns: auto 1fr; }
   .qc-row { grid-template-columns: 1fr; }
+  .qc-row-header { display: none; }
   .grid-4 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .grid-3 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
@@ -928,4 +1009,176 @@ code {
   font-size: 12px;
   color: var(--text-muted);
   flex: 1 1 260px;
+}
+
+/* Spell Validator Red Indicators */
+.spell-list-item.invalid {
+  border-left: 3px solid #ef4444;
+}
+
+.spell-invalid-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 16px;
+  margin-left: 6px;
+  border-radius: 999px;
+  background: #ef4444;
+  color: #ffffff;
+  font-size: 11px;
+  font-weight: 700;
+  vertical-align: middle;
+}
+
+.field-invalid input,
+.field-invalid select,
+.field-invalid .combobox-input {
+  border-color: #ef4444 !important;
+  box-shadow: 0 0 0 1px rgba(239, 68, 68, 0.35);
+}
+
+.field-error-msg {
+  margin-top: 4px;
+  font-size: 11px;
+  color: #f87171;
+  line-height: 1.3;
+}
+
+/* Collapsible Cue & Timing Guide */
+.cue-guide {
+  margin-bottom: 12px;
+  padding: 8px 12px;
+  border-radius: 6px;
+  background: rgba(255, 255, 255, 0.03);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  font-size: 12px;
+  color: #cbd5e1;
+}
+
+.cue-guide summary {
+  cursor: pointer;
+  font-weight: 600;
+  color: #93c5fd;
+  user-select: none;
+}
+
+.cue-guide-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
+  gap: 6px 14px;
+  margin-top: 10px;
+  line-height: 1.4;
+}
+
+.cue-guide code {
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: rgba(59, 130, 246, 0.16);
+  color: #bfdbfe;
+  font-size: 11px;
+}
+
+.cue-guide-timing {
+  margin-top: 10px;
+  padding-top: 8px;
+  border-top: 1px solid rgba(255, 255, 255, 0.08);
+  line-height: 1.5;
+}
+
+/* Weapon Balance (Staff vs Wand) Preview Pill */
+.weapon-balance-pill {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-top: 10px;
+  padding: 6px 10px;
+  border-radius: 6px;
+  background: rgba(59, 130, 246, 0.08);
+  border: 1px solid rgba(59, 130, 246, 0.22);
+  font-size: 12px;
+  color: #cbd5e1;
+}
+
+.weapon-balance-sep {
+  color: #64748b;
+}
+
+/* Spell Cue Impact Tracking Panel */
+.cue-impact-box {
+  margin-top: 10px;
+  padding: 10px 12px;
+  border-radius: 6px;
+  background: rgba(59, 130, 246, 0.06);
+  border: 1px solid rgba(59, 130, 246, 0.2);
+}
+
+.cue-impact-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.cue-impact-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text);
+  cursor: pointer;
+  user-select: none;
+}
+
+.cue-impact-timeout {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  transition: opacity 0.15s ease;
+}
+
+.cue-impact-timeout.is-dimmed {
+  opacity: 0.55;
+}
+
+.cue-impact-timeout label {
+  font-size: 11px;
+  text-transform: uppercase;
+  letter-spacing: 0.4px;
+  color: var(--text-muted);
+  white-space: nowrap;
+}
+
+.cue-impact-timeout .input {
+  width: 84px;
+}
+
+.cue-impact-help {
+  margin-top: 6px;
+  font-size: 12px;
+  line-height: 1.45;
+  color: #cbd5e1;
+}
+
+.cue-impact-help summary {
+  cursor: pointer;
+  font-size: 11px;
+  font-weight: 600;
+  color: #93c5fd;
+  user-select: none;
+}
+
+.cue-impact-help-body {
+  margin-top: 6px;
+}
+
+.cue-impact-help code {
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: rgba(59, 130, 246, 0.16);
+  color: #bfdbfe;
+  font-size: 11px;
 }
