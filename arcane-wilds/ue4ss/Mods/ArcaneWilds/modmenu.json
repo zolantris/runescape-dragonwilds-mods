@@ -465,6 +465,33 @@
       "default": 0
     },
     {
+      "key": "EnableHoldAirSurge",
+      "type": "toggle",
+      "label": "Hold Dodge in Air for Continuous Surge",
+      "description": "Hold your Dodge/Evade key while airborne to continuously surge forward without losing height until you release, land, or run out of stamina.",
+      "default": true
+    },
+    {
+      "key": "AirSurgeHoldStaminaPerSec",
+      "type": "slider",
+      "label": "Hold Air Surge Stamina / Sec",
+      "description": "Stamina drained per second while holding Air Surge (0 = free).",
+      "min": 0,
+      "max": 100,
+      "step": 1,
+      "default": 18
+    },
+    {
+      "key": "AirSurgeHoldMinStamina",
+      "type": "slider",
+      "label": "Hold Air Surge Min Stamina Cutoff",
+      "description": "Minimum stamina required to sustain continuous Hold Air Surge.",
+      "min": 0,
+      "max": 50,
+      "step": 1,
+      "default": 5
+    },
+    {
       "key": "AirSurgeKey",
       "type": "text",
       "label": "Air Surge Hotkey",

@@ -564,4 +564,52 @@ T.Suite("AirMobility - Timeline Surge Cue", function()
         T.AssertTrue(AirMobility.UpdateActiveSurge(10.26, state, pawn))
         T.AssertNear(mc.GravityScale, 1.5, 1e-6)
     end)
+
+    T.Test("TickHoldSurge preserves momentum, drains stamina continuously, and stops on release or low stamina", function()
+        Mock.Reset()
+        local pawn, pc, mc, launches = MakePawnAndPC({ actorYaw = 0, gravityScale = 1.5, isFalling = true })
+        mc.Velocity = { X = 2200, Y = 0, Z = -300 }
+        local currentStamina = 20.0
+        pawn.StaminaComponent = Mock.MakeUObject("StaminaComponent /Game/Test.Stam", {
+            GetStamina = function() return currentStamina end,
+            DecreaseStamina = function(_, amt)
+                currentStamina = math.max(0.0, currentStamina - amt)
+                return true
+            end,
+        })
+
+        local state = {}
+        local cfg = {
+            EnableHoldAirSurge = true,
+            AirSurgeHoldStaminaPerSec = 20.0,
+            AirSurgeHoldMinStamina = 5.0,
+            AirSurgeSpeed = 1400.0,
+            AirSurgeUpwardBoost = 0.0,
+        }
+
+        -- Hold tick 1: preserves 2200 horizontal momentum (> 1400), suspends gravity, drains stamina
+        T.AssertTrue(AirMobility.TickHoldSurge(1.0, cfg, state, pc, pawn, true, true))
+        T.AssertEq(#launches, 1)
+        T.AssertNear(launches[1].vel.X, 2200.0, 1e-3)
+        T.AssertNear(mc.GravityScale, 0.0, 1e-6)
+        T.AssertTrue(currentStamina < 20.0)
+
+        -- Hold tick 2 (0.1s later): drains 2.0 stamina
+        local prevStam = currentStamina
+        T.AssertTrue(AirMobility.TickHoldSurge(1.1, cfg, state, pc, pawn, true, true))
+        T.AssertNear(prevStam - currentStamina, 2.0, 1e-3)
+
+        -- Stamina drops to cutoff (5.0) -> stops hold surge and restores GravityScale
+        currentStamina = 4.0
+        T.AssertFalse(AirMobility.TickHoldSurge(1.2, cfg, state, pc, pawn, true, true))
+        T.AssertNear(mc.GravityScale, 1.5, 1e-6)
+        T.AssertFalse(state._HoldSurgeActive)
+
+        -- Refill stamina, hold again, then release -> restores GravityScale
+        currentStamina = 30.0
+        T.AssertTrue(AirMobility.TickHoldSurge(2.0, cfg, state, pc, pawn, true, true))
+        T.AssertNear(mc.GravityScale, 0.0, 1e-6)
+        T.AssertFalse(AirMobility.TickHoldSurge(2.1, cfg, state, pc, pawn, false, true))
+        T.AssertNear(mc.GravityScale, 1.5, 1e-6)
+    end)
 end)

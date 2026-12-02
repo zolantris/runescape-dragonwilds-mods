@@ -192,7 +192,7 @@ local ORDERED_CONFIG_KEYS = {
     "AutoTargetMaxDistance", "AutoTargetConeDeg", "RequireLockOnForChainSpells",
     "EnableStaffDamageScaling", "StaffBaselineTier", "StaffTierStep", "StaffMasterworkBonus", "NoStaffDamageMultiplier", "WandDamageMultiplier",
     "EnforceSpellLevelRequirements", "DefaultCustomSpellRequiredMagicLevel", "NotifyOnLockedSpellCast", "LockedSpellNotifyStyle", "LockedSpellNotifyCooldownSec",
-    "EnableMultiJump", "AirJumpScaleWithAgility", "AirJumpBaseCount", "AirJumpAgilityLevelsPerJump", "AirJumpMaxCount", "EnableAirSurge", "AirSurgeSpell", "AirSurgeAirOnly", "AirSurgeScaleWithAgility", "AirSurgeBaseCharges", "AirSurgeAgilityLevelsPerCharge", "AirSurgeMaxCharges", "AirSurgeKey", "AirSurgeSpeed", "AirSurgeDuration", "AirSurgeCooldown", "AirSurgeUpwardBoost",
+    "EnableMultiJump", "AirJumpScaleWithAgility", "AirJumpBaseCount", "AirJumpAgilityLevelsPerJump", "AirJumpMaxCount", "EnableAirSurge", "AirSurgeSpell", "AirSurgeAirOnly", "AirSurgeScaleWithAgility", "AirSurgeBaseCharges", "AirSurgeAgilityLevelsPerCharge", "AirSurgeMaxCharges", "EnableHoldAirSurge", "AirSurgeHoldStaminaPerSec", "AirSurgeHoldMinStamina", "AirSurgeKey", "AirSurgeSpeed", "AirSurgeDuration", "AirSurgeCooldown", "AirSurgeUpwardBoost",
     "MaxMoveSpeed", "ActiveComboRulesCount", "DetectedSpellsSummary"
 }
 
@@ -286,6 +286,9 @@ function ConfigManager.CreateDefaultConfig()
         AirSurgeBaseCharges = 1,
         AirSurgeAgilityLevelsPerCharge = 20,
         AirSurgeMaxCharges = 0,
+        EnableHoldAirSurge = true,
+        AirSurgeHoldStaminaPerSec = 18.0,
+        AirSurgeHoldMinStamina = 5.0,
         AirSurgeKey = "AUTO",
         AirSurgeSpeed = 1400.0,
         AirSurgeDuration = 0.25,
@@ -1486,6 +1489,9 @@ function ConfigManager.LoadConfigFile(paths, config, state, logFn, forceRebuildM
                 elseif k == "AirSurgeBaseCharges" then config.AirSurgeBaseCharges = math.max(0, math.min(20, math.floor(tonumber(v) or 1)))
                 elseif k == "AirSurgeAgilityLevelsPerCharge" then config.AirSurgeAgilityLevelsPerCharge = math.max(1, math.min(99, math.floor(tonumber(v) or 20)))
                 elseif k == "AirSurgeMaxCharges" then config.AirSurgeMaxCharges = math.max(0, math.min(50, math.floor(tonumber(v) or 0)))
+                elseif k == "EnableHoldAirSurge" then config.EnableHoldAirSurge = ConfigManager.ParseBool(v, true)
+                elseif k == "AirSurgeHoldStaminaPerSec" then config.AirSurgeHoldStaminaPerSec = math.max(0.0, math.min(100.0, tonumber(v) or 18.0))
+                elseif k == "AirSurgeHoldMinStamina" then config.AirSurgeHoldMinStamina = math.max(0.0, math.min(50.0, tonumber(v) or 5.0))
                 elseif k == "AirSurgeKey" then config.AirSurgeKey = (v ~= "" and v or "AUTO")
                 elseif k == "AirSurgeSpeed" then config.AirSurgeSpeed = math.max(200.0, math.min(5000.0, tonumber(v) or 1400.0))
                 elseif k == "AirSurgeDuration" then config.AirSurgeDuration = math.max(0.0, math.min(2.0, tonumber(v) or 0.25))

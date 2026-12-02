@@ -6,6 +6,7 @@
 
 local DirectionResolver = require("direction_resolver")
 local ProgressionScaling = require("progression_scaling")
+local StaminaCost = require("stamina_cost")
 
 local AirMobility = {}
 
@@ -199,6 +200,21 @@ function AirMobility.ResolveForwardVector(pc, pawn)
     return 1.0, 0.0
 end
 
+local function ReadHorizontalSpeed(pawn)
+    if not IsValidUObject(pawn) then return 0.0 end
+    local spd = 0.0
+    pcall(function()
+        local mc = pawn.CharacterMovement
+        local v = IsValidUObject(mc) and mc.Velocity or nil
+        if v and v.X ~= nil and v.Y ~= nil then
+            local vx = tonumber(v.X) or 0.0
+            local vy = tonumber(v.Y) or 0.0
+            spd = math.sqrt(vx * vx + vy * vy)
+        end
+    end)
+    return spd
+end
+
 local function RestoreGravity(state, pawn)
     if not state or not state._AirSurgeGravityActive then return false end
     local targetPawn = IsValidUObject(pawn) and pawn or state._AirSurgePawn
@@ -314,11 +330,12 @@ function AirMobility.TriggerAirSurge(now, config, state, pc, pawn, debugLogFn)
     end
 
     local speed = Clamp(tonumber(config.AirSurgeSpeed) or 1400.0, 200.0, 5000.0)
+    local effSpeed = math.min(6000.0, math.max(speed, ReadHorizontalSpeed(pawn)))
     local liftZ = Clamp(tonumber(config.AirSurgeUpwardBoost) or 0.0, -500.0, 1500.0)
     local duration = Clamp(tonumber(config.AirSurgeDuration) or 0.25, 0.0, 2.0)
 
     local dirX, dirY = AirMobility.ResolveForwardVector(pc, pawn)
-    local vel = { X = dirX * speed, Y = dirY * speed, Z = liftZ }
+    local vel = { X = dirX * effSpeed, Y = dirY * effSpeed, Z = liftZ }
 
     local launched = false
     if HasUFunc(pawn, "LaunchCharacter") then
@@ -400,6 +417,7 @@ function AirMobility.ExecuteSurgeCue(now, params, state, pc, pawn, debugLogFn)
         rawSpeed = dist / duration
     end
     local speed = Clamp(rawSpeed, 100.0, 6000.0)
+    local effSpeed = math.min(6000.0, math.max(speed, ReadHorizontalSpeed(pawn)))
     local liftZ = Clamp(tonumber(params.liftZ) or 0.0, -1500.0, 2000.0)
     local gravScale = params.gravityScale ~= nil and Clamp(tonumber(params.gravityScale) or 0.0, 0.0, 5.0) or 0.0
 
@@ -411,7 +429,7 @@ function AirMobility.ExecuteSurgeCue(now, params, state, pc, pawn, debugLogFn)
     end
     local dirX, dirY = RotateHorizontalByCard(fx, fy, resolvedCard)
 
-    local vel = { X = dirX * speed, Y = dirY * speed, Z = liftZ }
+    local vel = { X = dirX * effSpeed, Y = dirY * effSpeed, Z = liftZ }
     local launched = false
     if HasUFunc(pawn, "LaunchCharacter") then
         launched = pcall(function()
@@ -497,6 +515,71 @@ function AirMobility.Reset(state, pawn)
     end
     state._AirSurgeKeyHeld = false
     state._AirSurgesUsed = 0
+    state._HoldSurgeActive = false
+    state._LastHoldSurgeTick = nil
+end
+
+-- Continuous hold-to-surge while airborne: sustains forward momentum + zero gravity
+-- and drains stamina per second until the player releases, lands, or runs out of stamina.
+function AirMobility.TickHoldSurge(now, config, state, pc, pawn, keyDown, airborne)
+    local wantsHold = config and (config.EnableHoldAirSurge == true) and keyDown and airborne
+    if not wantsHold then
+        if state._HoldSurgeActive then
+            state._HoldSurgeActive = false
+            state._LastHoldSurgeTick = nil
+            RestoreGravity(state, pawn)
+        end
+        return false
+    end
+
+    local staminaPerSec = math.max(0.0, tonumber(config.AirSurgeHoldStaminaPerSec) or 18.0)
+    local minStamina = math.max(0.0, tonumber(config.AirSurgeHoldMinStamina) or 5.0)
+    if staminaPerSec > 0 then
+        local comp = StaminaCost.GetStaminaComponent(pawn)
+        if comp then
+            local cur = StaminaCost.GetCurrent(comp)
+            if cur ~= nil and cur <= minStamina then
+                if state._HoldSurgeActive then
+                    state._HoldSurgeActive = false
+                    state._LastHoldSurgeTick = nil
+                    RestoreGravity(state, pawn)
+                end
+                return false
+            end
+            local dt = state._LastHoldSurgeTick and Clamp(now - state._LastHoldSurgeTick, 0.0, 0.2) or 0.025
+            if dt > 0 then
+                StaminaCost.Consume(pawn, dt * staminaPerSec)
+            end
+        end
+    end
+
+    local speed = Clamp(tonumber(config.AirSurgeSpeed) or 1400.0, 200.0, 6000.0)
+    local effSpeed = math.min(6000.0, math.max(speed, ReadHorizontalSpeed(pawn)))
+    local liftZ = Clamp(tonumber(config.AirSurgeUpwardBoost) or 0.0, -500.0, 1500.0)
+    local dirX, dirY = AirMobility.ResolveForwardVector(pc, pawn)
+    local vel = { X = dirX * effSpeed, Y = dirY * effSpeed, Z = liftZ }
+
+    if HasUFunc(pawn, "LaunchCharacter") then
+        pcall(function() pawn:LaunchCharacter(vel, true, true) end)
+    end
+    pcall(function()
+        local mc = pawn.CharacterMovement
+        if IsValidUObject(mc) then
+            if not state._AirSurgeGravityActive or state._AirSurgePawn ~= pawn then
+                state._OrigGravityScale = tonumber(mc.GravityScale) or 1.0
+                state._AirSurgePawn = pawn
+            end
+            mc.GravityScale = 0.0
+            state._AirSurgeGravityActive = true
+            state._AirSurgeActiveUntil = now + 0.1
+            state._AirSurgeVel = vel
+            state._AirSurgeTargetGrav = 0.0
+        end
+    end)
+
+    state._HoldSurgeActive = true
+    state._LastHoldSurgeTick = now
+    return true
 end
 
 -- Per-tick entry point called from main.lua's 40Hz GameThread loop.
@@ -547,6 +630,10 @@ function AirMobility.Tick(now, config, state, pc, pawn, debugLogFn, triggerSpell
         end
     elseif not keyDown and state._AirSurgeKeyHeld then
         state._AirSurgeKeyHeld = false
+    end
+
+    if AirMobility.TickHoldSurge(now, config, state, pc, pawn, keyDown, airborne) then
+        fired = true
     end
     return fired
 end
