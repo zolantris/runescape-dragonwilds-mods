@@ -134,7 +134,7 @@
       "enabled": true,
       "displayName": "Air Blast",
       "description": "Single native Air Vortex spell cast directly via baseSpell (no montage or spawnActor needed).",
-      "baseSpell": "DA_Spell_Primary_Air_03",
+      "baseSpell": "DA_Spell_Primary_Air_Hold",
       "category": "Air",
       "speed": 1.6,
       "clamp": true,

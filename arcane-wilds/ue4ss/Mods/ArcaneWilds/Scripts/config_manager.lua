@@ -64,26 +64,26 @@ local DEFAULT_SPELL_NAMES_CONTENT = table.concat({
     "AncientMagicks.blood_barrage  = HAM_BloodBarrage",
     "AncientMagicks.smoke_barrage  = HAM_SmokeBarrage",
     "AncientMagicks.shadow_barrage = HAM_ShadowBarrage",
-    "Water.bolt_1    = DA_Spell_Primary_Water_01",
-    "Water.bolt_2    = DA_Spell_Primary_Water_02",
-    "Water.waterfall = DA_Spell_Primary_Water_03",
-    "Water.tsunami   = DA_Spell_Primary_Water_04",
-    "Water.hold      = DA_Spell_Secondary_Water_HOLD",
+    "Water.bolt_1      = DA_Spell_Primary_Water_01",
+    "Water.bolt_2      = DA_Spell_Primary_Water_02",
+    "Water.waterfall_3 = DA_Spell_Primary_Water_03",
+    "Water.tsunami_4   = DA_Spell_Primary_Water_04",
+    "Water.secondary   = DA_Spell_Secondary_Water_HOLD",
     "Fire.bolt_1    = DA_Spell_Primary_Fire_01",
     "Fire.bolt_2    = DA_Spell_Primary_Fire_02",
-    "Fire.burst     = DA_Spell_Primary_Fire_03",
-    "Fire.explosion = DA_Spell_Primary_Fire_04",
-    "Fire.hold      = DA_Spell_Secondary_Fire_HOLD",
-    "Air.bolt_1 = DA_Spell_Primary_Air_01",
-    "Air.bolt_2 = DA_Spell_Primary_Air_02",
-    "Air.gust   = DA_Spell_Primary_Air_03",
-    "Air.vortex = DA_Spell_Primary_Air_04",
-    "Air.hold   = DA_Spell_Secondary_Air_HOLD",
-    "Earth.bolt_1 = DA_Spell_Primary_Earth_01",
-    "Earth.bolt_2 = DA_Spell_Primary_Earth_02",
-    "Earth.tunnel = DA_Spell_Primary_Earth_03",
-    "Earth.blast  = DA_Spell_Primary_Earth_04_NEW",
-    "Earth.hold   = DA_Spell_Secondary_Earth_HOLD"
+    "Fire.burst_3   = DA_Spell_Primary_Fire_03",
+    "Fire.meteor_4  = DA_Spell_Primary_Fire_04",
+    "Fire.secondary = DA_Spell_Secondary_Fire_HOLD",
+    "Air.bolt_1    = DA_Spell_Primary_Air_01",
+    "Air.bolt_2    = DA_Spell_Primary_Air_02",
+    "Air.gust_3    = DA_Spell_Primary_Air_03",
+    "Air.vortex_4  = DA_Spell_Primary_Air_04",
+    "Air.secondary = DA_Spell_Secondary_Air_HOLD",
+    "Earth.bolt_1    = DA_Spell_Primary_Earth_01",
+    "Earth.bolt_2    = DA_Spell_Primary_Earth_02",
+    "Earth.tunnel_3  = DA_Spell_Primary_Earth_03",
+    "Earth.blast_4   = DA_Spell_Primary_Earth_04_NEW",
+    "Earth.secondary = DA_Spell_Secondary_Earth_HOLD"
 }, "\n") .. "\n"
 
 local DEFAULT_COMBO_RULES_JSON_CONTENT = [[{
@@ -95,7 +95,7 @@ local DEFAULT_COMBO_RULES_JSON_CONTENT = [[{
       "enabled": true,
       "weight": 5,
       "stages": [
-        { "category": "Air", "spells": ["bolt_1", "bolt_2", "gust", "vortex"], "speed": 2.2 }
+        { "category": "Air", "spells": ["bolt_1", "bolt_2", "gust_3", "vortex_4"], "speed": 2.2 }
       ]
     },
     {
@@ -103,7 +103,7 @@ local DEFAULT_COMBO_RULES_JSON_CONTENT = [[{
       "enabled": true,
       "weight": 5,
       "stages": [
-        { "category": "Water", "spells": ["bolt_1", "bolt_2", "waterfall", "tsunami"], "speed": 2.2 }
+        { "category": "Water", "spells": ["bolt_1", "bolt_2", "waterfall_3", "tsunami_4"], "speed": 2.2 }
       ]
     },
     {
@@ -121,7 +121,7 @@ local DEFAULT_COMBO_RULES_JSON_CONTENT = [[{
       "weight": 5,
       "stages": [
         { "category": "Fire", "spells": ["bolt_1", "bolt_2"], "speed": 2.2 },
-        { "category": "Air", "spells": ["gust", "vortex"], "speed": 2.2 }
+        { "category": "Air", "spells": ["gust_3", "vortex_4"], "speed": 2.2 }
       ]
     },
     {
@@ -129,7 +129,7 @@ local DEFAULT_COMBO_RULES_JSON_CONTENT = [[{
       "enabled": true,
       "weight": 5,
       "stages": [
-        { "category": "Earth", "spells": ["bolt_1", "bolt_2", "tunnel"], "speed": 2.0 },
+        { "category": "Earth", "spells": ["bolt_1", "bolt_2", "tunnel_3"], "speed": 2.0 },
         { "spell": "FlamesOfZamorak", "speed": 2.0 }
       ]
     }
@@ -192,6 +192,7 @@ local ORDERED_CONFIG_KEYS = {
     "AutoTargetMaxDistance", "AutoTargetConeDeg", "RequireLockOnForChainSpells",
     "EnableStaffDamageScaling", "StaffBaselineTier", "StaffTierStep", "StaffMasterworkBonus", "NoStaffDamageMultiplier", "WandDamageMultiplier",
     "EnforceSpellLevelRequirements", "DefaultCustomSpellRequiredMagicLevel", "NotifyOnLockedSpellCast", "LockedSpellNotifyStyle", "LockedSpellNotifyCooldownSec",
+    "EnableMultiJump", "AirJumpMaxCount", "EnableAirSurge", "AirSurgeKey", "AirSurgeSpeed", "AirSurgeDuration", "AirSurgeCooldown", "AirSurgeUpwardBoost",
     "MaxMoveSpeed", "ActiveComboRulesCount", "DetectedSpellsSummary"
 }
 
@@ -273,6 +274,14 @@ function ConfigManager.CreateDefaultConfig()
         NotifyOnLockedSpellCast = true,
         LockedSpellNotifyStyle = "auto",
         LockedSpellNotifyCooldownSec = 1.5,
+        EnableMultiJump = true,
+        AirJumpMaxCount = 5,
+        EnableAirSurge = true,
+        AirSurgeKey = "B",
+        AirSurgeSpeed = 1400.0,
+        AirSurgeDuration = 0.25,
+        AirSurgeCooldown = 0.35,
+        AirSurgeUpwardBoost = 0.0,
         MaxMoveSpeed = 600.0,
         ActiveComboRulesCount = "Loading combo_rules.json...",
         DetectedSpellsSummary = "Auto-detecting on world load..."
@@ -1456,6 +1465,14 @@ function ConfigManager.LoadConfigFile(paths, config, state, logFn, forceRebuildM
                 elseif k == "NotifyOnLockedSpellCast" then config.NotifyOnLockedSpellCast = ConfigManager.ParseBool(v, true)
                 elseif k == "LockedSpellNotifyStyle" then config.LockedSpellNotifyStyle = (v ~= "" and v:lower() or "auto")
                 elseif k == "LockedSpellNotifyCooldownSec" then config.LockedSpellNotifyCooldownSec = math.max(0.25, tonumber(v) or 1.5)
+                elseif k == "EnableMultiJump" then config.EnableMultiJump = ConfigManager.ParseBool(v, true)
+                elseif k == "AirJumpMaxCount" then config.AirJumpMaxCount = math.max(1, math.min(99, math.floor(tonumber(v) or 5)))
+                elseif k == "EnableAirSurge" then config.EnableAirSurge = ConfigManager.ParseBool(v, true)
+                elseif k == "AirSurgeKey" then config.AirSurgeKey = (v ~= "" and v or "B")
+                elseif k == "AirSurgeSpeed" then config.AirSurgeSpeed = math.max(200.0, math.min(5000.0, tonumber(v) or 1400.0))
+                elseif k == "AirSurgeDuration" then config.AirSurgeDuration = math.max(0.0, math.min(2.0, tonumber(v) or 0.25))
+                elseif k == "AirSurgeCooldown" then config.AirSurgeCooldown = math.max(0.05, math.min(10.0, tonumber(v) or 0.35))
+                elseif k == "AirSurgeUpwardBoost" then config.AirSurgeUpwardBoost = math.max(-500.0, math.min(1500.0, tonumber(v) or 0.0))
                 elseif k == "MaxMoveSpeed" then config.MaxMoveSpeed = tonumber(v) or 600.0
                 elseif k == "ActiveComboRulesCount" then config.ActiveComboRulesCount = v
                 elseif k == "DetectedSpellsSummary" then config.DetectedSpellsSummary = v

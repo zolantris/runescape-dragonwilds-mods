@@ -12,55 +12,40 @@ AncientMagicks.blood_barrage  = HAM_BloodBarrage
 AncientMagicks.smoke_barrage  = HAM_SmokeBarrage
 AncientMagicks.shadow_barrage = HAM_ShadowBarrage
 
-AncientMagicks.ice_blitz      = HAM_IceBlitz
-AncientMagicks.blood_blitz    = HAM_BloodBlitz
-AncientMagicks.smoke_blitz    = HAM_SmokeBlitz
-AncientMagicks.shadow_blitz   = HAM_ShadowBlitz
-
-AncientMagicks.ice_burst      = HAM_IceBurst
-AncientMagicks.blood_burst    = HAM_BloodBurst
-AncientMagicks.smoke_burst    = HAM_SmokeBurst
-AncientMagicks.shadow_burst   = HAM_ShadowBurst
-
-AncientMagicks.ice_rush       = HAM_IceRush
-AncientMagicks.blood_rush     = HAM_BloodRush
-AncientMagicks.smoke_rush     = HAM_SmokeRush
-AncientMagicks.shadow_rush    = HAM_ShadowRush
-
 AncientMagicks.ancient_ice    = DA_AncientStaff_IceBarrage
 
 # ==============================================================================
 # WATER
 # ==============================================================================
-Water.bolt_1    = DA_Spell_Primary_Water_01
-Water.bolt_2    = DA_Spell_Primary_Water_02
-Water.waterfall = DA_Spell_Primary_Water_03
-Water.tsunami   = DA_Spell_Primary_Water_04
-Water.hold      = DA_Spell_Secondary_Water_HOLD
+Water.bolt_1      = DA_Spell_Primary_Water_01
+Water.bolt_2      = DA_Spell_Primary_Water_02
+Water.waterfall_3 = DA_Spell_Primary_Water_03
+Water.tsunami_4   = DA_Spell_Primary_Water_04
+Water.secondary   = DA_Spell_Secondary_Water_HOLD
 
 # ==============================================================================
 # FIRE
 # ==============================================================================
 Fire.bolt_1    = DA_Spell_Primary_Fire_01
 Fire.bolt_2    = DA_Spell_Primary_Fire_02
-Fire.burst     = DA_Spell_Primary_Fire_03
-Fire.meteor = DA_Spell_Primary_Fire_04
-Fire.hold      = DA_Spell_Secondary_Fire_HOLD
+Fire.burst_3   = DA_Spell_Primary_Fire_03
+Fire.meteor_4  = DA_Spell_Primary_Fire_04
+Fire.secondary = DA_Spell_Secondary_Fire_HOLD
 
 # ==============================================================================
 # AIR
 # ==============================================================================
-Air.bolt_1 = DA_Spell_Primary_Air_01
-Air.bolt_2 = DA_Spell_Primary_Air_02
-Air.gust   = DA_Spell_Primary_Air_03
-Air.vortex = DA_Spell_Primary_Air_04
-Air.hold   = DA_Spell_Secondary_Air_HOLD
+Air.bolt_1    = DA_Spell_Primary_Air_01
+Air.bolt_2    = DA_Spell_Primary_Air_02
+Air.gust_3    = DA_Spell_Primary_Air_03
+Air.vortex_4  = DA_Spell_Primary_Air_04
+Air.secondary = DA_Spell_Secondary_Air_HOLD
 
 # ==============================================================================
 # EARTH
 # ==============================================================================
-Earth.bolt_1 = DA_Spell_Primary_Earth_01
-Earth.bolt_2 = DA_Spell_Primary_Earth_02
-Earth.tunnel = DA_Spell_Primary_Earth_03
-Earth.blast  = DA_Spell_Primary_Earth_04_NEW
-Earth.hold   = DA_Spell_Secondary_Earth_HOLD
+Earth.bolt_1    = DA_Spell_Primary_Earth_01
+Earth.bolt_2    = DA_Spell_Primary_Earth_02
+Earth.tunnel_3  = DA_Spell_Primary_Earth_03
+Earth.blast_4   = DA_Spell_Primary_Earth_04_NEW
+Earth.secondary = DA_Spell_Secondary_Earth_HOLD
