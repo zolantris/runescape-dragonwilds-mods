@@ -1075,6 +1075,8 @@ local function RunMainGameThreadTick()
         local entry = State.SpellRegistry and State.SpellRegistry[tostring(spellName):lower()]
         if not entry then return false end
         return CombatEngine.TriggerSpellEntryForPlayer(Config, State, pawn, entry, DebugLog, combatMagic) == true
+    end, function()
+        CustomSpells.StopForcedMontage(State, pawn)
     end)
 
     local modDown = CombatEngine.IsModifierDown(Config, pc)

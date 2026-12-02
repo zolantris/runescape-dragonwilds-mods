@@ -472,6 +472,33 @@
       "default": true
     },
     {
+      "key": "AirSurgeHoldSpeed",
+      "type": "slider",
+      "label": "Hold Air Surge Speed (cm/s)",
+      "description": "Continuous forward speed while holding Air Surge in mid-air (preserves higher momentum).",
+      "min": 400,
+      "max": 6000,
+      "step": 100,
+      "default": 2200
+    },
+    {
+      "key": "AirSurgeHoldSpell",
+      "type": "text",
+      "label": "Hold Air Surge Looping Spell",
+      "description": "Spell Studio spell looped while holding Air Surge for VFX, SFX, and air-dash animation (cleanly stopped on release).",
+      "default": "AirSurgeDirectional"
+    },
+    {
+      "key": "AirSurgeHoldLoopIntervalSec",
+      "type": "slider",
+      "label": "Hold Surge Spell Loop Interval (s)",
+      "description": "How often (in seconds) Hold Air Surge re-triggers its looping VFX/SFX/animation spell.",
+      "min": 0.1,
+      "max": 2.0,
+      "step": 0.05,
+      "default": 0.3
+    },
+    {
       "key": "AirSurgeHoldStaminaPerSec",
       "type": "slider",
       "label": "Hold Air Surge Stamina / Sec",

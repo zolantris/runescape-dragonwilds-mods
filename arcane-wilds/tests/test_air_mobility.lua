@@ -581,35 +581,50 @@ T.Suite("AirMobility - Timeline Surge Cue", function()
         local state = {}
         local cfg = {
             EnableHoldAirSurge = true,
+            AirSurgeHoldSpeed = 2400.0,
+            AirSurgeHoldSpell = "AirSurgeDirectional",
+            AirSurgeHoldLoopIntervalSec = 0.25,
             AirSurgeHoldStaminaPerSec = 20.0,
             AirSurgeHoldMinStamina = 5.0,
             AirSurgeSpeed = 1400.0,
             AirSurgeUpwardBoost = 0.0,
         }
+        local loopedSpells = {}
+        local stopAnimCount = 0
+        local triggerFn = function(name) table.insert(loopedSpells, name); return true end
+        local stopFn = function() stopAnimCount = stopAnimCount + 1 end
 
-        -- Hold tick 1: preserves 2200 horizontal momentum (> 1400), suspends gravity, drains stamina
-        T.AssertTrue(AirMobility.TickHoldSurge(1.0, cfg, state, pc, pawn, true, true))
+        -- Hold tick 1: uses AirSurgeHoldSpeed (2400 > 2200), suspends gravity, drains stamina, casts looping spell
+        T.AssertTrue(AirMobility.TickHoldSurge(1.0, cfg, state, pc, pawn, true, true, triggerFn, stopFn))
         T.AssertEq(#launches, 1)
-        T.AssertNear(launches[1].vel.X, 2200.0, 1e-3)
+        T.AssertNear(launches[1].vel.X, 2400.0, 1e-3)
         T.AssertNear(mc.GravityScale, 0.0, 1e-6)
         T.AssertTrue(currentStamina < 20.0)
+        T.AssertEq(#loopedSpells, 1)
 
-        -- Hold tick 2 (0.1s later): drains 2.0 stamina
+        -- Hold tick 2 (0.1s later): drains 2.0 stamina, does NOT re-cast spell yet (< 0.25s interval)
         local prevStam = currentStamina
-        T.AssertTrue(AirMobility.TickHoldSurge(1.1, cfg, state, pc, pawn, true, true))
+        T.AssertTrue(AirMobility.TickHoldSurge(1.1, cfg, state, pc, pawn, true, true, triggerFn, stopFn))
         T.AssertNear(prevStam - currentStamina, 2.0, 1e-3)
+        T.AssertEq(#loopedSpells, 1)
 
-        -- Stamina drops to cutoff (5.0) -> stops hold surge and restores GravityScale
+        -- Hold tick 3 (0.3s after tick 1): re-casts looping spell (>= 0.25s interval)
+        T.AssertTrue(AirMobility.TickHoldSurge(1.3, cfg, state, pc, pawn, true, true, triggerFn, stopFn))
+        T.AssertEq(#loopedSpells, 2)
+
+        -- Stamina drops to cutoff (5.0) -> stops hold surge, restores GravityScale, calls stopAnimFn
         currentStamina = 4.0
-        T.AssertFalse(AirMobility.TickHoldSurge(1.2, cfg, state, pc, pawn, true, true))
+        T.AssertFalse(AirMobility.TickHoldSurge(1.4, cfg, state, pc, pawn, true, true, triggerFn, stopFn))
         T.AssertNear(mc.GravityScale, 1.5, 1e-6)
         T.AssertFalse(state._HoldSurgeActive)
+        T.AssertEq(stopAnimCount, 1)
 
-        -- Refill stamina, hold again, then release -> restores GravityScale
+        -- Refill stamina, hold again, then release -> restores GravityScale and calls stopAnimFn
         currentStamina = 30.0
-        T.AssertTrue(AirMobility.TickHoldSurge(2.0, cfg, state, pc, pawn, true, true))
+        T.AssertTrue(AirMobility.TickHoldSurge(2.0, cfg, state, pc, pawn, true, true, triggerFn, stopFn))
         T.AssertNear(mc.GravityScale, 0.0, 1e-6)
-        T.AssertFalse(AirMobility.TickHoldSurge(2.1, cfg, state, pc, pawn, false, true))
+        T.AssertFalse(AirMobility.TickHoldSurge(2.1, cfg, state, pc, pawn, false, true, triggerFn, stopFn))
         T.AssertNear(mc.GravityScale, 1.5, 1e-6)
+        T.AssertEq(stopAnimCount, 2)
     end)
 end)
