@@ -819,7 +819,8 @@ local function TickActiveMacro(now, pawn, combatMagic)
         end
     end
 
-    if curActorData and expectedEntry and expectedEntry.spellObj and curActorData == expectedEntry.spellObj then
+    if curActor and curActor ~= State._LastCompletedSpellActor
+        and curActorData and expectedEntry and expectedEntry.spellObj and curActorData == expectedEntry.spellObj then
         if not State.StepInFlight or State.InFlightSpellObj ~= curActorData then
             State.StepInFlight = true
             State.InFlightSpellObj = curActorData
@@ -851,7 +852,7 @@ local function TickActiveMacro(now, pawn, combatMagic)
         local minStepElapsed = math.max(0.05, 0.20 / speedScale)
         local recoveryCancelElapsed = math.max(0.08, 0.28 / speedScale)
         local normalStepReady = (curActor == nil and ((not stillPlayingMontage and elapsed >= minStepElapsed) or (elapsed >= recoveryCancelElapsed)))
-            or (curActorData ~= nil and curActorData ~= State.InFlightSpellObj)
+            or (elapsed >= minStepElapsed and curActorData ~= nil and curActorData ~= State.InFlightSpellObj)
         local castCompleted = suppressStepReady or (not isSuppressStep and (normalStepReady or specialCastReady))
         local safetyTimeout = elapsed >= stepSafetyCap
         if castCompleted or safetyTimeout then
@@ -862,10 +863,11 @@ local function TickActiveMacro(now, pawn, combatMagic)
                     DebugLog(string.format("Pausing %.2fs after special sequence before next step/cycle", pauseSec))
                 end
             end
+            State._LastCompletedSpellActor = curActor
             State.StepInFlight = false
             State.InFlightSpellObj = nil
             State._AppliedPadForCurrentStep = false
-        CombatEngine.AdvanceLockedMacro(Config, State, pawn, combatMagic, DebugLog)
+            CombatEngine.AdvanceLockedMacro(Config, State, pawn, combatMagic, DebugLog)
         end
     else
         local curChained = nil

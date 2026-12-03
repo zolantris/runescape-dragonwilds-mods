@@ -29,14 +29,14 @@
 
 ### Quick-Cast Hotkeys & EnhancedInput Suppression
 * **Direct Spell & Combo Hotkeys (`quick_cast.json` & Mod Menu)**:
-  * Cast any custom spell, native `DA_Spell_*` asset, or inline combo chain instantly—even without a magic weapon equipped—using keyboard and controller bindings with `Block`, `Run` (`Shift` / `L3`), `Special` (`MMB` / `RB` / `RT`), `Shift`, `Alt`, `Ctrl`, or `None` modifiers (plus `GP_L3`, `GP_R3`, D-Pad aliases, and per-binding `controllerModifier` overrides).
+  * Cast any custom spell, native `DA_Spell_*` asset, or inline combo chain instantly—even without a magic weapon equipped—using keyboard and controller bindings with `Block`, `Run` (`Shift` / `L3`), `Secondary` (`MMB` / `RB` / `RT`), `Shift`, `Alt`, `Ctrl`, or `None` modifiers (plus `GP_L3`, `GP_R3`, D-Pad aliases, and per-binding `controllerModifier` overrides).
   * Ships with 11 default bindings in `quick_cast.json` (layered alongside your custom bindings in Arcane Wilds Studio, with per-default toggle and live hotkey conflict flagging):
     * `Block + 1` / `GP_X` -> **Fire Blast** *(auto-upgrades to **Flames of Zamorak** at Magic 20+)*
     * `Block + 2` / `GP_Y` -> **Air Blast** *(auto-upgrades to **Storm of Armadyl** at Magic 77+)*
     * `Block + 3` / `GP_B` -> **Surge Directional** *(directional surge dodge)*
     * `Block + 4` / `GP_A` -> **Windstep** (`USD_Windstep` utility spell — requires Windstep on hotbar/radial)
     * `Block + 5–8` / `D-Pad` -> Utility Magic shortcuts: **Personal Chest** (`USD_AccessPersonalChest`), **Axtral Projection** (`USD_AxtralProjection`), **Splinter** (`USD_Splinter`), **Rocksplosion** (`USD_Rocksplosion`)
-    * `Special + 1–3` / `GP_X, Y, B` -> **Fire Blast**, **Elemental Cataclysm**, **Saradomin Strike**
+    * `Secondary + 1–3` / `GP_X, Y, B` -> **Fire Blast**, **Elemental Cataclysm**, **Saradomin Strike**
 * **Conflict-Free Input Suppression (`QuickCastSuppressGameActions=true`)**: Dynamically constructs a high-priority `UInputMappingContext` and `UInputAction` at runtime while holding your Quick-Cast modifier so vanilla Hotbar 1–4 and controller face-button actions do not trigger alongside Quick-Cast, restoring normal bindings immediately on release.
 
 ### Animation Pacing, Special Abilities & Rune Accuracy

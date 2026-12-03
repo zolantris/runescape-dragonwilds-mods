@@ -5,7 +5,7 @@ import { createCombobox } from "./combobox.js";
 const MODIFIERS = [
   { value: "BLOCK", label: "BLOCK (RMB / LT / LB)" },
   { value: "RUN", label: "RUN (Shift / L3)" },
-  { value: "SPECIAL", label: "SPECIAL (MMB / RB)" },
+  { value: "SECONDARY", label: "SECONDARY (MMB / RB)" },
   { value: "SHIFT", label: "SHIFT" },
   { value: "ALT", label: "ALT" },
   { value: "CTRL", label: "CTRL" },
@@ -16,7 +16,7 @@ const CTRL_MODIFIERS = [
   { value: "", label: "Controller: Same" },
   { value: "BLOCK", label: "Controller: BLOCK (LT / LB)" },
   { value: "RUN", label: "Controller: RUN (L3)" },
-  { value: "SPECIAL", label: "Controller: SPECIAL (RB / RT)" },
+  { value: "SECONDARY", label: "Controller: SECONDARY (RB / RT)" },
   { value: "GP_L3", label: "Controller: GP_L3 (Left Stick)" },
   { value: "GP_R3", label: "Controller: GP_R3 (Right Stick)" },
   { value: "GP_LT", label: "Controller: GP_LT" },
@@ -32,7 +32,7 @@ const QUICK_KEY_GROUPS = [
     items: [
       { value: "BLOCK", label: "BLOCK (RMB / LT / LB)" },
       { value: "RUN", label: "RUN (Shift / L3)" },
-      { value: "SPECIAL", label: "SPECIAL (MMB / RB/RT)" },
+      { value: "SECONDARY", label: "SECONDARY (MMB / RB/RT)" },
     ],
   },
   {
@@ -259,7 +259,7 @@ export class QuickCastTab {
     const hint = document.createElement("div");
     hint.className = "qc-hint";
     hint.innerHTML =
-      `<strong>Layered Quick-Cast:</strong> Custom bindings persist alongside mod defaults—toggle individual mod defaults off below or click <strong>Clone</strong> to customize one. <strong>Shared Actions:</strong> <code>BLOCK</code> (RMB / LT / LB), <code>RUN</code> (Shift / L3), <code>SPECIAL</code> (MMB / RB / RT) work across PC &amp; Controller when Controller Modifier is <em>Same</em>.`;
+      `<strong>Layered Quick-Cast:</strong> Custom bindings persist alongside mod defaults—toggle individual mod defaults off below or click <strong>Clone</strong> to customize one. <strong>Shared Actions:</strong> <code>BLOCK</code> (RMB / LT / LB), <code>RUN</code> (Shift / L3), <code>SECONDARY</code> (MMB / RB / RT) work across PC &amp; Controller when Controller Modifier is <em>Same</em>.`;
     this.containerEl.appendChild(hint);
 
     // Legacy overrideDefaults banner
@@ -316,8 +316,8 @@ export class QuickCastTab {
 
         const modSel = document.createElement("select");
         modSel.className = "select";
-        modSel.title = "PC or Shared modifier (e.g. BLOCK, RUN, SPECIAL)";
-        const curMod = b.modifier || "BLOCK";
+        modSel.title = "PC or Shared modifier (e.g. BLOCK, RUN, SECONDARY)";
+        const curMod = b.modifier === "SPECIAL" ? "SECONDARY" : (b.modifier || "BLOCK");
         let modFound = false;
         MODIFIERS.forEach((m) => {
           const opt = document.createElement("option");
@@ -344,8 +344,8 @@ export class QuickCastTab {
 
         const ctrlModSel = document.createElement("select");
         ctrlModSel.className = "select";
-        ctrlModSel.title = "Optional controller-only modifier override (leave as Same to share BLOCK / RUN / SPECIAL)";
-        const curCtrlMod = b.controllerModifier || "";
+        ctrlModSel.title = "Optional controller-only modifier override (leave as Same to share BLOCK / RUN / SECONDARY)";
+        const curCtrlMod = b.controllerModifier === "SPECIAL" ? "SECONDARY" : (b.controllerModifier || "");
         let ctrlModFound = false;
         CTRL_MODIFIERS.forEach((cm) => {
           const opt = document.createElement("option");

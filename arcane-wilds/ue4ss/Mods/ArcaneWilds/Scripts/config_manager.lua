@@ -158,9 +158,9 @@ local DEFAULT_QUICK_CAST_JSON_CONTENT = table.concat({
     '    { "id": "default.axtral_projection", "enabled": true, "modifier": "BLOCK", "keys": ["6", "GP_RIGHT"], "target": "USD_AxtralProjection" },',
     '    { "id": "default.splinter", "enabled": true, "modifier": "BLOCK", "keys": ["7", "GP_DOWN"], "target": "USD_Splinter" },',
     '    { "id": "default.rocksplosion", "enabled": true, "modifier": "BLOCK", "keys": ["8", "GP_LEFT"], "target": "USD_Rocksplosion" },',
-    '    { "id": "default.special_fire_blast", "enabled": true, "modifier": "SPECIAL", "keys": ["1", "GP_X"], "target": "FireBlast" },',
-    '    { "id": "default.special_elemental_cataclysm", "enabled": true, "modifier": "SPECIAL", "keys": ["2", "GP_Y"], "target": "ElementalCataclysm" },',
-    '    { "id": "default.special_saradomin_strike", "enabled": true, "modifier": "SPECIAL", "keys": ["3", "GP_B"], "target": "SaradominStrike" }',
+    '    { "id": "default.special_fire_blast", "enabled": true, "modifier": "SECONDARY", "keys": ["1", "GP_X"], "target": "FireBlast" },',
+    '    { "id": "default.special_elemental_cataclysm", "enabled": true, "modifier": "SECONDARY", "keys": ["2", "GP_Y"], "target": "ElementalCataclysm" },',
+    '    { "id": "default.special_saradomin_strike", "enabled": true, "modifier": "SECONDARY", "keys": ["3", "GP_B"], "target": "SaradominStrike" }',
     '  ]',
     '}'
 }, "\n") .. "\n"
@@ -168,7 +168,7 @@ local DEFAULT_QUICK_CAST_JSON_CONTENT = table.concat({
 local DEFAULT_QUICK_CAST_CONTENT = table.concat({
     "# ArcaneWilds Quick-Cast Hotkeys (Hot-Reloaded Automatically on Save!)",
     "# Syntax: [Modifier +] Key1, Key2 = SpellName (or Category@spell:speed -> ...)",
-    "# Modifiers: Block (RMB / LT / RB), Run (Shift / L3), Special (MMB / RB / RT), Shift, Alt, Ctrl, None",
+    "# Modifiers: Block (RMB / LT / RB), Run (Shift / L3), Secondary (MMB / RB / RT), Shift, Alt, Ctrl, None",
     "# Controller Aliases: GP_X, GP_Y, GP_B, GP_A, GP_LB, GP_RB, GP_LT, GP_RT, GP_L3, GP_R3, GP_UP/DOWN/LEFT/RIGHT",
     "Block + 1, GP_X = FireBlast",
     "Block + 2, GP_Y = AirBlast",
@@ -978,7 +978,7 @@ local function SerializeQuickCastFromConfig(config)
     local lines = {
         "# ArcaneWilds Quick-Cast Hotkeys (Hot-Reloaded Automatically on Save!)",
         "# Syntax: [Modifier +] Key1, Key2 = SpellName (or Category@spell:speed -> ...)",
-        "# Modifiers: Block (RMB / LT / RB), Run (Shift / L3), Special (MMB / RB / RT), Shift, Alt, Ctrl, None",
+        "# Modifiers: Block (RMB / LT / RB), Run (Shift / L3), Secondary (MMB / RB / RT), Shift, Alt, Ctrl, None",
         "# Controller Aliases: GP_X, GP_Y, GP_B, GP_A, GP_LB, GP_RB, GP_LT, GP_RT, GP_L3, GP_R3, GP_UP/DOWN/LEFT/RIGHT"
     }
     for i = 1, 4 do
