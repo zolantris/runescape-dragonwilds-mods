@@ -1785,7 +1785,7 @@ T.Suite("combat_engine coverage", function()
         T.AssertFalse(SpellScanner.HasModifiedSpellDamage())
     end)
 
-    T.Test("CombatEngine.TriggerSpellEntryForPlayer never mutates native USpellModule_Damage.DamageAmount", function()
+    T.Test("CombatEngine.TriggerSpellEntryForPlayer applies scaled DamageAmount during trigger and immediately restores baseline", function()
         Mock.Reset()
         SpellScanner.ClearSnapshots()
         ProgressionScaling.ClearCache()
@@ -1824,6 +1824,7 @@ T.Suite("combat_engine coverage", function()
                 GetPlayerEquipmentComponent = function() return equipComp end
             })
 
+            local logs = {}
             local state = MakeState()
             local cfg = {
                 EnableStaffDamageScaling = true,
@@ -1837,10 +1838,11 @@ T.Suite("combat_engine coverage", function()
                 spellObj = spellObj
             }
 
-            local ok = CombatEngine.TriggerSpellEntryForPlayer(cfg, state, pawn, entry, nil, nil)
+            local ok = CombatEngine.TriggerSpellEntryForPlayer(cfg, state, pawn, entry, function(m) table.insert(logs, m) end, nil)
             T.AssertTrue(ok)
-            -- Dragonwilds scales USpellModule_Damage natively; ArcaneWilds must never mutate DamageAmount
-            T.AssertNear(firedDamageAtTrigger, 10.0, 0.001)
+            -- Tier 3 with baseline 1 & step 0.30 => 1.60x => 10.0 * 1.60 = 16.0 at trigger time
+            T.AssertNear(firedDamageAtTrigger, 16.0, 0.001)
+            -- Immediately restored to 10.0 after trigger so vanilla LMB never double-scales
             T.AssertNear(dmgMod.DamageAmount, 10.0, 0.001)
             T.AssertFalse(SpellScanner.HasModifiedSpellDamage())
         end)

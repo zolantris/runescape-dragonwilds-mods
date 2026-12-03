@@ -1251,7 +1251,10 @@ function CombatEngine.TriggerSpellEntryForPlayer(config, state, pawn, entry, deb
         if not (entry.isSmash and config and config.KeepGroundSmashAnchored == true) then
             SpellScanner.UnlockSpellMovement(entry.spellObj, config and config.MaxMoveSpeed or 600.0)
         end
+        local dmgMult, dmgBrk = ProgressionScaling.ComputeDamageMultiplier(config, nil, pawn, entry, nil)
+        SpellScanner.ApplySpellDamageMultiplier(entry.spellObj, dmgMult, debugLogFn, dmgBrk)
         local okSpec = TryTriggerSpecialAbility(pawn, entry.spellObj, debugLogFn)
+        SpellScanner.RestoreAllSpellDamage()
         if okSpec then
             CombatEngine.AttachSpellCastingEquipment(pawn, combatMagic, debugLogFn)
             state.ModCastInFlightSpellObj = entry.spellObj
@@ -1287,7 +1290,15 @@ function CombatEngine.TriggerSpellEntryForPlayer(config, state, pawn, entry, deb
                         return
                     end
                     if bpLib and bpLib:IsValid() then
-                        bpLib:TriggerModularAbilityForPlayer(pawn, entry.spellObj)
+                        if not entry.isUtilitySpell then
+                            local dmgMult, dmgBrk = ProgressionScaling.ComputeDamageMultiplier(config, nil, pawn, entry, nil)
+                            SpellScanner.ApplySpellDamageMultiplier(entry.spellObj, dmgMult, debugLogFn, dmgBrk)
+                        end
+                        local okTrig, errTrig = pcall(function()
+                            bpLib:TriggerModularAbilityForPlayer(pawn, entry.spellObj)
+                        end)
+                        SpellScanner.RestoreAllSpellDamage()
+                        if not okTrig then error(errTrig) end
                     end
                 end
             end)

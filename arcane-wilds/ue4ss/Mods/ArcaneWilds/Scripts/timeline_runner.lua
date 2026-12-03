@@ -2090,7 +2090,16 @@ local function ExecuteCueOnGameThread(tlInst, cue, cueState, config, state, pawn
                 if not handledUtility then
                     local bpLib = StaticFindObject("/Script/Dominion.Default__DominionRuntimeBlueprintLibrary")
                     if IsValidUObject(bpLib) and HasUFunc(bpLib, "TriggerModularAbilityForPlayer") then
-                        bpLib:TriggerModularAbilityForPlayer(pawn, spObj)
+                        local okPS, PS = pcall(require, "progression_scaling")
+                        local okSS, SS = pcall(require, "spell_scanner")
+                        if okPS and PS and PS.ComputeDamageMultiplier and okSS and SS and SS.ApplySpellDamageMultiplier then
+                            local dmgMult, dmgBrk = PS.ComputeDamageMultiplier(tlInst.config, nil, pawn, reg or tlInst.entry, p)
+                            SS.ApplySpellDamageMultiplier(spObj, dmgMult, debugLogFn, dmgBrk)
+                        end
+                        pcall(function() bpLib:TriggerModularAbilityForPlayer(pawn, spObj) end)
+                        if okSS and SS and SS.RestoreAllSpellDamage then
+                            SS.RestoreAllSpellDamage()
+                        end
                     end
                 end
             end)
@@ -2249,7 +2258,16 @@ local function ExecuteCueOnGameThread(tlInst, cue, cueState, config, state, pawn
             pcall(function()
                 local bpLib = StaticFindObject("/Script/Dominion.Default__DominionRuntimeBlueprintLibrary")
                 if IsValidUObject(bpLib) and HasUFunc(bpLib, "TriggerModularAbilityForPlayer") then
-                    bpLib:TriggerModularAbilityForPlayer(pawn, targetEntry.spellObj)
+                    local okPS, PS = pcall(require, "progression_scaling")
+                    local okSS, SS = pcall(require, "spell_scanner")
+                    if not targetEntry.isUtilitySpell and okPS and PS and PS.ComputeDamageMultiplier and okSS and SS and SS.ApplySpellDamageMultiplier then
+                        local dmgMult, dmgBrk = PS.ComputeDamageMultiplier(tlInst.config, nil, pawn, targetEntry, p)
+                        SS.ApplySpellDamageMultiplier(targetEntry.spellObj, dmgMult, debugLogFn, dmgBrk)
+                    end
+                    pcall(function() bpLib:TriggerModularAbilityForPlayer(pawn, targetEntry.spellObj) end)
+                    if okSS and SS and SS.RestoreAllSpellDamage then
+                        SS.RestoreAllSpellDamage()
+                    end
                 end
             end)
         end
