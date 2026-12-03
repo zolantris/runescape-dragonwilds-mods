@@ -950,17 +950,42 @@ local function TickAutoAttack(now, pc, pawn, combatMagic)
         end
         local anchor = EquipmentRunes.DetectEquippedCategory(pawn, combatMagic, State, DebugLog)
         if not anchor then return end
+        local anchorKey = anchor:lower()
         local _, mappedSpell = CombatEngine.ResolveClosestElementSpellAndCategory(State, anchor, State.LastKnownWeaponSuffix)
-        local chain = anchor and State.SpellChains[anchor:lower()]
-        local starterName = (mappedSpell) or (chain and chain.stepNames and chain.stepNames[0])
-        local starterEntry = starterName and State.SpellRegistry[starterName:lower()]
-        if starterEntry and starterEntry.spellObj and starterEntry.spellObj:IsValid() then
-            if CombatEngine.TriggerSpellEntryForPlayer(Config, State, pawn, starterEntry, DebugLog, combatMagic) then
+        local chain = State.SpellChains and State.SpellChains[anchorKey]
+        local stepList = {}
+        if chain and chain.stepNames then
+            for idx = 0, 3 do
+                local sName = chain.stepNames[idx]
+                if sName and sName ~= "" then
+                    stepList[#stepList + 1] = sName
+                end
+            end
+        end
+        local chosenName = nil
+        if #stepList > 0 then
+            if State._HoldAttackChainAnchor ~= anchorKey or (now - (State._HoldAttackLastTime or 0)) > 2.0 then
+                State._HoldAttackChainAnchor = anchorKey
+                State._HoldAttackChainStep = 1
+            end
+            local stepIdx = State._HoldAttackChainStep or 1
+            if stepIdx < 1 or stepIdx > #stepList then stepIdx = 1 end
+            chosenName = stepList[stepIdx]
+        else
+            chosenName = mappedSpell
+        end
+        local chosenEntry = chosenName and State.SpellRegistry[chosenName:lower()]
+        if chosenEntry and chosenEntry.spellObj and chosenEntry.spellObj:IsValid() then
+            if CombatEngine.TriggerSpellEntryForPlayer(Config, State, pawn, chosenEntry, DebugLog, combatMagic) then
                 State.PendingAnchorReturn = false
                 State.LastAutoAttackTime = now
                 State.LastTriggeredSpellTime = now
+                State._HoldAttackLastTime = now
+                if #stepList > 0 then
+                    State._HoldAttackChainStep = ((State._HoldAttackChainStep or 1) % #stepList) + 1
+                end
                 State.StepInFlight = true
-                State.InFlightSpellObj = starterEntry.spellObj
+                State.InFlightSpellObj = chosenEntry.spellObj
                 State.InFlightStartedTime = now
             end
         end

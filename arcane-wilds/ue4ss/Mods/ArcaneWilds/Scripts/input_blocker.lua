@@ -10,8 +10,8 @@ InputBlocker.DEFAULT_PRIMARY_KEYS = {
     "LeftMouseButton",
     "Gamepad_RightTrigger"
 }
-InputBlocker.SPECIAL_ACTION_PATH = "/Game/Gameplay/Inputs/Actions/Basic/IA_SpecialAction.IA_SpecialAction"
-InputBlocker.DEFAULT_SPECIAL_KEYS = {
+InputBlocker.SECONDARY_ACTION_PATH = "/Game/Gameplay/Inputs/Actions/Basic/IA_SpecialAction.IA_SpecialAction"
+InputBlocker.DEFAULT_SECONDARY_KEYS = {
     "MiddleMouseButton",
     "Gamepad_RightShoulder"
 }
@@ -313,9 +313,9 @@ function InputBlocker.GetPrimaryActionKeys(state)
     return InputBlocker.ResolveActionKeys(state, InputBlocker.PRIMARY_ACTION_PATH, InputBlocker.DEFAULT_PRIMARY_KEYS)
 end
 
-function InputBlocker.GetSpecialActionKeys(state)
-    local raw = InputBlocker.ResolveActionKeys(state, InputBlocker.SPECIAL_ACTION_PATH, InputBlocker
-        .DEFAULT_SPECIAL_KEYS)
+function InputBlocker.GetSecondaryActionKeys(state)
+    local raw = InputBlocker.ResolveActionKeys(state, InputBlocker.SECONDARY_ACTION_PATH, InputBlocker
+        .DEFAULT_SECONDARY_KEYS)
     local primaryKeys = {}
     for _, pk in ipairs(InputBlocker.GetPrimaryActionKeys(state)) do
         primaryKeys[pk] = true
@@ -330,11 +330,11 @@ function InputBlocker.GetSpecialActionKeys(state)
     if #filtered > 0 then
         return filtered
     end
-    return CopyKeyList(InputBlocker.DEFAULT_SPECIAL_KEYS)
+    return CopyKeyList(InputBlocker.DEFAULT_SECONDARY_KEYS)
 end
 
 -- Shared actions: one name usable in quick-cast key lists / modifiers that expands to keyboard + controller keys.
--- BLOCK = RMB / LT, RUN = Shift / L3 click, SPECIAL = IA_SpecialAction (MMB / RB / RT).
+-- Keys can vary based on the active RSDragonwilds controller control schema (queried via EnhancedInput where available).
 InputBlocker.DEFAULT_BLOCK_KEYS = { "RightMouseButton", "Gamepad_LeftTrigger" }
 InputBlocker.DEFAULT_RUN_KEYS = { "LeftShift", "RightShift", "Gamepad_LeftThumbstick" }
 
@@ -344,9 +344,12 @@ end
 
 local SHARED_ACTION_ALIASES = {
     BLOCK = "BLOCK",
-    SPECIAL = "SPECIAL",
-    SPECIALACTION = "SPECIAL",
-    SPECIAL_ACTION = "SPECIAL",
+    SECONDARY = "SECONDARY",
+    SECONDARYACTION = "SECONDARY",
+    SECONDARY_ACTION = "SECONDARY",
+    SPECIAL = "SECONDARY",
+    SPECIALACTION = "SECONDARY",
+    SPECIAL_ACTION = "SECONDARY",
     RUN = "RUN",
     SPRINT = "RUN",
 }
@@ -361,8 +364,8 @@ function InputBlocker.ResolveSharedAction(state, token)
     local name = InputBlocker.GetSharedActionName(token)
     if name == "BLOCK" then
         return InputBlocker.GetBlockActionKeys(state)
-    elseif name == "SPECIAL" then
-        return InputBlocker.GetSpecialActionKeys(state)
+    elseif name == "SECONDARY" then
+        return InputBlocker.GetSecondaryActionKeys(state)
     elseif name == "RUN" then
         return CopyKeyList(InputBlocker.DEFAULT_RUN_KEYS)
     end
@@ -489,8 +492,8 @@ function InputBlocker.CollectActiveSuppressedKeys(config, pc, bindings, parseKey
         end
     end
 
-    -- Primary (LMB / RT) and Secondary (MMB / RB / LB) attack keys are distinct from Special actions
-    -- and must never be intercepted unless the user is actively holding Block.
+    -- Primary and Secondary attack keys (including dynamically resolved keys for the active controller control schema)
+    -- must never be intercepted unless the user is actively holding Block.
     local primaryOrSecondaryAttackKeys = {
         LeftMouseButton = true,
         Gamepad_RightTrigger = true,
@@ -498,6 +501,12 @@ function InputBlocker.CollectActiveSuppressedKeys(config, pc, bindings, parseKey
         Gamepad_RightShoulder = true,
         Gamepad_LeftShoulder = true,
     }
+    for _, pk in ipairs(InputBlocker.GetPrimaryActionKeys(state)) do
+        primaryOrSecondaryAttackKeys[pk] = true
+    end
+    for _, sk in ipairs(InputBlocker.GetSecondaryActionKeys(state)) do
+        primaryOrSecondaryAttackKeys[sk] = true
+    end
     local isBlocking = isModifierSatisfiedFn(pc, "BLOCK") == true
     local hasMagicWeapon = not (state and state.HasMagicWeaponEquipped == false)
 
@@ -513,13 +522,13 @@ function InputBlocker.CollectActiveSuppressedKeys(config, pc, bindings, parseKey
                     if config.QuickCastRequireModifier == false and (effMod == "BLOCK" or effMod == "RMB" or effMod == "MODIFIER") then
                         effMod = "NONE"
                     end
-                    local isSpecialMod = (InputBlocker.GetSharedActionName(effMod) == "SPECIAL")
-                    -- Never intercept primary/secondary attack keys (LMB / RT / MMB / RB / LB) unless actively holding Block,
-                    -- and never activate SPECIAL-modifier suppression when not holding a magic weapon (e.g. melee weapons).
+                    local isSecondaryMod = (InputBlocker.GetSharedActionName(effMod) == "SECONDARY")
+                    -- Never intercept primary/secondary attack keys unless actively holding Block,
+                    -- and never activate SECONDARY-modifier suppression when not holding a magic weapon (e.g. melee weapons).
                     if primaryOrSecondaryAttackKeys[k] and not isBlocking then
                         -- allow normal primary/secondary attack through
-                    elseif isSpecialMod and not hasMagicWeapon then
-                        -- allow normal melee special/secondary attacks without rebuilding EnhancedInput contexts
+                    elseif isSecondaryMod and not hasMagicWeapon then
+                        -- allow normal melee secondary/special attacks without rebuilding EnhancedInput contexts
                     elseif effMod ~= "NONE" and effMod ~= "" and isModifierSatisfiedFn(pc, effMod) then
                         seen[k] = true
                         table.insert(activeKeys, k)
