@@ -1785,7 +1785,7 @@ T.Suite("combat_engine coverage", function()
         T.AssertFalse(SpellScanner.HasModifiedSpellDamage())
     end)
 
-    T.Test("CombatEngine.TriggerSpellEntryForPlayer applies ComputeDamageMultiplier to SpellData before firing", function()
+    T.Test("CombatEngine.TriggerSpellEntryForPlayer never mutates native USpellModule_Damage.DamageAmount", function()
         Mock.Reset()
         SpellScanner.ClearSnapshots()
         ProgressionScaling.ClearCache()
@@ -1824,7 +1824,6 @@ T.Suite("combat_engine coverage", function()
                 GetPlayerEquipmentComponent = function() return equipComp end
             })
 
-            local logs = {}
             local state = MakeState()
             local cfg = {
                 EnableStaffDamageScaling = true,
@@ -1838,18 +1837,12 @@ T.Suite("combat_engine coverage", function()
                 spellObj = spellObj
             }
 
-            local ok = CombatEngine.TriggerSpellEntryForPlayer(cfg, state, pawn, entry, function(m) table.insert(logs, m) end, nil)
+            local ok = CombatEngine.TriggerSpellEntryForPlayer(cfg, state, pawn, entry, nil, nil)
             T.AssertTrue(ok)
-            -- Tier 3 with baseline 1 & step 0.30 => 1.60x => 10.0 * 1.60 = 16.0 at trigger time
-            T.AssertNear(firedDamageAtTrigger, 16.0, 0.001)
-            local sawDmgLog = false
-            for _, line in ipairs(logs) do
-                if line:find("SpellDamage [DA_Spell_Primary_Water_01]", 1, true) and line:find("orig=10.00 -> scaled=16.00", 1, true) then
-                    sawDmgLog = true
-                    break
-                end
-            end
-            T.AssertTrue(sawDmgLog, "expected SpellDamage orig->scaled debug log")
+            -- Dragonwilds scales USpellModule_Damage natively; ArcaneWilds must never mutate DamageAmount
+            T.AssertNear(firedDamageAtTrigger, 10.0, 0.001)
+            T.AssertNear(dmgMod.DamageAmount, 10.0, 0.001)
+            T.AssertFalse(SpellScanner.HasModifiedSpellDamage())
         end)
     end)
 

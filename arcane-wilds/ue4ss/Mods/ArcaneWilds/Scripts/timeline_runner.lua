@@ -2088,12 +2088,6 @@ local function ExecuteCueOnGameThread(tlInst, cue, cueState, config, state, pawn
                     end
                 end
                 if not handledUtility then
-                    local okPS, PS = pcall(require, "progression_scaling")
-                    local okSS, SS = pcall(require, "spell_scanner")
-                    if okPS and PS and PS.ComputeDamageMultiplier and okSS and SS and SS.ApplySpellDamageMultiplier then
-                        local dmgMult, dmgBrk = PS.ComputeDamageMultiplier(tlInst.config, nil, pawn, reg or tlInst.entry, p)
-                        SS.ApplySpellDamageMultiplier(spObj, dmgMult, debugLogFn, dmgBrk)
-                    end
                     local bpLib = StaticFindObject("/Script/Dominion.Default__DominionRuntimeBlueprintLibrary")
                     if IsValidUObject(bpLib) and HasUFunc(bpLib, "TriggerModularAbilityForPlayer") then
                         bpLib:TriggerModularAbilityForPlayer(pawn, spObj)
@@ -2253,14 +2247,6 @@ local function ExecuteCueOnGameThread(tlInst, cue, cueState, config, state, pawn
         -- Trigger base spell if the referenced custom spell has one (sub-spell bypasses rune cost / level gate)
         if not targetEntry.suppressBaseSpell and IsValidUObject(targetEntry.spellObj) then
             pcall(function()
-                if not targetEntry.isUtilitySpell then
-                    local okPS, PS = pcall(require, "progression_scaling")
-                    local okSS, SS = pcall(require, "spell_scanner")
-                    if okPS and PS and PS.ComputeDamageMultiplier and okSS and SS and SS.ApplySpellDamageMultiplier then
-                        local dmgMult, dmgBrk = PS.ComputeDamageMultiplier(tlInst.config, nil, pawn, targetEntry, p)
-                        SS.ApplySpellDamageMultiplier(targetEntry.spellObj, dmgMult, debugLogFn, dmgBrk)
-                    end
-                end
                 local bpLib = StaticFindObject("/Script/Dominion.Default__DominionRuntimeBlueprintLibrary")
                 if IsValidUObject(bpLib) and HasUFunc(bpLib, "TriggerModularAbilityForPlayer") then
                     bpLib:TriggerModularAbilityForPlayer(pawn, targetEntry.spellObj)
