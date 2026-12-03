@@ -2096,9 +2096,13 @@ local function ExecuteCueOnGameThread(tlInst, cue, cueState, config, state, pawn
                             local dmgMult, dmgBrk = PS.ComputeDamageMultiplier(tlInst.config, nil, pawn, reg or tlInst.entry, p)
                             SS.ApplySpellDamageMultiplier(spObj, dmgMult, debugLogFn, dmgBrk)
                         end
+                        local okCE, ce = pcall(require, "combat_engine")
+                        if okCE and ce and ce.BeginModSpellTrigger then
+                            ce.BeginModSpellTrigger(state)
+                        end
                         pcall(function() bpLib:TriggerModularAbilityForPlayer(pawn, spObj) end)
-                        if okSS and SS and SS.RestoreAllSpellDamage then
-                            SS.RestoreAllSpellDamage()
+                        if okCE and ce and ce.RecordModSpellActor then
+                            ce.RecordModSpellActor(state, combatMagic)
                         end
                     end
                 end
@@ -2264,9 +2268,13 @@ local function ExecuteCueOnGameThread(tlInst, cue, cueState, config, state, pawn
                         local dmgMult, dmgBrk = PS.ComputeDamageMultiplier(tlInst.config, nil, pawn, targetEntry, p)
                         SS.ApplySpellDamageMultiplier(targetEntry.spellObj, dmgMult, debugLogFn, dmgBrk)
                     end
+                    local okCE, ce = pcall(require, "combat_engine")
+                    if okCE and ce and ce.BeginModSpellTrigger then
+                        ce.BeginModSpellTrigger(state)
+                    end
                     pcall(function() bpLib:TriggerModularAbilityForPlayer(pawn, targetEntry.spellObj) end)
-                    if okSS and SS and SS.RestoreAllSpellDamage then
-                        SS.RestoreAllSpellDamage()
+                    if okCE and ce and ce.RecordModSpellActor then
+                        ce.RecordModSpellActor(state, combatMagic)
                     end
                 end
             end)

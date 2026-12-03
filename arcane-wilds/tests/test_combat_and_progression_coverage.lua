@@ -1785,13 +1785,21 @@ T.Suite("combat_engine coverage", function()
         T.AssertFalse(SpellScanner.HasModifiedSpellDamage())
     end)
 
-    T.Test("CombatEngine.TriggerSpellEntryForPlayer applies scaled DamageAmount during trigger and immediately restores baseline", function()
+    T.Test("CombatEngine vanilla-cast hook and TickSpellDamageRestoreGuard isolate mod scaling from vanilla casts", function()
         Mock.Reset()
         SpellScanner.ClearSnapshots()
         ProgressionScaling.ClearCache()
 
         WithUserdataMocks(function()
-            local firedDamageAtTrigger = nil
+            local modActor = MakeUObj("DominionSpellActor /Game/ModActor.ModActor", {
+                GetAddress = function() return 0x1111 end
+            })
+            local vanillaActor = MakeUObj("DominionSpellActor /Game/VanillaActor.VanillaActor", {
+                GetAddress = function() return 0x2222 end
+            })
+            local combatMagic = MakeUObj("PlayerMagicComponent /Game/CM.CM", {
+                CurrentSpellActor = nil
+            })
             local dmgMod = Mock.MakeUObject("SpellModule_Damage /Game/DA_Spell_Primary_Water_01.DA_Spell_Primary_Water_01:SpellModule_Damage_0", {
                 DamageAmount = 10.0
             })
@@ -1804,47 +1812,92 @@ T.Suite("combat_engine coverage", function()
                     }
                 }
             })
-            local bpLib = Mock.MakeUObject("BPLib", {
-                TriggerModularAbilityForPlayer = function(_, _, sp)
-                    firedDamageAtTrigger = dmgMod.DamageAmount
+
+            local hookCb = nil
+            local origRegisterHook = _G.RegisterHook
+            _G.RegisterHook = function(path, cb)
+                if path == "/Script/Dominion.PlayerMagicComponent:Multicast_SendPayloadForSpellCasting" then
+                    hookCb = cb
                 end
-            })
-            Mock.RegisterPath("/Script/Dominion.Default__DominionRuntimeBlueprintLibrary", bpLib)
+            end
 
-            local staffData = MakeUObj("HeldEquipmentData /Game/ITEM_Staff_T3.ITEM_Staff_T3", {
-                AmmoType = 5,
-                Tier = 3,
-                DamageMultiplier = 1.0,
-                AdditionalDamageMultiplier = 0.0
-            })
-            local equipComp = MakeUObj("PlayerEquipmentComponent /Game/Eq.Eq", {
-                GetHeldEquipmentDataRight = function() return staffData end
-            })
-            local pawn = MakeUObj("DominionPlayerCharacter /Game/Pawn.Pawn", {
-                GetPlayerEquipmentComponent = function() return equipComp end
-            })
+            local okTest, errTest = pcall(function()
+                local bpLib = Mock.MakeUObject("BPLib", {
+                    TriggerModularAbilityForPlayer = function()
+                        combatMagic.CurrentSpellActor = modActor
+                    end
+                })
+                Mock.RegisterPath("/Script/Dominion.Default__DominionRuntimeBlueprintLibrary", bpLib)
 
-            local logs = {}
-            local state = MakeState()
-            local cfg = {
-                EnableStaffDamageScaling = true,
-                StaffBaselineTier = 1,
-                StaffTierStep = 0.30,
-                ConsumeRunesOnSwappedCasts = false
-            }
-            local entry = {
-                shortName = "DA_Spell_Primary_Water_01",
-                categoryTag = "Water",
-                spellObj = spellObj
-            }
+                local staffData = MakeUObj("HeldEquipmentData /Game/ITEM_Staff_T3.ITEM_Staff_T3", {
+                    AmmoType = 5,
+                    Tier = 3,
+                    DamageMultiplier = 1.0,
+                    AdditionalDamageMultiplier = 0.0
+                })
+                local equipComp = MakeUObj("PlayerEquipmentComponent /Game/Eq.Eq", {
+                    GetHeldEquipmentDataRight = function() return staffData end
+                })
+                local pawn = MakeUObj("DominionPlayerCharacter /Game/Pawn.Pawn", {
+                    GetPlayerEquipmentComponent = function() return equipComp end
+                })
 
-            local ok = CombatEngine.TriggerSpellEntryForPlayer(cfg, state, pawn, entry, function(m) table.insert(logs, m) end, nil)
-            T.AssertTrue(ok)
-            -- Tier 3 with baseline 1 & step 0.30 => 1.60x => 10.0 * 1.60 = 16.0 at trigger time
-            T.AssertNear(firedDamageAtTrigger, 16.0, 0.001)
-            -- Immediately restored to 10.0 after trigger so vanilla LMB never double-scales
-            T.AssertNear(dmgMod.DamageAmount, 10.0, 0.001)
-            T.AssertFalse(SpellScanner.HasModifiedSpellDamage())
+                local state = MakeState()
+                T.AssertTrue(CombatEngine.InstallVanillaCastDamageGuardHook(state, nil))
+                T.AssertNotNil(hookCb)
+
+                local cfg = {
+                    EnableStaffDamageScaling = true,
+                    StaffBaselineTier = 1,
+                    StaffTierStep = 0.30,
+                    ConsumeRunesOnSwappedCasts = false
+                }
+                local entry = {
+                    shortName = "DA_Spell_Primary_Water_01",
+                    categoryTag = "Water",
+                    spellObj = spellObj
+                }
+
+                -- 1. Mod cast scales DamageAmount to 16.0; async NetMulticast arriving AFTER trigger returns consumes pending token and keeps 16.0
+                local ok = CombatEngine.TriggerSpellEntryForPlayer(cfg, state, pawn, entry, nil, combatMagic)
+                T.AssertTrue(ok)
+                hookCb() -- async NetMulticast for our own mod cast
+                T.AssertNear(dmgMod.DamageAmount, 16.0, 0.001)
+                T.AssertTrue(CombatEngine.IsModSpellActor(state, modActor))
+
+                -- 2. Tick guard keeps 16.0 while modActor is active
+                local r1 = CombatEngine.TickSpellDamageRestoreGuard(state, combatMagic, (state._LastModScaledCastTime or 0) + 0.5, false, nil)
+                T.AssertFalse(r1)
+                T.AssertNear(dmgMod.DamageAmount, 16.0, 0.001)
+
+                -- 3. Vanilla cast fires Multicast_SendPayloadForSpellCasting outside mod trigger -> instant restore to 10.0
+                hookCb()
+                T.AssertNear(dmgMod.DamageAmount, 10.0, 0.001)
+                T.AssertFalse(SpellScanner.HasModifiedSpellDamage())
+
+                -- 4. Re-scale and verify non-mod CurrentSpellActor triggers tick guard restore ("vanilla-actor")
+                SpellScanner.ApplySpellDamageMultiplier(spellObj, 1.6, nil, nil)
+                combatMagic.CurrentSpellActor = vanillaActor
+                local r2, reason2 = CombatEngine.TickSpellDamageRestoreGuard(state, combatMagic, (state._LastModScaledCastTime or 0) + 0.5, false, nil)
+                T.AssertTrue(r2)
+                T.AssertEq(reason2, "vanilla-actor")
+                T.AssertNear(dmgMod.DamageAmount, 10.0, 0.001)
+
+                -- 5. Re-scale and verify idle grace window (2.5s) restores when idle
+                SpellScanner.ApplySpellDamageMultiplier(spellObj, 1.6, nil, nil)
+                combatMagic.CurrentSpellActor = nil
+                state.ActiveMacro = nil
+                state.StepInFlight = false
+                state.ModCastInFlightSpellObj = nil
+                local t0 = state._LastModScaledCastTime or 0
+                T.AssertFalse(CombatEngine.TickSpellDamageRestoreGuard(state, combatMagic, t0 + 1.0, false, nil))
+                local r3, reason3 = CombatEngine.TickSpellDamageRestoreGuard(state, combatMagic, t0 + 3.0, false, nil)
+                T.AssertTrue(r3)
+                T.AssertEq(reason3, "idle-grace")
+                T.AssertNear(dmgMod.DamageAmount, 10.0, 0.001)
+            end)
+            _G.RegisterHook = origRegisterHook
+            if not okTest then error(errTest) end
         end)
     end)
 

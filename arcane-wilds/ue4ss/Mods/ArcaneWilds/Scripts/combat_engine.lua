@@ -918,6 +918,124 @@ local function TryTriggerSpecialAbility(pawn, spellObj, debugLogFn)
     return triggered
 end
 
+local function SpellActorKey(actor)
+    if not actor then return nil end
+    local okA, addr = pcall(function() return actor.GetAddress and actor:GetAddress() or nil end)
+    if okA and addr ~= nil and addr ~= 0 then
+        return tostring(addr)
+    end
+    return tostring(actor)
+end
+
+function CombatEngine.RecordModSpellActor(state, combatMagic, now)
+    if not state then return end
+    state._LastModScaledCastTime = tonumber(now) or os.clock()
+    if not combatMagic or not combatMagic:IsValid() then return end
+    local actor = nil
+    pcall(function() actor = combatMagic.CurrentSpellActor end)
+    if not actor or not actor:IsValid() then return end
+    local key = SpellActorKey(actor)
+    if not key then return end
+    state._ModSpellActors = state._ModSpellActors or {}
+    state._ModSpellActors[key] = state._LastModScaledCastTime
+    -- Keep table tiny by pruning entries older than 30s
+    local cutoff = state._LastModScaledCastTime - 30.0
+    for k, ts in pairs(state._ModSpellActors) do
+        if ts < cutoff then state._ModSpellActors[k] = nil end
+    end
+end
+
+function CombatEngine.IsModSpellActor(state, actor)
+    if not state or not state._ModSpellActors or not actor then return false end
+    local key = SpellActorKey(actor)
+    return key ~= nil and state._ModSpellActors[key] ~= nil
+end
+
+function CombatEngine.BeginModSpellTrigger(state, now)
+    if not state then return end
+    local t = tonumber(now) or os.clock()
+    if (t - (state._PendingModMulticastAt or 0)) > 0.25 then
+        state._PendingModMulticastCount = 0
+    end
+    state._PendingModMulticastCount = (state._PendingModMulticastCount or 0) + 1
+    state._PendingModMulticastAt = t
+end
+
+-- Hook UPlayerMagicComponent::Multicast_SendPayloadForSpellCasting so ANY vanilla cast
+-- (basic, secondary, or special) immediately restores USpellModule_Damage.DamageAmount
+-- back to vanilla baseline before vanilla scaling can double-multiply on top of ArcaneWilds.
+-- Note: Multicast_SendPayloadForSpellCasting is a NetMulticast RPC delivered ~4-10ms AFTER
+-- TriggerModularAbilityForPlayer returns, so we match it against _PendingModMulticastCount.
+function CombatEngine.InstallVanillaCastDamageGuardHook(state, debugLogFn)
+    if not state or state._VanillaCastDamageHookInstalled then return false end
+    if type(RegisterHook) ~= "function" then return false end
+    local fnPath = "/Script/Dominion.PlayerMagicComponent:Multicast_SendPayloadForSpellCasting"
+    local okReg, errReg = pcall(function()
+        RegisterHook(fnPath, function()
+            local now = os.clock()
+            local pending = tonumber(state._PendingModMulticastCount) or 0
+            local lastAt = tonumber(state._PendingModMulticastAt) or 0
+            if pending > 0 and (now - lastAt) <= 0.25 then
+                state._PendingModMulticastCount = pending - 1
+                return
+            end
+            state._PendingModMulticastCount = 0
+            if SpellScanner.HasModifiedSpellDamage and SpellScanner.HasModifiedSpellDamage() then
+                local restored = SpellScanner.RestoreAllSpellDamage()
+                if debugLogFn and restored > 0 then
+                    debugLogFn(string.format("Vanilla cast detected -> restored %d scaled spell damage module(s)", restored))
+                end
+            end
+        end)
+    end)
+    if okReg then
+        state._VanillaCastDamageHookInstalled = true
+        if debugLogFn then
+            debugLogFn("Installed vanilla cast damage guard hook on " .. fnPath)
+        end
+        return true
+    end
+    if debugLogFn then
+        debugLogFn("Vanilla cast damage guard hook unavailable (" .. tostring(errReg) .. "); relying on tick actor guard")
+    end
+    return false
+end
+
+-- Belt-and-suspenders tick guard: restores USpellModule_Damage.DamageAmount immediately if
+-- a non-mod CurrentSpellActor appears, or after a 2.5s projectile-flight grace window when idle.
+function CombatEngine.TickSpellDamageRestoreGuard(state, combatMagic, now, timelineBusy, debugLogFn)
+    if not (SpellScanner.HasModifiedSpellDamage and SpellScanner.HasModifiedSpellDamage()) then
+        return false, nil
+    end
+    local curActor = nil
+    if combatMagic and combatMagic:IsValid() then
+        pcall(function()
+            local sa = combatMagic.CurrentSpellActor
+            if sa and sa:IsValid() then curActor = sa end
+        end)
+    end
+    if curActor and not CombatEngine.IsModSpellActor(state, curActor) then
+        local restored = SpellScanner.RestoreAllSpellDamage()
+        if debugLogFn and restored > 0 then
+            debugLogFn(string.format("Non-mod CurrentSpellActor detected -> restored %d scaled spell damage module(s)", restored))
+        end
+        return true, "vanilla-actor"
+    end
+    local modCastBusy = (state and state.ActiveMacro ~= nil)
+        or (state and state.StepInFlight == true)
+        or (state and state.ModCastInFlightSpellObj ~= nil)
+        or (timelineBusy == true)
+        or (curActor ~= nil)
+    if not modCastBusy then
+        local lastScaledAt = (state and tonumber(state._LastModScaledCastTime)) or 0
+        if (tonumber(now) or os.clock()) - lastScaledAt >= 2.5 then
+            SpellScanner.RestoreAllSpellDamage()
+            return true, "idle-grace"
+        end
+    end
+    return false, nil
+end
+
 function CombatEngine.TriggerUtilitySpellForPlayer(pawn, entry, debugLogFn, config)
     if not pawn or not pawn:IsValid() or not entry or not entry.isUtilitySpell then
         return false
@@ -1253,9 +1371,10 @@ function CombatEngine.TriggerSpellEntryForPlayer(config, state, pawn, entry, deb
         end
         local dmgMult, dmgBrk = ProgressionScaling.ComputeDamageMultiplier(config, nil, pawn, entry, nil)
         SpellScanner.ApplySpellDamageMultiplier(entry.spellObj, dmgMult, debugLogFn, dmgBrk)
+        CombatEngine.BeginModSpellTrigger(state, now)
         local okSpec = TryTriggerSpecialAbility(pawn, entry.spellObj, debugLogFn)
-        SpellScanner.RestoreAllSpellDamage()
         if okSpec then
+            CombatEngine.RecordModSpellActor(state, combatMagic, now)
             CombatEngine.AttachSpellCastingEquipment(pawn, combatMagic, debugLogFn)
             state.ModCastInFlightSpellObj = entry.spellObj
             state.ModCastInFlightStartedTime = now
@@ -1294,17 +1413,17 @@ function CombatEngine.TriggerSpellEntryForPlayer(config, state, pawn, entry, deb
                             local dmgMult, dmgBrk = ProgressionScaling.ComputeDamageMultiplier(config, nil, pawn, entry, nil)
                             SpellScanner.ApplySpellDamageMultiplier(entry.spellObj, dmgMult, debugLogFn, dmgBrk)
                         end
-                        local okTrig, errTrig = pcall(function()
-                            bpLib:TriggerModularAbilityForPlayer(pawn, entry.spellObj)
-                        end)
-                        SpellScanner.RestoreAllSpellDamage()
-                        if not okTrig then error(errTrig) end
+                        CombatEngine.BeginModSpellTrigger(state, now)
+                        bpLib:TriggerModularAbilityForPlayer(pawn, entry.spellObj)
                     end
                 end
             end)
         end
         -- Already running on the serialized Game Thread via main.lua
         fireAbility()
+        if not entry.isUtilitySpell then
+            CombatEngine.RecordModSpellActor(state, combatMagic, now)
+        end
         CombatEngine.AttachSpellCastingEquipment(pawn, combatMagic, debugLogFn)
         state.ModCastInFlightSpellObj = entry.spellObj
         state.ModCastInFlightStartedTime = now

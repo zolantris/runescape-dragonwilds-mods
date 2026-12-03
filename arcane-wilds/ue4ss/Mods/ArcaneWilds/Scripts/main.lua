@@ -15,7 +15,7 @@ if not package.path:find(SCRIPTS_DIR, 1, true) then
     package.path = SCRIPTS_DIR .. "?.lua;" .. package.path
 end
 
-local Paths = {
+local Paths                = {
     CONFIG_PATH             = MOD_DIR .. "config.txt",
     COMBO_RULES_JSON_PATH   = MOD_DIR .. "combo_rules.json",
     COMBO_RULES_PATH        = MOD_DIR .. "combo_rules.txt",
@@ -31,27 +31,27 @@ local Paths = {
     SFX_NAMES_PATH          = MOD_DIR .. "sfx_names.txt"
 }
 
-local SpellScanner   = require("spell_scanner")
-local CustomSpells   = require("custom_spells")
-local TimelineRunner = require("timeline_runner")
-local ConfigManager  = require("config_manager")
-local EquipmentRunes = require("equipment_runes")
-local CombatEngine   = require("combat_engine")
-local ProgressionScaling = require("progression_scaling")
-local InputBlocker   = require("input_blocker")
-local AssetCatalog   = require("asset_catalog")
-local AirMobility    = require("air_mobility")
+local SpellScanner         = require("spell_scanner")
+local CustomSpells         = require("custom_spells")
+local TimelineRunner       = require("timeline_runner")
+local ConfigManager        = require("config_manager")
+local EquipmentRunes       = require("equipment_runes")
+local CombatEngine         = require("combat_engine")
+local ProgressionScaling   = require("progression_scaling")
+local InputBlocker         = require("input_blocker")
+local AssetCatalog         = require("asset_catalog")
+local AirMobility          = require("air_mobility")
 
-local UserPaths = ConfigManager.BuildUserPaths(ConfigManager.ResolveUserDir())
+local UserPaths            = ConfigManager.BuildUserPaths(ConfigManager.ResolveUserDir())
 Paths.USER_DIR             = UserPaths.USER_DIR
 Paths.USER_SPELLS_PATH     = UserPaths.USER_SPELLS_PATH
 Paths.USER_COMBOS_PATH     = UserPaths.USER_COMBOS_PATH
 Paths.USER_QUICK_CAST_PATH = UserPaths.USER_QUICK_CAST_PATH
 Paths.USER_CONFIG_PATH     = UserPaths.USER_CONFIG_PATH
 
-local Config = ConfigManager.CreateDefaultConfig()
+local Config               = ConfigManager.CreateDefaultConfig()
 
-local State = {
+local State                = {
     ModifierHeld = false,
     AnchorElement = nil,
     LastKnownEquippedElement = nil,
@@ -185,7 +185,8 @@ local function RunDebugInspection()
     if not Config.AllowDebugCommands then return end
     ConfigManager.LoadConfigFile(Paths, Config, State, Log, true)
     RefreshSpells()
-    Log("=== DEBUG DUMP (combo_rules.json, custom_spells.json & spell_names.txt reloaded; detected_spells.txt updated) ===")
+    Log(
+        "=== DEBUG DUMP (combo_rules.json, custom_spells.json & spell_names.txt reloaded; detected_spells.txt updated) ===")
     local pc, pawn, combatMagic, actionPerformer = GetPlayerPawnAndComponents()
     if pawn and pawn:IsValid() then
         EquipmentRunes.DetectEquippedCategory(pawn, combatMagic, State, DebugLog)
@@ -198,7 +199,8 @@ local function RunDebugInspection()
         .. " | LoadedRules=" .. tostring(#State.ParsedMacros))
     ProgressionScaling.LogDebugSummary(Config, State, pc, pawn, Log)
     Log("QuickCastInputBlocker: " .. InputBlocker.GetDebugStatus(State))
-    ConfigManager.LogParsedMacrosSpellMapping(Config, State, Log, "SHIFT+DebugHotkey: Combo Rules -> Direct Spell Asset Mapping")
+    ConfigManager.LogParsedMacrosSpellMapping(Config, State, Log,
+        "SHIFT+DebugHotkey: Combo Rules -> Direct Spell Asset Mapping")
     if pawn and pawn:IsValid() then
         local targets = { combatMagic, actionPerformer, pawn.InputBuffer }
         for _, obj in ipairs(targets) do
@@ -375,11 +377,14 @@ local function IsQuickCastModifierSatisfied(pc, modName)
     local down = false
     pcall(function()
         if m == "SHIFT" then
-            down = pc:IsInputKeyDown({ KeyName = FName("LeftShift") }) or pc:IsInputKeyDown({ KeyName = FName("RightShift") })
+            down = pc:IsInputKeyDown({ KeyName = FName("LeftShift") }) or
+                pc:IsInputKeyDown({ KeyName = FName("RightShift") })
         elseif m == "ALT" then
-            down = pc:IsInputKeyDown({ KeyName = FName("LeftAlt") }) or pc:IsInputKeyDown({ KeyName = FName("RightAlt") })
+            down = pc:IsInputKeyDown({ KeyName = FName("LeftAlt") }) or
+                pc:IsInputKeyDown({ KeyName = FName("RightAlt") })
         elseif m == "CTRL" or m == "CONTROL" then
-            down = pc:IsInputKeyDown({ KeyName = FName("LeftControl") }) or pc:IsInputKeyDown({ KeyName = FName("RightControl") })
+            down = pc:IsInputKeyDown({ KeyName = FName("LeftControl") }) or
+                pc:IsInputKeyDown({ KeyName = FName("RightControl") })
         elseif InputBlocker.GetSharedActionName(m) then
             for _, sk in ipairs(InputBlocker.ResolveSharedAction(State, m)) do
                 if pc:IsInputKeyDown({ KeyName = FName(sk) }) then
@@ -481,13 +486,15 @@ local function PollQuickCastHotkeys(now, pc, pawn, combatMagic)
                         ConfigManager.ResolveQuickCastEntry,
                         function(ruleText)
                             local rs = ruleText:match(";$") and ruleText or (ruleText .. ";")
-                            return RuleParser.ParseWeightedMacros(rs, State.NameMapByCat, State.GlobalNameMap, State.DiscoveredLookup)
+                            return RuleParser.ParseWeightedMacros(rs, State.NameMapByCat, State.GlobalNameMap,
+                                State.DiscoveredLookup)
                         end,
                         ConfigManager.ResolveStepEntry)
                     targetStr = effectiveTarget ~= "" and effectiveTarget or targetStr
                     if effectiveIsCombo then
                         local ruleStr = targetStr:match(";$") and targetStr or (targetStr .. ";")
-                        local parsed = RuleParser.ParseWeightedMacros(ruleStr, State.NameMapByCat, State.GlobalNameMap, State.DiscoveredLookup)
+                        local parsed = RuleParser.ParseWeightedMacros(ruleStr, State.NameMapByCat, State.GlobalNameMap,
+                            State.DiscoveredLookup)
                         if parsed and parsed[1] then
                             local st1 = parsed[1].stages[1]
                             local sd1 = st1 and st1.steps[1]
@@ -513,21 +520,25 @@ local function PollQuickCastHotkeys(now, pc, pawn, combatMagic)
                                     State.StepInFlight = false
                                     State.InFlightSpellObj = nil
                                     State._LastTriggeredSpellPtr = nil
-                                    Log(string.format("QuickCast #%d [%s%s] -> Combo: %s", idx, prefix, tostring(triggeredKey), targetStr))
-                                    CombatEngine.ApplyStageSpeedAndPriming(Config, State, combatMagic, st1, 1, pawn, DebugLog)
+                                    Log(string.format("QuickCast #%d [%s%s] -> Combo: %s", idx, prefix,
+                                        tostring(triggeredKey), targetStr))
+                                    CombatEngine.ApplyStageSpeedAndPriming(Config, State, combatMagic, st1, 1, pawn,
+                                        DebugLog)
                                     if ent1 then
                                         State.LastAutoAttackTime = now
                                         State.LastTriggeredSpellTime = now
                                         State.StepInFlight = true
                                         State.InFlightSpellObj = ent1.spellObj
                                         State.InFlightStartedTime = now
-                                        CombatEngine.TriggerSpellEntryForPlayer(Config, State, pawn, ent1, DebugLog, combatMagic, true)
+                                        CombatEngine.TriggerSpellEntryForPlayer(Config, State, pawn, ent1, DebugLog,
+                                            combatMagic, true)
                                     end
                                     firedAny = true
                                 end
                             end
                         else
-                            Log(string.format("QuickCast #%d [%s%s]: combo '%s' failed to parse", idx, prefix, tostring(triggeredKey), targetStr))
+                            Log(string.format("QuickCast #%d [%s%s]: combo '%s' failed to parse", idx, prefix,
+                                tostring(triggeredKey), targetStr))
                         end
                     else
                         local entry = ResolveQuickCastEntry(targetStr)
@@ -535,10 +546,13 @@ local function PollQuickCastHotkeys(now, pc, pawn, combatMagic)
                             local blockedByInFlight, blockReason = CombatEngine.ShouldBlockForInFlightCast(
                                 Config, State, pawn, combatMagic, entry)
                             if blockedByInFlight then
-                                DebugLog(string.format("QuickCast #%d [%s%s] -> %s skipped (%s, PreventAbilityCanceling=true)",
-                                    idx, prefix, tostring(triggeredKey), tostring(entry.shortName or targetStr), tostring(blockReason)))
+                                DebugLog(string.format(
+                                    "QuickCast #%d [%s%s] -> %s skipped (%s, PreventAbilityCanceling=true)",
+                                    idx, prefix, tostring(triggeredKey), tostring(entry.shortName or targetStr),
+                                    tostring(blockReason)))
                             else
-                                local spellUnlocked, lockInfo = ProgressionScaling.CheckSpellUnlocked(Config, pc, pawn, entry)
+                                local spellUnlocked, lockInfo = ProgressionScaling.CheckSpellUnlocked(Config, pc, pawn,
+                                    entry)
                                 if not spellUnlocked then
                                     State._LastQuickCastTime = now
                                     ProgressionScaling.NotifySpellLocked(Config, pc, pawn, lockInfo, Log)
@@ -552,13 +566,16 @@ local function PollQuickCastHotkeys(now, pc, pawn, combatMagic)
                                     State.PendingAnchorReturn = false
                                     State.StepInFlight = false
                                     State.InFlightSpellObj = nil
-                                    Log(string.format("QuickCast #%d [%s%s] -> %s", idx, prefix, tostring(triggeredKey), tostring(entry.shortName or targetStr)))
-                                    CombatEngine.TriggerSpellEntryForPlayer(Config, State, pawn, entry, DebugLog, combatMagic, true)
+                                    Log(string.format("QuickCast #%d [%s%s] -> %s", idx, prefix, tostring(triggeredKey),
+                                        tostring(entry.shortName or targetStr)))
+                                    CombatEngine.TriggerSpellEntryForPlayer(Config, State, pawn, entry, DebugLog,
+                                        combatMagic, true)
                                     firedAny = true
                                 end
                             end
                         else
-                            Log(string.format("QuickCast #%d [%s%s]: spell '%s' not found in loaded/custom spells", idx, prefix, tostring(triggeredKey), targetStr))
+                            Log(string.format("QuickCast #%d [%s%s]: spell '%s' not found in loaded/custom spells", idx,
+                                prefix, tostring(triggeredKey), targetStr))
                         end
                     end
                 end
@@ -586,7 +603,8 @@ local function PollHotkeyListener(pc)
             Config.DebugHotkey = kName
             State.BoundDebugKey = nil
             ConfigManager.SaveConfigFile(Paths, Config)
-            Log("Captured new DebugHotkey via input listener: [" .. kName .. "] (saved to config.txt; press SHIFT + " .. kName .. " for debug dump)")
+            Log("Captured new DebugHotkey via input listener: [" ..
+                kName .. "] (saved to config.txt; press SHIFT + " .. kName .. " for debug dump)")
             return
         end
     end
@@ -596,7 +614,8 @@ local function StartHotkeyListener()
     if State.ListeningForDebugHotkey then return end
     State.ListeningForDebugHotkey = true
     State.ListenerStartedAt = os.clock()
-    Log("Hotkey listener ACTIVE: press any bindable key (e.g. F9, F10, BackSlash, Insert, NumPadOne) to bind DebugHotkey...")
+    Log(
+        "Hotkey listener ACTIVE: press any bindable key (e.g. F9, F10, BackSlash, Insert, NumPadOne) to bind DebugHotkey...")
 end
 
 local function BindDebugHotkey()
@@ -636,7 +655,8 @@ local function BindDebugHotkey()
             end)
         end)
     end
-    Log("Debug dump hotkey bound to: SHIFT + " .. tostring(normalized) .. " (set DebugHotkey=LISTEN in config.txt to rebind interactively)")
+    Log("Debug dump hotkey bound to: SHIFT + " ..
+        tostring(normalized) .. " (set DebugHotkey=LISTEN in config.txt to rebind interactively)")
 end
 
 local function LaunchWebEditor()
@@ -695,7 +715,8 @@ end
 
 local function TickAnchorReturn(now, pc, pawn, combatMagic)
     local anchor = EquipmentRunes.DetectEquippedCategory(pawn, combatMagic, State, DebugLog)
-    local wantsComboContinue = State.ModifierHeld and ((Config.TriggerComboOnModifierHold == true) or CombatEngine.IsPrimaryAttackDown(pc))
+    local wantsComboContinue = State.ModifierHeld and
+        ((Config.TriggerComboOnModifierHold == true) or CombatEngine.IsPrimaryAttackDown(pc))
     if not anchor or not wantsComboContinue then
         State.PendingAnchorReturn = false
         if not State.ActiveMacro then
@@ -748,7 +769,8 @@ local function TickAnchorReturn(now, pc, pawn, combatMagic)
                 DebugLog("Anchor return cast finished -> Re-rolling combo strictly from [" .. tostring(anchor) .. "]")
                 CombatEngine.RollAndEngageMacroForAnchor(Config, State, pawn, combatMagic, anchor, Log, DebugLog)
             else
-                DebugLog("Anchor return cast finished (Attack/Modifier released) -> Staying cleanly on [" .. tostring(anchor) .. "]")
+                DebugLog("Anchor return cast finished (Attack/Modifier released) -> Staying cleanly on [" ..
+                    tostring(anchor) .. "]")
             end
         end
     end
@@ -843,7 +865,8 @@ local function TickActiveMacro(now, pawn, combatMagic)
             if expectedEntry and expectedEntry.hasTimeline then
                 local estDur = expectedEntry.timeline and expectedEntry.timeline.estimatedDuration or 1.0
                 stepSafetyCap = math.max(4.5, estDur + 2.5)
-                suppressStepReady = (elapsed >= 0.12) and (not TimelineRunner.IsSpellTimelineBusy(State, expectedEntry, now))
+                suppressStepReady = (elapsed >= 0.12) and
+                    (not TimelineRunner.IsSpellTimelineBusy(State, expectedEntry, now))
             else
                 suppressStepReady = (elapsed >= 0.65)
             end
@@ -876,7 +899,7 @@ local function TickActiveMacro(now, pawn, combatMagic)
             State.LastObservedChainedSpell = curChained
             if not curActor then
                 State._AppliedPadForCurrentStep = false
-        CombatEngine.AdvanceLockedMacro(Config, State, pawn, combatMagic, DebugLog)
+                CombatEngine.AdvanceLockedMacro(Config, State, pawn, combatMagic, DebugLog)
             end
         end
     end
@@ -885,7 +908,8 @@ end
 local function TickAutoAttack(now, pc, pawn, combatMagic)
     local atkDown = CombatEngine.IsPrimaryAttackDown(pc)
     State.PrimaryAttackHeld = atkDown
-    local modAutoTrigger = (Config.TriggerComboOnModifierHold == true) and State.ModifierHeld and (State.ActiveMacro ~= nil)
+    local modAutoTrigger = (Config.TriggerComboOnModifierHold == true) and State.ModifierHeld and
+        (State.ActiveMacro ~= nil)
     local modAtkTrigger = State.ModifierHeld and atkDown
     local holdAtkTrigger = Config.EnableAutoAttackHold and atkDown and (State.ModifierHeld or Config.AutoAttackAllCombos)
     if not modAutoTrigger and not modAtkTrigger and not holdAtkTrigger then
@@ -951,7 +975,8 @@ local function TickAutoAttack(now, pc, pawn, combatMagic)
         local anchor = EquipmentRunes.DetectEquippedCategory(pawn, combatMagic, State, DebugLog)
         if not anchor then return end
         local anchorKey = anchor:lower()
-        local _, mappedSpell = CombatEngine.ResolveClosestElementSpellAndCategory(State, anchor, State.LastKnownWeaponSuffix)
+        local _, mappedSpell = CombatEngine.ResolveClosestElementSpellAndCategory(State, anchor,
+            State.LastKnownWeaponSuffix)
         local chain = State.SpellChains and State.SpellChains[anchorKey]
         local stepList = {}
         if chain and chain.stepNames then
@@ -1185,6 +1210,11 @@ local function RunMainGameThreadTick()
     if not quickCastFired then
         TickAutoAttack(now, pc, pawn, combatMagic)
     end
+
+    if combatMagic and combatMagic:IsValid() and not State._VanillaCastDamageHookInstalled then
+        CombatEngine.InstallVanillaCastDamageGuardHook(State, DebugLog)
+    end
+    CombatEngine.TickSpellDamageRestoreGuard(State, combatMagic, now, TimelineRunner.IsSpellTimelineBusy(State, nil, now), DebugLog)
 end
 
 -- Persistent module-level GameThread callback (never creates per-tick closures that UE4SS Lua registry can GC!)
