@@ -747,6 +747,15 @@ local function NormalizeMultiplier(rawVal, defaultVal)
     return n
 end
 
+-- Dominion DamageModifier* attributes (e.g. DamageModifierWeaponTypeStaff) are additive
+-- offsets around 0.0 (e.g. 0.25 means +25% damage -> 1.25x), not multipliers around 1.0.
+local function NormalizeAdditiveModifier(rawVal, defaultVal)
+    local n = tonumber(rawVal)
+    if n == nil or n ~= n then return defaultVal or 1.0 end
+    if n < -0.95 or n > 50.0 then return defaultVal or 1.0 end
+    return 1.0 + n
+end
+
 -- Inspect the player's currently equipped weapon/staff stats.
 function ProgressionScaling.GetEquippedStaffStats(pc, pawn)
     local stats = {
@@ -1106,7 +1115,7 @@ function ProgressionScaling.ComputeDamageMultiplier(config, pc, pawn, entry, hit
                     "/Script/Dominion.DamageModifierWeaponTypeStaff"
                 )
                 if staffAttr then
-                    attrMult = attrMult * NormalizeMultiplier(staffAttr, 1.0)
+                    attrMult = attrMult * NormalizeAdditiveModifier(staffAttr, 1.0)
                 end
             end
 

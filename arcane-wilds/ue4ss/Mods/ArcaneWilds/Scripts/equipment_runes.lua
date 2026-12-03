@@ -21,36 +21,73 @@ local MAGIC_AMMO_VFX_TO_ELEM = {
     [4] = "Earth"
 }
 
+local NON_RUNE_ITEM_PATTERNS = {
+    "arrow", "wateringcan", "watering_can", "staff", "wand", "sword", "axe",
+    "pickaxe", "bow", "shield", "armor", "armour", "helm", "robe", "boots",
+    "gloves", "potion", "recipe", "blueprint", "grimoire"
+}
+
+local function IsNonRuneItemName(shortLower)
+    for _, pat in ipairs(NON_RUNE_ITEM_PATTERNS) do
+        if shortLower:find(pat, 1, true) then
+            return true
+        end
+    end
+    return false
+end
+
+local function ScoreRuneCandidate(shortLower, elemKey, isMagicAmmoPool)
+    if IsNonRuneItemName(shortLower) then
+        return 0
+    end
+    local score = isMagicAmmoPool and 100 or 10
+    if shortLower == ("item_rune_" .. elemKey) or shortLower == ("rune_" .. elemKey) then
+        score = score + 50
+    elseif shortLower:find("item_rune_", 1, true) then
+        score = score + 30
+    end
+    return score
+end
+
 function EquipmentRunes.DiscoverRuneItemAssets(state)
     local pools = {}
     local magicAmmos = nil
     pcall(function() magicAmmos = FindAllOf("MagicAmmoData") end)
     if magicAmmos and #magicAmmos > 0 then
-        table.insert(pools, magicAmmos)
+        table.insert(pools, { list = magicAmmos, isMagicAmmo = true })
     end
     local items = nil
     pcall(function() items = FindAllOf("ItemData") end)
     if items and #items > 0 then
-        table.insert(pools, items)
+        table.insert(pools, { list = items, isMagicAmmo = false })
     end
-    for _, list in ipairs(pools) do
-        for _, item in ipairs(list) do
+    local bestScores = {}
+    local function consider(elemKey, item, shortLower, isMagicAmmo)
+        local score = ScoreRuneCandidate(shortLower, elemKey, isMagicAmmo)
+        if score <= 0 then return end
+        if score > (bestScores[elemKey] or 0) then
+            bestScores[elemKey] = score
+            state.RuneItemDataCache[elemKey] = item
+        end
+    end
+    for _, pool in ipairs(pools) do
+        for _, item in ipairs(pool.list) do
             if item and item:IsValid() then
                 local full = SpellScanner.SafeGetName(item):lower()
                 local short = SpellScanner.ExtractShortObjectName(full):lower()
                 if full:find("rune") or short:find("rune") then
-                    if short:find("fire") then state.RuneItemDataCache["fire"] = item
-                    elseif short:find("water") then state.RuneItemDataCache["water"] = item
-                    elseif short:find("air") or short:find("wind") then state.RuneItemDataCache["air"] = item
-                    elseif short:find("earth") then state.RuneItemDataCache["earth"] = item
-                    elseif short:find("blood") then state.RuneItemDataCache["blood"] = item
-                    elseif short:find("ice") or short:find("frost") then state.RuneItemDataCache["ice"] = item
-                    elseif short:find("smoke") then state.RuneItemDataCache["smoke"] = item
-                    elseif short:find("shadow") then state.RuneItemDataCache["shadow"] = item
-                    elseif short:find("death") then state.RuneItemDataCache["death"] = item
-                    elseif short:find("chaos") then state.RuneItemDataCache["chaos"] = item
-                    elseif short:find("nature") then state.RuneItemDataCache["nature"] = item
-                    elseif short:find("law") then state.RuneItemDataCache["law"] = item
+                    if short:find("fire") then consider("fire", item, short, pool.isMagicAmmo)
+                    elseif short:find("water") then consider("water", item, short, pool.isMagicAmmo)
+                    elseif short:find("air") or short:find("wind") then consider("air", item, short, pool.isMagicAmmo)
+                    elseif short:find("earth") then consider("earth", item, short, pool.isMagicAmmo)
+                    elseif short:find("blood") then consider("blood", item, short, pool.isMagicAmmo)
+                    elseif short:find("ice") or short:find("frost") then consider("ice", item, short, pool.isMagicAmmo)
+                    elseif short:find("smoke") then consider("smoke", item, short, pool.isMagicAmmo)
+                    elseif short:find("shadow") then consider("shadow", item, short, pool.isMagicAmmo)
+                    elseif short:find("death") then consider("death", item, short, pool.isMagicAmmo)
+                    elseif short:find("chaos") then consider("chaos", item, short, pool.isMagicAmmo)
+                    elseif short:find("nature") then consider("nature", item, short, pool.isMagicAmmo)
+                    elseif short:find("law") then consider("law", item, short, pool.isMagicAmmo)
                     end
                 end
             end

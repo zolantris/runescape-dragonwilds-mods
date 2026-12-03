@@ -1931,4 +1931,91 @@ T.Suite("combat_engine coverage", function()
         local stillHasTag, _ = CombatEngine.HasStuckCastingTag(combatMagic)
         T.AssertFalse(stillHasTag)
     end)
+
+    T.Test("regression: DiscoverRuneItemAssets never overwrites real runes with ITEM_WateringCan_Rune or ITEM_Ammo_Arrows_rune_Fire", function()
+        Mock.Reset()
+        local realFire = Mock.MakeUObject("MagicAmmoData /Game/Items/ITEM_Rune_Fire.ITEM_Rune_Fire")
+        local realWater = Mock.MakeUObject("MagicAmmoData /Game/Items/ITEM_Rune_Water.ITEM_Rune_Water")
+        local fireArrow = Mock.MakeUObject("ItemData /Game/Items/ITEM_Ammo_Arrows_rune_Fire.ITEM_Ammo_Arrows_rune_Fire")
+        local wateringCan = Mock.MakeUObject("ItemData /Game/Items/ITEM_WateringCan_Rune.ITEM_WateringCan_Rune")
+        Mock.RegisterClassInstance("MagicAmmoData", realFire)
+        Mock.RegisterClassInstance("MagicAmmoData", realWater)
+        Mock.RegisterClassInstance("ItemData", fireArrow)
+        Mock.RegisterClassInstance("ItemData", wateringCan)
+
+        local state = MakeState()
+        EquipmentRunes.DiscoverRuneItemAssets(state)
+        T.AssertEq(state.RuneItemDataCache["fire"], realFire)
+        T.AssertEq(state.RuneItemDataCache["water"], realWater)
+    end)
+
+    T.Test("regression: DamageModifierWeaponTypeStaff is treated as additive modifier (0.25 -> 1.25x, not 0.25x)", function()
+        Mock.Reset()
+        WithUserdataMocks(function()
+            local staffAttrClass = MakeUObj("Class /Script/Dominion.DamageModifierWeaponTypeStaff")
+            local magicAttrClass = MakeUObj("Class /Script/Dominion.DamageMultiplierMagicAttribute")
+            local allCombatClass = MakeUObj("Class /Script/Dominion.DamageMultiplierAllCombatStylesAttribute")
+            local waterAttrClass = MakeUObj("Class /Script/Dominion.DamageTypeOutgoingWaterMultiplierAttribute")
+            Mock.RegisterPath("/Script/Dominion.DamageModifierWeaponTypeStaff", staffAttrClass)
+            Mock.RegisterPath("/Script/Dominion.DamageMultiplierMagicAttribute", magicAttrClass)
+            Mock.RegisterPath("/Script/Dominion.DamageMultiplierAllCombatStylesAttribute", allCombatClass)
+            Mock.RegisterPath("/Script/Dominion.DamageTypeOutgoingWaterMultiplierAttribute", waterAttrClass)
+
+            local attrValues = { [1] = 0.25, [2] = 1.0, [3] = 1.0, [4] = 1.0 }
+            local staffAttrObj = MakeUObj("DamageModifierWeaponTypeStaff /Game/AttrStaff.AttrStaff", {
+                IsA = function(_, c) return c == staffAttrClass end
+            })
+            local magicAttrObj = MakeUObj("DamageMultiplierMagicAttribute /Game/AttrMagic.AttrMagic", {
+                IsA = function(_, c) return c == magicAttrClass end
+            })
+            local allCombatObj = MakeUObj("DamageMultiplierAllCombatStylesAttribute /Game/AttrAll.AttrAll", {
+                IsA = function(_, c) return c == allCombatClass end
+            })
+            local waterAttrObj = MakeUObj("DamageTypeOutgoingWaterMultiplierAttribute /Game/AttrWater.AttrWater", {
+                IsA = function(_, c) return c == waterAttrClass end
+            })
+            local attrComp = MakeUObj("DominionAttributesComponent /Game/Attr.Attr", {
+                FloatAttributes = MakeTArray({ staffAttrObj, magicAttrObj, allCombatObj, waterAttrObj }),
+                AttributeValues = attrValues
+            })
+            local staffData = MakeUObj("HeldEquipmentData /Game/ITEM_Staff_Water.ITEM_Staff_Water", {
+                AmmoType = 5,
+                Tier = 1,
+                DamageMultiplier = 1.0
+            })
+            local eqComp = MakeUObj("PlayerEquipmentComponent /Game/Eq.Eq", {
+                GetHeldEquipmentDataRight = function() return staffData end
+            })
+            local pawn = MakeUObj("DominionPlayerCharacter /Game/Pawn.Pawn", {
+                GetPlayerEquipmentComponent = function() return eqComp end,
+                GetPlayerAttributesComponent = function() return attrComp end
+            })
+            local entry = { categoryTag = "Water" }
+            local cfg = { EnableStaffDamageScaling = true, StaffBaselineTier = 1, StaffTierStep = 0.30 }
+
+            -- +0.25 additive staff modifier -> 1.25x (previously treated as 0.25x, slashing damage by 75%)
+            local mult, brk = ProgressionScaling.ComputeDamageMultiplier(cfg, nil, pawn, entry, nil)
+            T.AssertNear(brk.staffAttr, 0.25, 1e-4)
+            T.AssertNear(brk.attrMult, 1.25, 1e-4)
+            T.AssertNear(mult, 1.25, 1e-4)
+
+            -- 0.0 baseline -> 1.0x
+            attrValues[1] = 0.0
+            local multZero, brkZero = ProgressionScaling.ComputeDamageMultiplier(cfg, nil, pawn, entry, nil)
+            T.AssertNear(brkZero.attrMult, 1.0, 1e-4)
+            T.AssertNear(multZero, 1.0, 1e-4)
+
+            -- -0.10 debuff -> 0.90x
+            attrValues[1] = -0.10
+            local multDebuff, brkDebuff = ProgressionScaling.ComputeDamageMultiplier(cfg, nil, pawn, entry, nil)
+            T.AssertNear(brkDebuff.attrMult, 0.90, 1e-4)
+            T.AssertNear(multDebuff, 0.90, 1e-4)
+
+            -- Out-of-range corrupt read (-2.0) -> safe fallback 1.0x
+            attrValues[1] = -2.0
+            local multBad, brkBad = ProgressionScaling.ComputeDamageMultiplier(cfg, nil, pawn, entry, nil)
+            T.AssertNear(brkBad.attrMult, 1.0, 1e-4)
+            T.AssertNear(multBad, 1.0, 1e-4)
+        end)
+    end)
 end)
