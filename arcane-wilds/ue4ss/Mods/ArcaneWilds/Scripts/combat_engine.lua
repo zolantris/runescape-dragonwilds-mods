@@ -971,7 +971,19 @@ function CombatEngine.InstallVanillaCastDamageGuardHook(state, debugLogFn)
     if type(RegisterHook) ~= "function" then return false end
     local fnPath = "/Script/Dominion.PlayerMagicComponent:Multicast_SendPayloadForSpellCasting"
     local okReg, errReg = pcall(function()
-        RegisterHook(fnPath, function()
+        RegisterHook(fnPath, function(selfObj)
+            -- In multiplayer co-op, Multicast_SendPayloadForSpellCasting fires for EVERY player's
+            -- UPlayerMagicComponent. Ignore remote players so they never interfere with the local player.
+            local localCM = state._LocalCombatMagic
+            if localCM and selfObj then
+                local okMatch, isLocal = pcall(function()
+                    local a = selfObj.get and selfObj:get() or selfObj
+                    return SpellActorKey(a) == SpellActorKey(localCM)
+                end)
+                if okMatch and not isLocal then
+                    return
+                end
+            end
             local now = os.clock()
             local pending = tonumber(state._PendingModMulticastCount) or 0
             local lastAt = tonumber(state._PendingModMulticastAt) or 0
@@ -1015,11 +1027,19 @@ function CombatEngine.TickSpellDamageRestoreGuard(state, combatMagic, now, timel
         end)
     end
     if curActor and not CombatEngine.IsModSpellActor(state, curActor) then
-        local restored = SpellScanner.RestoreAllSpellDamage()
-        if debugLogFn and restored > 0 then
-            debugLogFn(string.format("Non-mod CurrentSpellActor detected -> restored %d scaled spell damage module(s)", restored))
+        -- TriggerModularAbilityForPlayer spawns CurrentSpellActor ~16ms asynchronously;
+        -- if this actor appeared within 150ms of our own BeginModSpellTrigger, register it as a mod actor.
+        local nowNum = tonumber(now) or os.clock()
+        local lastTrigAt = (state and tonumber(state._PendingModMulticastAt)) or 0
+        if (nowNum - lastTrigAt) <= 0.15 then
+            CombatEngine.RecordModSpellActor(state, combatMagic, nowNum)
+        else
+            local restored = SpellScanner.RestoreAllSpellDamage()
+            if debugLogFn and restored > 0 then
+                debugLogFn(string.format("Non-mod CurrentSpellActor detected -> restored %d scaled spell damage module(s)", restored))
+            end
+            return true, "vanilla-actor"
         end
-        return true, "vanilla-actor"
     end
     local modCastBusy = (state and state.ActiveMacro ~= nil)
         or (state and state.StepInFlight == true)
@@ -1369,7 +1389,9 @@ function CombatEngine.TriggerSpellEntryForPlayer(config, state, pawn, entry, deb
         if not (entry.isSmash and config and config.KeepGroundSmashAnchored == true) then
             SpellScanner.UnlockSpellMovement(entry.spellObj, config and config.MaxMoveSpeed or 600.0)
         end
-        local dmgMult, dmgBrk = ProgressionScaling.ComputeDamageMultiplier(config, nil, pawn, entry, nil)
+        -- Native USpellModule_DamageRuntime already applies Magic skill + elemental/attribute multipliers,
+        -- so scale native SpellData only by "staff" (weapon/gear power) to avoid double-counting skill & attr.
+        local dmgMult, dmgBrk = ProgressionScaling.ComputeDamageMultiplier(config, nil, pawn, entry, { dmgScale = "staff" })
         SpellScanner.ApplySpellDamageMultiplier(entry.spellObj, dmgMult, debugLogFn, dmgBrk)
         CombatEngine.BeginModSpellTrigger(state, now)
         local okSpec = TryTriggerSpecialAbility(pawn, entry.spellObj, debugLogFn)
@@ -1410,7 +1432,7 @@ function CombatEngine.TriggerSpellEntryForPlayer(config, state, pawn, entry, deb
                     end
                     if bpLib and bpLib:IsValid() then
                         if not entry.isUtilitySpell then
-                            local dmgMult, dmgBrk = ProgressionScaling.ComputeDamageMultiplier(config, nil, pawn, entry, nil)
+                            local dmgMult, dmgBrk = ProgressionScaling.ComputeDamageMultiplier(config, nil, pawn, entry, { dmgScale = "staff" })
                             SpellScanner.ApplySpellDamageMultiplier(entry.spellObj, dmgMult, debugLogFn, dmgBrk)
                         end
                         CombatEngine.BeginModSpellTrigger(state, now)

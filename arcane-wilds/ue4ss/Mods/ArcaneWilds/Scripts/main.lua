@@ -1211,8 +1211,11 @@ local function RunMainGameThreadTick()
         TickAutoAttack(now, pc, pawn, combatMagic)
     end
 
-    if combatMagic and combatMagic:IsValid() and not State._VanillaCastDamageHookInstalled then
-        CombatEngine.InstallVanillaCastDamageGuardHook(State, DebugLog)
+    if combatMagic and combatMagic:IsValid() then
+        State._LocalCombatMagic = combatMagic
+        if not State._VanillaCastDamageHookInstalled then
+            CombatEngine.InstallVanillaCastDamageGuardHook(State, DebugLog)
+        end
     end
     CombatEngine.TickSpellDamageRestoreGuard(State, combatMagic, now, TimelineRunner.IsSpellTimelineBusy(State, nil, now), DebugLog)
 end

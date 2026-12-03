@@ -2093,7 +2093,8 @@ local function ExecuteCueOnGameThread(tlInst, cue, cueState, config, state, pawn
                         local okPS, PS = pcall(require, "progression_scaling")
                         local okSS, SS = pcall(require, "spell_scanner")
                         if okPS and PS and PS.ComputeDamageMultiplier and okSS and SS and SS.ApplySpellDamageMultiplier then
-                            local dmgMult, dmgBrk = PS.ComputeDamageMultiplier(tlInst.config, nil, pawn, reg or tlInst.entry, p)
+                            local nativeScaleParams = (p and p.dmgScale == "none") and p or { dmgScale = "staff" }
+                            local dmgMult, dmgBrk = PS.ComputeDamageMultiplier(tlInst.config, nil, pawn, reg or tlInst.entry, nativeScaleParams)
                             SS.ApplySpellDamageMultiplier(spObj, dmgMult, debugLogFn, dmgBrk)
                         end
                         local okCE, ce = pcall(require, "combat_engine")
@@ -2265,7 +2266,8 @@ local function ExecuteCueOnGameThread(tlInst, cue, cueState, config, state, pawn
                     local okPS, PS = pcall(require, "progression_scaling")
                     local okSS, SS = pcall(require, "spell_scanner")
                     if not targetEntry.isUtilitySpell and okPS and PS and PS.ComputeDamageMultiplier and okSS and SS and SS.ApplySpellDamageMultiplier then
-                        local dmgMult, dmgBrk = PS.ComputeDamageMultiplier(tlInst.config, nil, pawn, targetEntry, p)
+                        local nativeScaleParams = (p and p.dmgScale == "none") and p or { dmgScale = "staff" }
+                        local dmgMult, dmgBrk = PS.ComputeDamageMultiplier(tlInst.config, nil, pawn, targetEntry, nativeScaleParams)
                         SS.ApplySpellDamageMultiplier(targetEntry.spellObj, dmgMult, debugLogFn, dmgBrk)
                     end
                     local okCE, ce = pcall(require, "combat_engine")

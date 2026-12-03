@@ -1798,7 +1798,12 @@ T.Suite("combat_engine coverage", function()
                 GetAddress = function() return 0x2222 end
             })
             local combatMagic = MakeUObj("PlayerMagicComponent /Game/CM.CM", {
-                CurrentSpellActor = nil
+                CurrentSpellActor = nil,
+                GetAddress = function() return 0xAAAA end
+            })
+            local remoteCombatMagic = MakeUObj("PlayerMagicComponent /Game/RemoteCM.RemoteCM", {
+                CurrentSpellActor = nil,
+                GetAddress = function() return 0xBBBB end
             })
             local dmgMod = Mock.MakeUObject("SpellModule_Damage /Game/DA_Spell_Primary_Water_01.DA_Spell_Primary_Water_01:SpellModule_Damage_0", {
                 DamageAmount = 10.0
@@ -1843,6 +1848,7 @@ T.Suite("combat_engine coverage", function()
                 })
 
                 local state = MakeState()
+                state._LocalCombatMagic = combatMagic
                 T.AssertTrue(CombatEngine.InstallVanillaCastDamageGuardHook(state, nil))
                 T.AssertNotNil(hookCb)
 
@@ -1861,24 +1867,28 @@ T.Suite("combat_engine coverage", function()
                 -- 1. Mod cast scales DamageAmount to 16.0; async NetMulticast arriving AFTER trigger returns consumes pending token and keeps 16.0
                 local ok = CombatEngine.TriggerSpellEntryForPlayer(cfg, state, pawn, entry, nil, combatMagic)
                 T.AssertTrue(ok)
-                hookCb() -- async NetMulticast for our own mod cast
+                hookCb(combatMagic) -- async NetMulticast for our own mod cast
                 T.AssertNear(dmgMod.DamageAmount, 16.0, 0.001)
                 T.AssertTrue(CombatEngine.IsModSpellActor(state, modActor))
+
+                -- 1b. Remote player's Multicast_SendPayloadForSpellCasting is ignored (never interferes with local player)
+                hookCb(remoteCombatMagic)
+                T.AssertNear(dmgMod.DamageAmount, 16.0, 0.001)
 
                 -- 2. Tick guard keeps 16.0 while modActor is active
                 local r1 = CombatEngine.TickSpellDamageRestoreGuard(state, combatMagic, (state._LastModScaledCastTime or 0) + 0.5, false, nil)
                 T.AssertFalse(r1)
                 T.AssertNear(dmgMod.DamageAmount, 16.0, 0.001)
 
-                -- 3. Vanilla cast fires Multicast_SendPayloadForSpellCasting outside mod trigger -> instant restore to 10.0
-                hookCb()
+                -- 3. Local vanilla cast fires Multicast_SendPayloadForSpellCasting outside mod trigger -> instant restore to 10.0
+                hookCb(combatMagic)
                 T.AssertNear(dmgMod.DamageAmount, 10.0, 0.001)
                 T.AssertFalse(SpellScanner.HasModifiedSpellDamage())
 
-                -- 4. Re-scale and verify non-mod CurrentSpellActor triggers tick guard restore ("vanilla-actor")
+                -- 4. Re-scale and verify non-mod CurrentSpellActor past 150ms window triggers tick guard restore ("vanilla-actor")
                 SpellScanner.ApplySpellDamageMultiplier(spellObj, 1.6, nil, nil)
                 combatMagic.CurrentSpellActor = vanillaActor
-                local r2, reason2 = CombatEngine.TickSpellDamageRestoreGuard(state, combatMagic, (state._LastModScaledCastTime or 0) + 0.5, false, nil)
+                local r2, reason2 = CombatEngine.TickSpellDamageRestoreGuard(state, combatMagic, (state._PendingModMulticastAt or 0) + 0.5, false, nil)
                 T.AssertTrue(r2)
                 T.AssertEq(reason2, "vanilla-actor")
                 T.AssertNear(dmgMod.DamageAmount, 10.0, 0.001)
