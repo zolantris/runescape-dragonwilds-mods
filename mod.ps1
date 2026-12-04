@@ -191,7 +191,8 @@ Commands:
   release      <mod>   Build & publish a tagged GitHub Release via gh CLI (aliases: r, publish)
                        Options: --dry-run (-DryRun), --force-update (-ForceUpdate), -SkipBuild, -SkipPak, -Version, -Channel
   nexus        <mod>   Build & publish a mod archive to Nexus Mods via Upload API v3 (aliases: publish-nexus, nm)
-                       Options: --dry-run (-DryRun), -SkipBuild, -Version, -Channel, -Category, -ArchivePath,
+                       Options: --dry-run (-DryRun), -SkipBuild, -DescriptionOnly, -NoSyncDescription,
+                                -NoSyncChangelog, -Version, -Channel, -Category, -ArchivePath,
                                 -NoArchiveOld, -NoUpdateModVersion, -NotesFile, -ApiKey
   nexus-desc   <mod>   Convert <mod>/README.md into clean Nexus Mods BBCode (aliases: bbcode, nd)
                        Options: -OutputPath <file>, -Branch <name>, -RepoUrl <url>,

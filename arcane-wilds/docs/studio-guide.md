@@ -39,7 +39,7 @@ For the fastest workflow while playing or testing:
 ### 1. Combos Tab (`user_combos.json`)
 Build weighted single-element, cross-element, Ancient Magicks, or custom-spell combo chains triggered while holding your modifier key (`RMB` / `LT` / `LB`).
 
-![Arcane Wilds Studio — Combos Tab](https://raw.githubusercontent.com/zolantris/runescape-dragonwilds-mods/main/arcane-wilds/docs/arcane-wilds-config-combos.png)
+![Arcane Wilds Studio — Combos Tab](https://raw.githubusercontent.com/zolantris/runescape-dragonwilds-mods/main/arcane-wilds/docs/studio-combos.png)
 
 * **+ Add Combo**: Create a new weighted combo rule, choose its trigger element/category, add ordered spell stages, and tune per-stage speed multipliers.
 * **+ New Custom Spell**: Jump straight to creating a custom spell to reference inside a combo.
@@ -49,7 +49,7 @@ Build weighted single-element, cross-element, Ancient Magicks, or custom-spell c
 ### 2. Spells Tab (`user_spells.json`)
 Author complete custom spells with timelines, Niagara VFX, SFX, animation montages, crowd control, progression gating, and staff/Magic damage scaling.
 
-![Arcane Wilds Studio — Spells Tab](https://raw.githubusercontent.com/zolantris/runescape-dragonwilds-mods/main/arcane-wilds/docs/arcane-wilds-config-spells.png)
+![Arcane Wilds Studio — Spells Tab](https://raw.githubusercontent.com/zolantris/runescape-dragonwilds-mods/main/arcane-wilds/docs/studio-spells.png)
 
 * **+ New Spell**: Start a new custom spell (or select an existing built-in spell from the left sidebar to inspect or override it).
 * **Timeline Cues**: Add `anim`, `vfx`, `sfx`, `spell`, `custom_spell`, `stamina`, `hit`, `chainstrike`, `actor`, `decal`, or `shake` cues with synchronized timing (`@0.35`, `&`, `>`, `>id1,id2`), directional movement routing, per-weapon playback multipliers (`staffRate`/`wandRate`), a dedicated projectile impact tracking panel, and an inline cue timing guide.
@@ -58,7 +58,7 @@ Author complete custom spells with timelines, Niagara VFX, SFX, animation montag
 ### 3. Quick-Cast Tab (`user_quick_cast.json`)
 Bind any custom spell, native `DA_Spell_*` asset, or inline combo chain to keyboard or controller hotkeys.
 
-![Arcane Wilds Studio — Quick-Cast Hotkeys Tab](https://raw.githubusercontent.com/zolantris/runescape-dragonwilds-mods/main/arcane-wilds/docs/arcane-wilds-config-hotkeys.png)
+![Arcane Wilds Studio — Quick-Cast Hotkeys Tab](https://raw.githubusercontent.com/zolantris/runescape-dragonwilds-mods/main/arcane-wilds/docs/studio-quick-cast.png)
 
 * **+ Add Binding**: Pick a modifier (`Block`, `Run`, `Secondary`, `Shift`, `Alt`, `Ctrl`, or `None`, plus optional `controllerModifier` overrides), assign one or more keys/gamepad buttons (including `GP_L3`, `GP_R3`, and D-Pad), and select the target spell or combo.
 * **Reset to Mod Defaults**: Revert back to the 4 built-in Quick-Cast slots at any time.
@@ -66,10 +66,17 @@ Bind any custom spell, native `DA_Spell_*` asset, or inline combo chain to keybo
 ### 4. Utility Spells Tab (`user_utility_speeds.json`)
 **Save tons of time casting utility magics** by rapidly speeding up (or fine-tuning) utility magic casting animations globally or per spell (`0.1x–10.0x`).
 
+![Arcane Wilds Studio — Utility Spells Tab](https://raw.githubusercontent.com/zolantris/runescape-dragonwilds-mods/main/arcane-wilds/docs/studio-utility-spells.png)
+
 * **Global Speed**: Set the fallback playback speed multiplier applied to all utility spells (`USD_*`) that don't have a per-spell override.
 * **Per-Spell Overrides & Filter**: Search any detected utility spell and dial in a custom speed multiplier for fast gathering, teleporting, or utility casting.
 * **Hotbar Requirement**: To cast a utility spell via Quick-Cast or a custom spell timeline, the utility magic must be placed somewhere on your hotbar (or spell radial).
 * **Reset Speeds / Save Utility Speeds**: Revert to defaults or save directly to `%LOCALAPPDATA%\RSDragonwilds\Saved\Config\ArcaneWilds\user_utility_speeds.json` for instant in-game hot-reload.
+
+### 5. Config Tab (`config.txt`)
+Edit core Arcane Wilds runtime settings directly from Studio with live hot-reload—including Freecast toggles, Air Mobility (multi-jump & air surge), Quick-Cast behavior, auto-targeting, and Staff/Wand damage scaling.
+
+![Arcane Wilds Studio — Config Tab](https://raw.githubusercontent.com/zolantris/runescape-dragonwilds-mods/main/arcane-wilds/docs/studio-config.png)
 
 ---
 

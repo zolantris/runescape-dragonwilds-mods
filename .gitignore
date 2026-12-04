@@ -34,7 +34,7 @@ _site/
 
 
 
- **/*.bbcode
+*.bbcode
 
 # Extracted UE5 crash summaries
 .crash-logs/

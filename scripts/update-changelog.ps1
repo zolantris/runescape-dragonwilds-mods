@@ -145,17 +145,24 @@ if ($commits.Count -eq 0) {
     $commits = @("- **$(Get-Date -Format 'yyyy-MM-dd')** - Release v$Version")
 }
 
+$currentTag = "$modName-v$Version"
+$headingLine = if ($repoWebUrl) {
+    "### v$Version ([Docs]($repoWebUrl/blob/$currentTag/$ModFolder/README.md))"
+} else {
+    "### v$Version"
+}
+
 if ($prevTag) {
     if ($repoWebUrl) {
-        $compareNote = "`n_Changes since [$prevTag]($repoWebUrl/releases/tag/$prevTag)_`n"
+        $compareNote = "`n_Changes since [$prevTag]($repoWebUrl/releases/tag/$prevTag)_"
     } else {
-        $compareNote = "`n_Changes since $prevTag_`n"
+        $compareNote = "`n_Changes since $prevTag_"
     }
 } else {
     $compareNote = ""
 }
 
-$newSection = (@("### v$Version$compareNote", "") + $commits) -join "`n"
+$newSection = (@("$headingLine$compareNote", "") + $commits) -join "`n"
 
 $readmeText = Get-Content $readmePath -Raw
 $readmeText = [regex]::Replace(
@@ -172,12 +179,13 @@ if ($bodyMatch.Success) {
     $escapedVer = [regex]::Escape($Version)
     $secPattern = "(?s)### v$escapedVer\b.*?(?=\r?\n### v|\z)"
     if ($existingBody -match $secPattern) {
-        $mergedBody = [regex]::Replace($existingBody, $secPattern, $newSection, 1).Trim()
+        $mergedBody = [regex]::Replace($existingBody, $secPattern, { param($m) "$newSection`n" }, 1).Trim()
     } elseif ($existingBody) {
         $mergedBody = "$newSection`n`n$existingBody"
     } else {
         $mergedBody = $newSection
     }
+    $mergedBody = [regex]::Replace($mergedBody, '(?<!\n)\r?\n(### v)', "`n`n`$1")
     $replacement = "<!-- CHANGELOG:START -->`n$mergedBody`n<!-- CHANGELOG:END -->"
     $updatedText = [regex]::Replace($readmeText, $pattern, $replacement, 1)
 } else {
