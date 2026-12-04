@@ -1,4 +1,4 @@
-# Arcane Wilds (`ArcaneWilds` v1.3.0)
+# Arcane Wilds (`ArcaneWilds` v1.3.1)
 
 **Arcane Wilds** rips off the training wheels for *RuneScape: Dragonwilds*. Cast combat and **near-instant utility spells** on the move, unlock **Agility-scaled multi-jumps and air dashes**, bind **KB/M and controller Quick-Cast hotkeys** for both combat and utility magic, weave high-speed cross-element combos, and build your own custom spells in a live visual editor—all with **zero vanilla asset overrides**.
 
@@ -154,6 +154,13 @@ See [`scripts/README.md`](../scripts/README.md) and [`unreal-engine/README.md`](
 ## Changelog
 
 <!-- CHANGELOG:START -->
+### v1.3.1 ([Docs](https://github.com/zolantris/runescape-dragonwilds-mods/blob/ArcaneWilds-v1.3.1/arcane-wilds/README.md))
+_Changes since [ArcaneWilds-v1.3.0](https://github.com/zolantris/runescape-dragonwilds-mods/releases/tag/ArcaneWilds-v1.3.0)_
+
+- **2026-12-04** - feat(arcane-wilds): add multiple runes for runecost to spells ([82c74a6](https://github.com/zolantris/runescape-dragonwilds-mods/commit/82c74a667ba1de64ea3c2d8e1f54e3c14776c89d))
+- **2026-12-04** - fix(arcane-wilds): update arcane-wilds quick-cast defaults ([62c95b4](https://github.com/zolantris/runescape-dragonwilds-mods/commit/62c95b48aa77924f6792d217623e74b8c8ae6320))
+- **2026-12-04** - fix: update release format and documentation ([de83d3f](https://github.com/zolantris/runescape-dragonwilds-mods/commit/de83d3f2d52931dbd1b316be5ab23b7347f64d23))
+
 ### v1.3.0 ([Docs](https://github.com/zolantris/runescape-dragonwilds-mods/blob/ArcaneWilds-v1.3.0/arcane-wilds/README.md))
 _Changes since [ArcaneWilds-v1.2.0](https://github.com/zolantris/runescape-dragonwilds-mods/releases/tag/ArcaneWilds-v1.2.0)_
 
