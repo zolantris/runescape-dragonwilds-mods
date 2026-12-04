@@ -207,7 +207,7 @@ Commands:
                                 -Deployed, -GameDir <path>, -UserDir <path>, -Port <n>, -NoBrowser
   pr                   Create or update a GitHub PR with local AI summary & risk table
                        Options: --base <branch>, --target <branch>, -u / --update, --model <name>,
-                                --title <text>, --draft, --squash, --skip-summary, --dry-run
+                                --title <text>, --draft, --auto-merge, --squash, --skip-summary, --dry-run
   backup               Back up local RuneScape: Dragonwilds saves
   list                 List mods in this repo, versions, pak status, and local deploy status (aliases: ls, status)
                        Options: -GameDir <path>
