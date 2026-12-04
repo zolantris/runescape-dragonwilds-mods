@@ -1391,13 +1391,17 @@ function CombatEngine.TriggerSpellEntryForPlayer(config, state, pawn, entry, deb
         end
         -- Native USpellModule_DamageRuntime already applies Magic skill + elemental/attribute multipliers,
         -- so scale native SpellData only by "staff" (weapon/gear power) to avoid double-counting skill & attr.
-        local dmgMult, dmgBrk = ProgressionScaling.ComputeDamageMultiplier(config, nil, pawn, entry, { dmgScale = "staff" })
-        SpellScanner.ApplySpellDamageMultiplier(entry.spellObj, dmgMult, debugLogFn, dmgBrk)
+        if not (state and state._WeaponProxyProbeActive) then
+            local dmgMult, dmgBrk = ProgressionScaling.ComputeDamageMultiplier(config, nil, pawn, entry, { dmgScale = "staff" })
+            SpellScanner.ApplySpellDamageMultiplier(entry.spellObj, dmgMult, debugLogFn, dmgBrk)
+        end
         CombatEngine.BeginModSpellTrigger(state, now)
         local okSpec = TryTriggerSpecialAbility(pawn, entry.spellObj, debugLogFn)
         if okSpec then
             CombatEngine.RecordModSpellActor(state, combatMagic, now)
-            CombatEngine.AttachSpellCastingEquipment(pawn, combatMagic, debugLogFn)
+            if not (state and state._WeaponProxyProbeActive) then
+                CombatEngine.AttachSpellCastingEquipment(pawn, combatMagic, debugLogFn)
+            end
             state.ModCastInFlightSpellObj = entry.spellObj
             state.ModCastInFlightStartedTime = now
             state.CastStartedWeaponName = state.LastKnownWeaponName
@@ -1431,7 +1435,7 @@ function CombatEngine.TriggerSpellEntryForPlayer(config, state, pawn, entry, deb
                         return
                     end
                     if bpLib and bpLib:IsValid() then
-                        if not entry.isUtilitySpell then
+                        if not entry.isUtilitySpell and not (state and state._WeaponProxyProbeActive) then
                             local dmgMult, dmgBrk = ProgressionScaling.ComputeDamageMultiplier(config, nil, pawn, entry, { dmgScale = "staff" })
                             SpellScanner.ApplySpellDamageMultiplier(entry.spellObj, dmgMult, debugLogFn, dmgBrk)
                         end
@@ -1446,7 +1450,9 @@ function CombatEngine.TriggerSpellEntryForPlayer(config, state, pawn, entry, deb
         if not entry.isUtilitySpell then
             CombatEngine.RecordModSpellActor(state, combatMagic, now)
         end
-        CombatEngine.AttachSpellCastingEquipment(pawn, combatMagic, debugLogFn)
+        if not (state and state._WeaponProxyProbeActive) then
+            CombatEngine.AttachSpellCastingEquipment(pawn, combatMagic, debugLogFn)
+        end
         state.ModCastInFlightSpellObj = entry.spellObj
         state.ModCastInFlightStartedTime = now
         state.CastStartedWeaponName = state.LastKnownWeaponName

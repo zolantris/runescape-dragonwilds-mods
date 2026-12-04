@@ -96,6 +96,7 @@ require("test_timeline_and_spells_coverage")
 require("test_main_coverage")
 require("test_casting_lockout_guard")
 require("test_quick_cast_upgrades")
+require("test_weapon_proxy_probe")
 
 local coverageOk = true
 if collector then
