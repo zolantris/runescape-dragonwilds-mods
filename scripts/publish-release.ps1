@@ -170,10 +170,14 @@ try {
         }
     }
 
-    # Check if README.md or version.json was updated during publish so working tree stays clean
-    $relReadme  = "$ModFolder/README.md"
-    $relVersion = "$ModFolder/version.json"
-    $dirtyReleaseFiles = @(git status --porcelain -- $relReadme $relVersion 2>$null | Where-Object { -not [string]::IsNullOrWhiteSpace($_) })
+    # Check if release metadata/version-synced files were updated during publish so working tree stays clean
+    $releaseMetaFiles = @(
+        "$ModFolder/README.md",
+        "$ModFolder/version.json",
+        "$ModFolder/ue4ss/Mods/$modName/Scripts/main.lua",
+        "$ModFolder/ue4ss/Mods/$modName/modmenu.json"
+    ) | Where-Object { Test-Path -LiteralPath (Join-Path $repoRoot $_) }
+    $dirtyReleaseFiles = @(git status --porcelain -- @releaseMetaFiles 2>$null | Where-Object { -not [string]::IsNullOrWhiteSpace($_) })
 
     if ($DryRun) {
         Write-Host "`n================ [DRY-RUN RELEASE PREVIEW] ================" -ForegroundColor Cyan
@@ -193,15 +197,15 @@ try {
 
     $isGitHubActions = ($env:GITHUB_ACTIONS -eq "true")
 
-    # Commit & push updated README.md / version.json before creating the release tag (local runs only;
+    # Commit & push updated release metadata files before creating the release tag (local runs only;
     # GitHub Actions cannot push directly to PR-protected main)
     if ($dirtyReleaseFiles.Count -gt 0) {
         if ($isGitHubActions) {
-            Write-Host "Skipping direct commit/push of ($relReadme) on protected main in GitHub Actions." -ForegroundColor Yellow
+            Write-Host "Skipping direct commit/push of release metadata on protected main in GitHub Actions." -ForegroundColor Yellow
         } else {
-            Write-Host "Committing updated release metadata ($relReadme)..." -ForegroundColor Cyan
-            git add -- $relReadme $relVersion 2>$null
-            git commit --no-verify -m "chore(release): update $ModFolder README for v$fullVersion"
+            Write-Host "Committing updated release metadata ($($dirtyReleaseFiles.Count) file(s))..." -ForegroundColor Cyan
+            git add -- @releaseMetaFiles 2>$null
+            git commit --no-verify -m "chore(release): update $ModFolder release metadata for v$fullVersion"
             git push
         }
     }
