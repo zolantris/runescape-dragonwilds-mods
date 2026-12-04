@@ -339,7 +339,14 @@ export class SpellsTab {
       if (def?.speed !== undefined && def?.speed !== null && (typeof def.speed !== "number" || Number.isNaN(def.speed) || def.speed <= 0)) {
         addErr(keyLower, "speed", "INVALID_RANGE", "Speed must be a positive number.");
       }
-      if (def?.runeCost && typeof def.runeCost === "object" && def.runeCost.count !== undefined && (Number(def.runeCost.count) < 1 || Number.isNaN(Number(def.runeCost.count)))) {
+      if (Array.isArray(def?.runeCost)) {
+        def.runeCost.forEach((rc, rIdx) => {
+          const cnt = typeof rc === "object" && rc ? rc.count : 1;
+          if (cnt !== undefined && (Number(cnt) < 1 || Number.isNaN(Number(cnt)))) {
+            addErr(keyLower, `runeCost[${rIdx}].count`, "INVALID_RANGE", "Rune count must be at least 1.");
+          }
+        });
+      } else if (def?.runeCost && typeof def.runeCost === "object" && def.runeCost.count !== undefined && (Number(def.runeCost.count) < 1 || Number.isNaN(Number(def.runeCost.count)))) {
         addErr(keyLower, "runeCost.count", "INVALID_RANGE", "Rune count must be at least 1.");
       }
       if (def?.requiredMagicLevel !== undefined && (Number(def.requiredMagicLevel) < 0 || Number.isNaN(Number(def.requiredMagicLevel)))) {
@@ -827,30 +834,97 @@ export class SpellsTab {
 
     // Section 2: Rune Cost, Progression & Scaling
     const progCard = makeSectionCard("Rune Cost, Progression & Scaling");
+
+    const normalizeRuneList = () => {
+      if (Array.isArray(def.runeCost)) {
+        return def.runeCost.map((rc) =>
+          typeof rc === "string"
+            ? { type: rc, count: 1 }
+            : { type: (rc && rc.type) || "air", count: Math.max(1, Math.floor(Number(rc && rc.count) || 1)) }
+        );
+      }
+      if (def.runeCost && typeof def.runeCost === "object" && def.runeCost.type) {
+        return [{ type: def.runeCost.type, count: Math.max(1, Math.floor(Number(def.runeCost.count) || 1)) }];
+      }
+      if (typeof def.runeCost === "string" && def.runeCost.trim() !== "") {
+        return [{ type: def.runeCost.trim(), count: Math.max(1, Math.floor(Number(def.runeCount) || 1)) }];
+      }
+      return [];
+    };
+
+    const syncRuneList = (list) => {
+      delete def.runeCount;
+      const cleaned = list.filter((r) => r && r.type && String(r.type).trim() !== "");
+      if (cleaned.length === 0) {
+        delete def.runeCost;
+      } else if (cleaned.length === 1) {
+        def.runeCost = { type: cleaned[0].type, count: Math.max(1, Math.floor(Number(cleaned[0].count) || 1)) };
+      } else {
+        def.runeCost = cleaned.map((r) => ({ type: r.type, count: Math.max(1, Math.floor(Number(r.count) || 1)) }));
+      }
+      this.onDirty();
+    };
+
+    const runeList = normalizeRuneList();
+    const nonEmptyRunes = RUNE_ELEMENTS.filter((r) => r !== "");
+    const runeSection = document.createElement("div");
+    runeSection.style.marginBottom = "12px";
+
+    const runeHead = document.createElement("div");
+    runeHead.style.display = "flex";
+    runeHead.style.alignItems = "center";
+    runeHead.style.justifyContent = "space-between";
+    runeHead.style.marginBottom = "6px";
+    runeHead.innerHTML = `<label style="font-size:11px;font-weight:600;letter-spacing:0.05em;color:var(--text-muted);text-transform:uppercase;">Rune Costs (${runeList.length})</label>`;
+    const addRuneBtn = makeBtn("+ Add Rune", "btn-secondary btn-xs", () => {
+      const used = new Set(runeList.map((r) => String(r.type).toLowerCase()));
+      const nextType = nonEmptyRunes.find((r) => !used.has(r.toLowerCase())) || "air";
+      runeList.push({ type: nextType, count: 1 });
+      syncRuneList(runeList);
+      this.render();
+    });
+    runeHead.appendChild(addRuneBtn);
+    runeSection.appendChild(runeHead);
+
+    if (runeList.length === 0) {
+      const noRuneHint = document.createElement("div");
+      noRuneHint.style.fontSize = "12px";
+      noRuneHint.style.color = "var(--text-muted)";
+      noRuneHint.style.marginBottom = "4px";
+      noRuneHint.textContent = "No explicit rune cost (falls back to category rune or free). Click + Add Rune to require one or more runes.";
+      runeSection.appendChild(noRuneHint);
+    } else {
+      runeList.forEach((rc, rIdx) => {
+        const row = document.createElement("div");
+        row.style.display = "grid";
+        row.style.gridTemplateColumns = "1fr 120px auto";
+        row.style.gap = "8px";
+        row.style.alignItems = "end";
+        row.style.marginBottom = "6px";
+
+        const typeField = makeSelectField(rIdx === 0 ? "Rune Type" : "", rc.type, nonEmptyRunes, (v) => {
+          runeList[rIdx].type = v;
+          syncRuneList(runeList);
+        });
+        const countField = makeNumberField(rIdx === 0 ? "Count" : "", rc.count, 1, 1, (v) => {
+          runeList[rIdx].count = Math.max(1, Math.floor(v || 1));
+          syncRuneList(runeList);
+        });
+        const rmBtn = makeBtn("×", "btn-danger btn-xs", () => {
+          runeList.splice(rIdx, 1);
+          syncRuneList(runeList);
+          this.render();
+        });
+        rmBtn.title = "Remove rune cost";
+        rmBtn.style.height = "34px";
+        row.append(typeField, countField, rmBtn);
+        runeSection.appendChild(row);
+      });
+    }
+    progCard.appendChild(runeSection);
+
     const progGrid = document.createElement("div");
     progGrid.className = "grid-4";
-
-    const currentRuneType = typeof def.runeCost === "object" && def.runeCost ? (def.runeCost.type || "") : (typeof def.runeCost === "string" ? def.runeCost : "");
-    const currentRuneCount = typeof def.runeCost === "object" && def.runeCost ? (def.runeCost.count || 1) : (def.runeCount || 1);
-
-    progGrid.appendChild(makeSelectField("Rune Type", currentRuneType, RUNE_ELEMENTS, (v) => {
-      if (!v) {
-        delete def.runeCost;
-      } else {
-        def.runeCost = { type: v, count: currentRuneCount };
-      }
-      this.onDirty();
-    }));
-
-    progGrid.appendChild(makeNumberField("Rune Count", currentRuneCount, 1, 1, (v) => {
-      const cnt = Math.max(1, Math.floor(v));
-      if (typeof def.runeCost === "object" && def.runeCost) {
-        def.runeCost.count = cnt;
-      } else if (currentRuneType) {
-        def.runeCost = { type: currentRuneType, count: cnt };
-      }
-      this.onDirty();
-    }));
 
     progGrid.appendChild(makeNumberField("Required Magic Level", def.requiredMagicLevel ?? 0, 0, 1, (v) => {
       def.requiredMagicLevel = Math.max(0, Math.floor(v));
@@ -1502,6 +1576,12 @@ export class SpellsTab {
       }));
       grid.appendChild(makeSelectField("Damage Class", cue.class || "Magical", DAMAGE_CLASSES, (v) => {
         cue.class = v;
+        this.onDirty();
+      }));
+      grid.appendChild(makeSelectField("Damage Type (Element)", cue.damageType || cue.element || "", ["", "Air", "Wind", "Fire", "Water", "Ice", "Earth", "None"], (v) => {
+        delete cue.element;
+        if (!v) delete cue.damageType;
+        else cue.damageType = v;
         this.onDirty();
       }));
       grid.appendChild(makeNumberField(t === "chainstrike" ? "Chain Radius (cm)" : "Hit Radius (cm)", t === "chainstrike" ? (cue.chainRadius ?? 650) : (cue.radius ?? 350), 10, 25, (v) => {

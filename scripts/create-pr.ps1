@@ -48,6 +48,7 @@ Options:
   --model <name>       Override local Ollama model (default: VRAM-aware tier via ai-ollama-tier.ps1, or `$env:PR_AI_MODEL)
   --title <text>       Explicit PR title (create mode only)
   --draft              Create PR as a draft (create mode only)
+  --auto-merge         Enable rebase auto-merge on the PR after creating/updating it
   --squash             Squash branch commits into one AI-summarized commit and force-push with lease
   --skip-summary       Skip Ollama AI summarization; just push and create PR from template
   --dry-run            Print generated output (including squash message) without squashing, pushing, or updating PR
@@ -65,6 +66,7 @@ function Parse-PrCliArgs {
         Model       = $script:DefaultModel
         Title       = $null
         Draft       = $false
+        AutoMerge   = $false
         Squash      = $false
         SkipSummary = $false
         DryRun      = $false
@@ -89,6 +91,10 @@ function Parse-PrCliArgs {
             }
             '^(--draft|-Draft)$' {
                 $opts.Draft = $true
+                $i++
+            }
+            '^(--auto-merge|-AutoMerge)$' {
+                $opts.AutoMerge = $true
                 $i++
             }
             '^(--squash|-Squash)$' {
@@ -614,6 +620,9 @@ function Invoke-CreatePrMain {
     if ($opts.SkipSummary -and $opts.Squash) {
         throw "Cannot combine --skip-summary with --squash (squash mode requires AI summarization to generate the squash commit message)."
     }
+    if ($opts.AutoMerge -and $opts.Draft) {
+        throw "Cannot combine --auto-merge with --draft (GitHub does not allow auto-merge on draft PRs)."
+    }
 
     # Resolve current branch and target branch
     $currentBranch = (Invoke-Git -GitArgs @("rev-parse", "--abbrev-ref", "HEAD")).Output.Trim()
@@ -712,7 +721,7 @@ function Invoke-CreatePrMain {
         Write-Host "`n--- DRY RUN OUTPUT ---" -ForegroundColor Yellow
         Write-Host "Base:   origin/$baseBranch"
         Write-Host "Target: $targetRef"
-        Write-Host "Mode:   $(if ($opts.Update) { 'Update' } else { 'Create' })$(if ($opts.Squash) { ' + Squash (force-with-lease)' } else { '' })"
+        Write-Host "Mode:   $(if ($opts.Update) { 'Update' } else { 'Create' })$(if ($opts.Squash) { ' + Squash (force-with-lease)' } else { '' })$(if ($opts.AutoMerge) { ' + Auto-Merge (rebase)' } else { '' })"
         if ($opts.Squash) {
             Write-Host "`n## Squash Commit Message ($($commitLines.Count) commit(s) -> 1)`n$squashCommitMessage"
         }
@@ -752,7 +761,7 @@ function Invoke-CreatePrMain {
         $existingPr = $null
         if ($opts.Update) {
             Write-Host "Checking for existing PR on branch '$targetBranch'..." -ForegroundColor Cyan
-            $prJsonRaw = & gh pr view $targetBranch --json number, body, url 2>&1
+            $prJsonRaw = & gh pr view $targetBranch --json "number,body,url" 2>&1
             if ($LASTEXITCODE -eq 0) {
                 $existingPr = ($prJsonRaw | Out-String) | ConvertFrom-Json
             }
@@ -771,9 +780,9 @@ function Invoke-CreatePrMain {
 
             Write-Utf8NoBom -Path $tempBodyFile -Content $updatedBody
             Write-Host "Updating PR #$($existingPr.number) ($($existingPr.url))..." -ForegroundColor Cyan
-            & gh pr edit $existingPr.number --body-file $tempBodyFile
+            $editOut = & gh pr edit $existingPr.number --body-file $tempBodyFile 2>&1
             if ($LASTEXITCODE -ne 0) {
-                throw "gh pr edit failed with exit code $LASTEXITCODE."
+                throw "gh pr edit failed with exit code $LASTEXITCODE. Details: $(($editOut | Out-String).Trim())"
             }
             Write-Host "Updated PR #$($existingPr.number): $($existingPr.url)" -ForegroundColor Green
         }
@@ -812,10 +821,24 @@ function Invoke-CreatePrMain {
             }
 
             Write-Host "Creating PR '$title' ($targetBranch -> $baseBranch)..." -ForegroundColor Cyan
-            & gh @ghArgs
+            $createOut = & gh @ghArgs 2>&1
             if ($LASTEXITCODE -ne 0) {
-                throw "gh pr create failed with exit code $LASTEXITCODE."
+                throw "gh pr create failed with exit code $LASTEXITCODE. Details: $(($createOut | Out-String).Trim())"
             }
+            $createOutStr = ($createOut | Out-String).Trim()
+            if (-not [string]::IsNullOrWhiteSpace($createOutStr)) {
+                Write-Host $createOutStr -ForegroundColor Green
+            }
+        }
+
+        if ($opts.AutoMerge) {
+            $prRef = if ($null -ne $existingPr) { [string]$existingPr.number } else { $targetBranch }
+            Write-Host "Enabling rebase auto-merge on PR '$prRef'..." -ForegroundColor Cyan
+            $mergeOut = & gh pr merge $prRef --auto --rebase 2>&1
+            if ($LASTEXITCODE -ne 0) {
+                throw "gh pr merge --auto --rebase failed with exit code $LASTEXITCODE. Details: $(($mergeOut | Out-String).Trim())"
+            }
+            Write-Host "Rebase auto-merge enabled." -ForegroundColor Green
         }
     }
     finally {
