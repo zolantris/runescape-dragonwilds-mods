@@ -51,8 +51,6 @@ Create your own spells with chained animations, Niagara VFX, SFX, projectiles, d
 | `StormOfArmadyl` | Storm of Armadyl | Magic 77 | 2× Air | Fires an Air Bolt with impact tracking, erupting a windstorm AoE on impact with pushback, knockup, stun, and staff/Magic scaling. |
 | `SurgeDirectional` | Surge Directional | — | — | Directional surge dodge selecting Forward, Back, Right, or Left animations from live movement input. |
 | `DemoDoubleFireImpactEffect` | Demo Double Fire Impact Effect | — | 1× Fire | Two-stage Fire projectile with multi-ID impact triggers, AoE damage, knockback, and stun. |
-| `RocksplosionBurst` | Rocksplosion Burst | — | 1× Earth | 1-button Earth AoE with stamina cost, per-weapon playback rates, and stun. |
-| `SaradominTempest` *(disabled)* | Saradomin Tempest | — | 2× Air | Reference template with layered multi-slot animations, ring-pattern VFX, burning, and hit-react cues. |
 
 ---
 

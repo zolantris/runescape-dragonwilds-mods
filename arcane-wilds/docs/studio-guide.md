@@ -61,7 +61,7 @@ Bind any custom spell, native `DA_Spell_*` asset, or inline combo chain to keybo
 ![Arcane Wilds Studio — Quick-Cast Hotkeys Tab](https://raw.githubusercontent.com/zolantris/runescape-dragonwilds-mods/main/arcane-wilds/docs/studio-quick-cast.png)
 
 * **+ Add Binding**: Pick a modifier (`Block`, `Run`, `Secondary`, `Shift`, `Alt`, `Ctrl`, or `None`, plus optional `controllerModifier` overrides), assign one or more keys/gamepad buttons (including `GP_L3`, `GP_R3`, and D-Pad), and select the target spell or combo.
-* **Reset to Mod Defaults**: Revert back to the 4 built-in Quick-Cast slots at any time.
+* **Reset to Mod Defaults**: Revert back to the 11 built-in Quick-Cast bindings at any time.
 
 ### 4. Utility Spells Tab (`user_utility_speeds.json`)
 **Save tons of time casting utility magics** by rapidly speeding up (or fine-tuning) utility magic casting animations globally or per spell (`0.1x–10.0x`).
