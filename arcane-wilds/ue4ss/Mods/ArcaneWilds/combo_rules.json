@@ -174,7 +174,7 @@
       ]
     },
     {
-      "name": "Water Opener -> Tidal Surge Combo",
+      "name": "Water Opener -> Waterfall Tsunami",
       "enabled": true,
       "weight": 4,
       "stages": [
@@ -186,7 +186,7 @@
           "speed": 2.2
         },
         {
-          "spell": "TidalSurgeCombo",
+          "spell": "WaterfallTsunami",
           "speed": 1.6
         }
       ]

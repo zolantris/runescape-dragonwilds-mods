@@ -57,6 +57,17 @@
     },
     "quickCast": {
       "$ref": "./user_quick_cast.schema.json"
+    },
+    "utilitySpells": {
+      "$ref": "./user_utility_spells.schema.json"
+    },
+    "modConfig": {
+      "type": "object",
+      "description": "Snapshot of config.txt key-value settings."
+    },
+    "quickCastPresets": {
+      "type": "array",
+      "description": "Optional saved Quick-Cast user presets."
     }
   }
 }

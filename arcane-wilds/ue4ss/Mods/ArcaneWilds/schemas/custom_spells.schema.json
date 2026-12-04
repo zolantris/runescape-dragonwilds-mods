@@ -174,9 +174,49 @@
             "decal",
             "shake",
             "chainstrike",
-            "stamina"
+            "stamina",
+            "surge"
           ],
           "description": "Cue action type executed on the spell timeline."
+        },
+        "speed": {
+          "type": "number",
+          "minimum": 100,
+          "maximum": 6000,
+          "description": "Horizontal launch velocity (cm/s) for type 'surge' cues (overridden if 'distance' is set)."
+        },
+        "distance": {
+          "type": "number",
+          "minimum": 50,
+          "maximum": 3000,
+          "description": "Target horizontal travel distance (cm) for type 'surge' cues; computes speed = distance / duration."
+        },
+        "liftZ": {
+          "type": "number",
+          "minimum": -1500,
+          "maximum": 2000,
+          "description": "Vertical launch velocity (cm/s) for type 'surge' cues (0 = flat horizontal surge)."
+        },
+        "gravityScale": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 5,
+          "description": "Temporary CharacterMovement.GravityScale during a 'surge' cue's duration (0 = no height loss)."
+        },
+        "direction": {
+          "type": "string",
+          "enum": ["input", "directional", "forward", "back", "backward", "left", "right"],
+          "description": "Surge direction: 'input'/'directional' follows movement input (defaulting to forward), or a fixed cardinal direction."
+        },
+        "airOnly": {
+          "type": "boolean",
+          "description": "If true, a 'surge' cue only triggers while the player is airborne."
+        },
+        "loopInterval": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 5,
+          "description": "Optional repeat interval (seconds) for re-triggering VFX/SFX/anim while holding Air Surge (0 = cast once and hold)."
         },
         "staminaCost": {
           "type": "number",
@@ -272,8 +312,18 @@
         },
         "class": {
           "type": "string",
-          "enum": ["Magical", "Melee", "Ranged", "None"],
-          "description": "Damage class for Hit cues."
+          "enum": ["Magical", "Melee", "Ranged", "None", "Air", "Wind", "Fire", "Water", "Ice", "Earth"],
+          "description": "Damage class for Hit/ChainStrike cues ('Magical', 'Melee', 'Ranged', 'None'). Elemental names ('Air', 'Wind', 'Fire', 'Water', 'Ice', 'Earth') are also accepted as shorthand for Magical + that elemental damageType."
+        },
+        "damageType": {
+          "type": "string",
+          "enum": ["Air", "Wind", "Fire", "Water", "Ice", "Earth", "None"],
+          "description": "Elemental damage type for Hit/ChainStrike cues (applies the matching outgoing elemental multiplier attribute and tags the Dominion damage event)."
+        },
+        "element": {
+          "type": "string",
+          "enum": ["Air", "Wind", "Fire", "Water", "Ice", "Earth", "None"],
+          "description": "Alias for damageType on Hit/ChainStrike cues."
         },
         "force": { "type": "number", "description": "Hit reaction force (used when BPBridge is loaded)." },
         "stun": { "type": "number", "minimum": 0, "description": "Stun duration in seconds (disables enemy movement + attacks and interrupts active montage)." },
@@ -407,7 +457,7 @@
           "description": "Apply MaxFinisherSpeedClamp for delayed/notify-sensitive animations."
         },
         "runeCost": {
-          "description": "Rune cost as { type, count } or element string (e.g. 'fire', 'air', 'water', 'earth').",
+          "description": "Rune cost as { type, count }, element string (e.g. 'fire', 'air'), or an array of rune cost entries for multi-rune spells.",
           "oneOf": [
             { "type": "string" },
             { "type": "null" },
@@ -419,8 +469,43 @@
                 "count": { "type": "integer", "minimum": 1, "default": 1 }
               },
               "additionalProperties": false
+            },
+            {
+              "type": "array",
+              "items": {
+                "oneOf": [
+                  { "type": "string" },
+                  {
+                    "type": "object",
+                    "required": ["type"],
+                    "properties": {
+                      "type": { "type": "string" },
+                      "count": { "type": "integer", "minimum": 1, "default": 1 }
+                    },
+                    "additionalProperties": false
+                  }
+                ]
+              }
             }
           ]
+        },
+        "runeCosts": {
+          "description": "Alias for multi-rune runeCost array.",
+          "type": "array",
+          "items": {
+            "oneOf": [
+              { "type": "string" },
+              {
+                "type": "object",
+                "required": ["type"],
+                "properties": {
+                  "type": { "type": "string" },
+                  "count": { "type": "integer", "minimum": 1, "default": 1 }
+                },
+                "additionalProperties": false
+              }
+            ]
+          }
         },
         "runeCount": {
           "type": "integer",
@@ -548,7 +633,8 @@
         "hitDelaySec": { "type": "number", "minimum": 0 },
         "hitVfx": { "type": "string" },
         "hitSfx": { "type": "string" },
-        "damageClass": { "type": "string", "enum": ["Magical", "Melee", "Ranged", "None"] },
+        "damageClass": { "type": "string", "enum": ["Magical", "Melee", "Ranged", "None", "Air", "Wind", "Fire", "Water", "Ice", "Earth"] },
+        "damageType": { "type": "string", "enum": ["Air", "Wind", "Fire", "Water", "Ice", "Earth", "None"], "description": "Default elemental damage type for custom spell hit/impact damage." },
         "damageForce": { "type": "number" },
         "damageGE": { "type": "string" },
         "damageSpell": { "type": "string" },

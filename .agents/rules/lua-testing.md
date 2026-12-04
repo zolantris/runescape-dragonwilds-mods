@@ -19,8 +19,8 @@ Always validate JSON configs, Lua tests, and Lua line coverage from the repo roo
 # Emit standard LCOV (for VS Code Coverage Gutters / tooling)
 .\mod.ps1 test arcane-wilds -CoverageDetails -LcovPath arcane-wilds/tests/coverage.lcov
 
-# Enforce a minimum total line coverage threshold
-.\mod.ps1 test arcane-wilds -MinCoverage 40
+# Enforce the hard minimum total line coverage threshold (90% hard limit; strive for 95%+)
+.\mod.ps1 test arcane-wilds -MinCoverage 90
 
 # Direct Lua 5.4 invocation (matches GitHub Actions CI)
 lua arcane-wilds/tests/run_tests.lua --coverage-details
@@ -49,7 +49,7 @@ Before considering tests complete, verify every item:
 - [ ] **Error handling**: Parsers and loaders are tested with malformed input and verified to return errors cleanly without throwing uncaught exceptions or corrupting live state.
 - [ ] **Isolation**: Each test starts with `Mock.Reset()` (and resets module state like `SpellScanner.ClearSnapshots()` when patching objects). Temporary files are created in `TEMP`/`TMP` with unique prefixes and deleted in a `pcall`-safe cleanup block.
 - [ ] **No mock-of-SUT**: Mock UE4SS/UE5 engine boundaries only—call the real mod functions under test.
-- [ ] **Coverage verified**: Run `.\mod.ps1 test arcane-wilds -CoverageDetails` and verify newly added or edited lines in `Scripts/*.lua` are executed (not listed under `missed:`).
+- [ ] **Coverage verified**: Run `.\mod.ps1 test arcane-wilds -CoverageDetails -MinCoverage 90` and verify total line coverage meets the **90% hard minimum** (striving for **95%+**) and newly added or edited lines in `Scripts/*.lua` are executed (not listed under `missed:`).
 
 ## Writing Testable UE4SS Lua Code
 

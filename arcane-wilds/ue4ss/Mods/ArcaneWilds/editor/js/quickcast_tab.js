@@ -5,7 +5,7 @@ import { createCombobox } from "./combobox.js";
 const MODIFIERS = [
   { value: "BLOCK", label: "BLOCK (RMB / LT / LB)" },
   { value: "RUN", label: "RUN (Shift / L3)" },
-  { value: "SPECIAL", label: "SPECIAL (MMB / RB)" },
+  { value: "SECONDARY", label: "SECONDARY (MMB / RB)" },
   { value: "SHIFT", label: "SHIFT" },
   { value: "ALT", label: "ALT" },
   { value: "CTRL", label: "CTRL" },
@@ -16,7 +16,7 @@ const CTRL_MODIFIERS = [
   { value: "", label: "Controller: Same" },
   { value: "BLOCK", label: "Controller: BLOCK (LT / LB)" },
   { value: "RUN", label: "Controller: RUN (L3)" },
-  { value: "SPECIAL", label: "Controller: SPECIAL (RB / RT)" },
+  { value: "SECONDARY", label: "Controller: SECONDARY (RB / RT)" },
   { value: "GP_L3", label: "Controller: GP_L3 (Left Stick)" },
   { value: "GP_R3", label: "Controller: GP_R3 (Right Stick)" },
   { value: "GP_LT", label: "Controller: GP_LT" },
@@ -32,7 +32,7 @@ const QUICK_KEY_GROUPS = [
     items: [
       { value: "BLOCK", label: "BLOCK (RMB / LT / LB)" },
       { value: "RUN", label: "RUN (Shift / L3)" },
-      { value: "SPECIAL", label: "SPECIAL (MMB / RB/RT)" },
+      { value: "SECONDARY", label: "SECONDARY (MMB / RB/RT)" },
     ],
   },
   {
@@ -61,23 +61,24 @@ const QUICK_KEY_GROUPS = [
   },
 ];
 
-function normalizeMod(m) {
+export function normalizeMod(m) {
   const up = String(m || "NONE").trim().toUpperCase();
   if (!up || up === "OFF" || up === "FALSE") return "NONE";
   if (up === "RMB" || up === "MODIFIER" || up === "MOD") return "BLOCK";
+  if (up === "SPECIAL" || up === "SPECIALACTION" || up === "SPECIAL_ACTION") return "SECONDARY";
   return up;
 }
 
-function isGamepadKey(k) {
+export function isGamepadKey(k) {
   const up = String(k || "").trim().toUpperCase();
   return up.startsWith("GP_") || up.startsWith("GAMEPAD_");
 }
 
-function getDefaultId(b, idx) {
+export function getDefaultId(b, idx) {
   return String((b && b.id) || `default.${idx + 1}`);
 }
 
-function parseKeysArray(keys) {
+export function parseKeysArray(keys) {
   if (Array.isArray(keys)) {
     return keys.map((k) => String(k || "").trim()).filter(Boolean);
   }
@@ -259,7 +260,7 @@ export class QuickCastTab {
     const hint = document.createElement("div");
     hint.className = "qc-hint";
     hint.innerHTML =
-      `<strong>Layered Quick-Cast:</strong> Custom bindings persist alongside mod defaults—toggle individual mod defaults off below or click <strong>Clone</strong> to customize one. <strong>Shared Actions:</strong> <code>BLOCK</code> (RMB / LT / LB), <code>RUN</code> (Shift / L3), <code>SPECIAL</code> (MMB / RB / RT) work across PC &amp; Controller when Controller Modifier is <em>Same</em>.`;
+      `<strong>Layered Quick-Cast:</strong> Custom bindings persist alongside mod defaults—toggle individual mod defaults off below or click <strong>Clone</strong> to customize one. <strong>Shared Actions:</strong> <code>BLOCK</code> (RMB / LT / LB), <code>RUN</code> (Shift / L3), <code>SECONDARY</code> (MMB / RB / RT) work across PC &amp; Controller when Controller Modifier is <em>Same</em>.`;
     this.containerEl.appendChild(hint);
 
     // Legacy overrideDefaults banner
@@ -316,8 +317,8 @@ export class QuickCastTab {
 
         const modSel = document.createElement("select");
         modSel.className = "select";
-        modSel.title = "PC or Shared modifier (e.g. BLOCK, RUN, SPECIAL)";
-        const curMod = b.modifier || "BLOCK";
+        modSel.title = "PC or Shared modifier (e.g. BLOCK, RUN, SECONDARY)";
+        const curMod = b.modifier === "SPECIAL" ? "SECONDARY" : (b.modifier || "BLOCK");
         let modFound = false;
         MODIFIERS.forEach((m) => {
           const opt = document.createElement("option");
@@ -344,8 +345,8 @@ export class QuickCastTab {
 
         const ctrlModSel = document.createElement("select");
         ctrlModSel.className = "select";
-        ctrlModSel.title = "Optional controller-only modifier override (leave as Same to share BLOCK / RUN / SPECIAL)";
-        const curCtrlMod = b.controllerModifier || "";
+        ctrlModSel.title = "Optional controller-only modifier override (leave as Same to share BLOCK / RUN / SECONDARY)";
+        const curCtrlMod = b.controllerModifier === "SPECIAL" ? "SECONDARY" : (b.controllerModifier || "");
         let ctrlModFound = false;
         CTRL_MODIFIERS.forEach((cm) => {
           const opt = document.createElement("option");
@@ -521,6 +522,48 @@ export class QuickCastTab {
 
         targetWrap.append(targetCombo, upgradesWrap, conflictBadge);
 
+        const actionsCol = document.createElement("div");
+        actionsCol.className = "qc-row-actions";
+
+        const upBtn = document.createElement("button");
+        upBtn.type = "button";
+        upBtn.className = "btn btn-ghost btn-sm";
+        upBtn.textContent = "↑";
+        upBtn.title = "Move binding up";
+        upBtn.disabled = idx === 0;
+        upBtn.addEventListener("click", () => {
+          if (idx === 0) return;
+          [qc.bindings[idx - 1], qc.bindings[idx]] = [qc.bindings[idx], qc.bindings[idx - 1]];
+          this.onDirty();
+          this.render();
+        });
+
+        const downBtn = document.createElement("button");
+        downBtn.type = "button";
+        downBtn.className = "btn btn-ghost btn-sm";
+        downBtn.textContent = "↓";
+        downBtn.title = "Move binding down";
+        downBtn.disabled = idx >= qc.bindings.length - 1;
+        downBtn.addEventListener("click", () => {
+          if (idx >= qc.bindings.length - 1) return;
+          [qc.bindings[idx + 1], qc.bindings[idx]] = [qc.bindings[idx], qc.bindings[idx + 1]];
+          this.onDirty();
+          this.render();
+        });
+
+        const dupBtn = document.createElement("button");
+        dupBtn.type = "button";
+        dupBtn.className = "btn btn-ghost btn-sm";
+        dupBtn.textContent = "Duplicate";
+        dupBtn.title = "Duplicate this binding right below so you can tweak keys or target";
+        dupBtn.addEventListener("click", () => {
+          const copy = structuredClone(b);
+          delete copy.id;
+          qc.bindings.splice(idx + 1, 0, copy);
+          this.onDirty();
+          this.render();
+        });
+
         const delBtn = document.createElement("button");
         delBtn.type = "button";
         delBtn.className = "btn btn-danger btn-sm";
@@ -531,7 +574,9 @@ export class QuickCastTab {
           this.render();
         });
 
-        row.append(chk, modSel, ctrlModSel, keysWrap, targetWrap, delBtn);
+        actionsCol.append(upBtn, downBtn, dupBtn, delBtn);
+
+        row.append(chk, modSel, ctrlModSel, keysWrap, targetWrap, actionsCol);
         this._rowElements.set(rowKey, { row, badge: conflictBadge });
         this.containerEl.appendChild(row);
       });

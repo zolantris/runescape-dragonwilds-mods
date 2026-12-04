@@ -296,7 +296,7 @@ function ProgressionScaling.GetPlayerSkillLevel(pc, pawn, skillNameOrEnum, heldD
         if xp ~= nil then
             pcall(function()
                 local sub = FindFirstOf("SkillSubsystem")
-                if IsValidUObj(sub) and HasUFunc(sub, "GetLevelFromXp") then
+                if IsValidUObj(sub) and not SafeObjName(sub):find("Default__", 1, true) and HasUFunc(sub, "GetLevelFromXp") then
                     local lv = tonumber(sub:GetLevelFromXp(math.floor(xp)))
                     if lv ~= nil then level = math.floor(lv) end
                 end
@@ -415,7 +415,8 @@ end
 
 -- Resolve the effective target for a QuickCast binding, applying optional progression upgrades.
 -- Returns: effectiveTarget (string), isCombo (bool), upgradedFrom (string or nil), upgradeTier (table or nil)
-function ProgressionScaling.ResolveQuickCastTarget(config, pc, pawn, state, binding, resolveQuickCastFn, parseMacroFn, resolveStepFn)
+function ProgressionScaling.ResolveQuickCastTarget(config, pc, pawn, state, binding, resolveQuickCastFn, parseMacroFn,
+                                                   resolveStepFn)
     local baseTarget = Trim(binding and binding.target or "")
     local baseIsCombo = (binding and binding.isCombo == true)
         or (baseTarget:find("@", 1, true) ~= nil)
@@ -458,7 +459,8 @@ function ProgressionScaling.ResolveQuickCastTarget(config, pc, pawn, state, bind
                         if tIsCombo and parseMacroFn then
                             local parsed = parseMacroFn(tTarget)
                             if parsed and parsed[1] then
-                                local ok = ProgressionScaling.CheckMacroUnlocked(config, pc, pawn, state, parsed[1], resolveStepFn)
+                                local ok = ProgressionScaling.CheckMacroUnlocked(config, pc, pawn, state, parsed[1],
+                                    resolveStepFn)
                                 if not ok then
                                     unlocked = false
                                 end
@@ -591,30 +593,7 @@ local function GetNotificationsSubsystem()
     return nil
 end
 
--- Display an in-game notification when a player attempts to cast a spell above their Magic level.
--- Cooldown-throttled per spell so rapid key presses never flood the HUD.
-function ProgressionScaling.NotifySpellLocked(config, pc, pawn, lockInfo, logFn, forceNotify)
-    if not lockInfo then return false end
-    if config and config.NotifyOnLockedSpellCast == false then return false end
-
-    local now = os.clock()
-    local key = tostring(lockInfo.spellName or lockInfo.displayName or "spell"):lower()
-    local cooldownSec = math.max(0.25, tonumber(config and config.LockedSpellNotifyCooldownSec) or 1.5)
-    if not forceNotify and LastLockedNotifyAt[key] and (now - LastLockedNotifyAt[key]) < cooldownSec then
-        return false
-    end
-    LastLockedNotifyAt[key] = now
-
-    local msg = lockInfo.reason or string.format("%s requires %s Level %d (Current: %d)",
-        tostring(lockInfo.displayName or "Spell"),
-        tostring(lockInfo.requiredSkill or "Magic"),
-        tonumber(lockInfo.requiredLevel) or 1,
-        tonumber(lockInfo.currentLevel) or 0)
-
-    if logFn then
-        logFn("LOCKED SPELL: " .. msg)
-    end
-
+local function DispatchHudNotification(config, pc, pawn, msg)
     local ctrl = ResolvePlayerController(pc, pawn)
     local notifSub = GetNotificationsSubsystem()
     local ftextVal = MakeFTextSafe(msg)
@@ -655,6 +634,136 @@ function ProgressionScaling.NotifySpellLocked(config, pc, pawn, lockInfo, logFn,
     end
 
     return dispatched
+end
+
+-- Convert a raw spell ID (e.g. "USD_HomeTeleport", "WaterfallTsunami", "DA_Spell_Primary_Fire_03")
+-- into a readable display name for HUD notifications.
+function ProgressionScaling.FormatTargetDisplayName(rawName)
+    local s = Trim(rawName or "")
+    if s == "" then return "Spell" end
+    s = s:gsub("^[Uu][Ss][Dd]_", "")
+    s = s:gsub("^[Dd][Aa]_[Ss]pell_[Pp]rimary_", "")
+    s = s:gsub("^[Dd][Aa]_[Ss]pell_[Ss]econdary_", "")
+    s = s:gsub("^[Dd][Aa]_[Ss]pell_", "")
+    s = s:gsub("^[Dd][Aa]_", "")
+    s = s:gsub("_+", " ")
+    s = s:gsub("(%l)(%u)", "%1 %2")
+    s = s:gsub("%s+", " ")
+    s = Trim(s)
+    if s == "" then return "Spell" end
+    return s
+end
+
+-- Display an in-game notification when a player attempts to cast a spell above their Magic level.
+-- Cooldown-throttled per spell so rapid key presses never flood the HUD.
+function ProgressionScaling.NotifySpellLocked(config, pc, pawn, lockInfo, logFn, forceNotify)
+    if not lockInfo then return false end
+    if config and config.NotifyOnLockedSpellCast == false then return false end
+
+    local now = os.clock()
+    local key = tostring(lockInfo.spellName or lockInfo.displayName or "spell"):lower()
+    local cooldownSec = math.max(0.25, tonumber(config and config.LockedSpellNotifyCooldownSec) or 1.5)
+    if not forceNotify and LastLockedNotifyAt[key] and (now - LastLockedNotifyAt[key]) < cooldownSec then
+        return false
+    end
+    LastLockedNotifyAt[key] = now
+
+    local msg = lockInfo.reason or string.format("%s requires %s Level %d (Current: %d)",
+        tostring(lockInfo.displayName or "Spell"),
+        tostring(lockInfo.requiredSkill or "Magic"),
+        tonumber(lockInfo.requiredLevel) or 1,
+        tonumber(lockInfo.currentLevel) or 0)
+
+    if logFn then
+        logFn("LOCKED SPELL: " .. msg)
+    end
+
+    return DispatchHudNotification(config, pc, pawn, msg)
+end
+
+-- Display an in-game notification when a Quick-Cast hotkey target is not found in loaded/custom spells
+-- (e.g. a utility spell that is not equipped on the spell wheel or not yet unlocked at current level).
+function ProgressionScaling.NotifyQuickCastUnavailable(config, pc, pawn, targetName, logFn, forceNotify)
+    if config and config.NotifyOnLockedSpellCast == false then return false end
+
+    local raw = Trim(targetName or "")
+    local displayName = ProgressionScaling.FormatTargetDisplayName(raw)
+    local now = os.clock()
+    local key = "qc_unavailable:" .. (raw ~= "" and raw:lower() or "spell")
+    local cooldownSec = math.max(0.25, tonumber(config and config.LockedSpellNotifyCooldownSec) or 1.5)
+    if not forceNotify and LastLockedNotifyAt[key] and (now - LastLockedNotifyAt[key]) < cooldownSec then
+        return false
+    end
+    LastLockedNotifyAt[key] = now
+
+    local msg = string.format("%s is not on the spell wheel or unavailable at current level", displayName)
+    if logFn then
+        logFn("QUICK-CAST UNAVAILABLE: " .. msg)
+    end
+
+    return DispatchHudNotification(config, pc, pawn, msg), msg
+end
+
+-- Display an in-game notification when a player attempts to cast a spell without the required runes.
+-- Lists all required runes clearly and is cooldown-throttled per spell.
+function ProgressionScaling.NotifyInsufficientRunes(config, pc, pawn, entry, runeInfo, logFn, forceNotify)
+    if not runeInfo then return false, nil end
+    if config and config.NotifyOnLockedSpellCast == false then return false, nil end
+
+    local displayName = ProgressionScaling.FormatSpellDisplayName(entry)
+    local now = os.clock()
+    local key = "insufficient_runes:" .. tostring((entry and entry.shortName) or runeInfo.spellName or displayName):lower()
+    local cooldownSec = math.max(0.25, tonumber(config and config.LockedSpellNotifyCooldownSec) or 1.5)
+    if not forceNotify and LastLockedNotifyAt[key] and (now - LastLockedNotifyAt[key]) < cooldownSec then
+        return false, nil
+    end
+    LastLockedNotifyAt[key] = now
+
+    local reqText = runeInfo.requiredText
+    if not reqText or reqText == "" then
+        local parts = {}
+        for _, r in ipairs(runeInfo.required or {}) do
+            table.insert(parts, string.format("%dx %s", tonumber(r.count) or 1, tostring(r.displayName or r.itemName or "Rune")))
+        end
+        reqText = table.concat(parts, ", ")
+    end
+
+    local msg = (reqText ~= "")
+        and string.format("%s requires: %s", displayName, reqText)
+        or string.format("Not enough runes to cast %s", displayName)
+
+    if logFn then
+        logFn("INSUFFICIENT RUNES: " .. msg)
+    end
+
+    return DispatchHudNotification(config, pc, pawn, msg), msg
+end
+
+-- Display an in-game notification when a player attempts to cast a spell without enough stamina.
+function ProgressionScaling.NotifyInsufficientStamina(config, pc, pawn, entry, staminaInfo, logFn, forceNotify)
+    if not staminaInfo then return false, nil end
+    if config and config.NotifyOnLockedSpellCast == false then return false, nil end
+
+    local displayName = ProgressionScaling.FormatSpellDisplayName(entry)
+    local now = os.clock()
+    local key = "insufficient_stamina:" .. tostring((entry and entry.shortName) or staminaInfo.spellName or displayName):lower()
+    local cooldownSec = math.max(0.25, tonumber(config and config.LockedSpellNotifyCooldownSec) or 1.5)
+    if not forceNotify and LastLockedNotifyAt[key] and (now - LastLockedNotifyAt[key]) < cooldownSec then
+        return false, nil
+    end
+    LastLockedNotifyAt[key] = now
+
+    local req = tonumber(staminaInfo.required) or 0
+    local cur = tonumber(staminaInfo.current) or 0
+    local msg = (req > 0)
+        and string.format("Not enough Stamina for %s (Requires: %d, Current: %d)", displayName, math.ceil(req), math.floor(cur))
+        or string.format("Not enough Stamina to cast %s", displayName)
+
+    if logFn then
+        logFn("INSUFFICIENT STAMINA: " .. msg)
+    end
+
+    return DispatchHudNotification(config, pc, pawn, msg), msg
 end
 
 -- ============================================================================
@@ -745,6 +854,15 @@ local function NormalizeMultiplier(rawVal, defaultVal)
     return n
 end
 
+-- Dominion DamageModifier* attributes (e.g. DamageModifierWeaponTypeStaff) are additive
+-- offsets around 0.0 (e.g. 0.25 means +25% damage -> 1.25x), not multipliers around 1.0.
+local function NormalizeAdditiveModifier(rawVal, defaultVal)
+    local n = tonumber(rawVal)
+    if n == nil or n ~= n then return defaultVal or 1.0 end
+    if n < -0.95 or n > 50.0 then return defaultVal or 1.0 end
+    return 1.0 + n
+end
+
 -- Inspect the player's currently equipped weapon/staff stats.
 function ProgressionScaling.GetEquippedStaffStats(pc, pawn)
     local stats = {
@@ -765,8 +883,11 @@ function ProgressionScaling.GetEquippedStaffStats(pc, pawn)
     local loadout = nil
     if IsValidUObj(ctrl) then
         pcall(function()
-            if HasUFunc(ctrl, "GetLoadout") then loadout = ctrl:GetLoadout()
-            else loadout = ctrl.LoadoutComponent end
+            if HasUFunc(ctrl, "GetLoadout") then
+                loadout = ctrl:GetLoadout()
+            else
+                loadout = ctrl.LoadoutComponent
+            end
         end)
     end
 
@@ -861,6 +982,51 @@ end
 --   "magic" -> scales by Magic skill damage modifier + player magic/staff/elemental attributes
 --   "full"  -> staff * magic (default when ScaleWithStaff = true)
 -- Returns: finalMult (number), breakdown (table)
+-- Standard Dragonwilds Magic Damage Multiplier by Equipment Power Level (Power 1..9)
+local POWER_LEVEL_MAGIC_MULT = {
+    [1] = 1.0,
+    [2] = 1.9,
+    [3] = 2.8,
+    [4] = 4.1,
+    [5] = 5.4,
+    [6] = 6.8,
+    [7] = 8.3,
+    [8] = 9.8,
+    [9] = 11.3
+}
+
+function ProgressionScaling.ComputePowerLevelMultiplier(powerLevel)
+    local pl = tonumber(powerLevel)
+    if not pl or pl <= 0 then return nil end
+    if pl <= 1.0 then
+        return math.max(0.50, 0.50 + 0.50 * pl)
+    end
+    if pl >= 9.0 then
+        return 11.3 + (pl - 9.0) * 1.5
+    end
+    local lo = math.floor(pl)
+    local hi = math.ceil(pl)
+    local loVal = POWER_LEVEL_MAGIC_MULT[lo] or 1.0
+    local hiVal = POWER_LEVEL_MAGIC_MULT[hi] or loVal
+    if lo == hi then return loVal end
+    local frac = pl - lo
+    return loVal + (hiVal - loVal) * frac
+end
+
+function ProgressionScaling.GetPlayerEquipmentPowerLevel(pc, pawn)
+    local ctrl = ResolvePlayerController(pc, pawn)
+    if not IsValidUObj(ctrl) then return 0 end
+    local pl = 0
+    pcall(function()
+        local bpLib = StaticFindObject("/Script/Dominion.Default__DominionRuntimeBlueprintLibrary")
+        if IsValidUObj(bpLib) and HasUFunc(bpLib, "GetCurrentEquipmentPowerLevel") then
+            local v = tonumber(bpLib:GetCurrentEquipmentPowerLevel(ctrl))
+            if v and v > 0 then pl = v end
+        end
+    end)
+    return pl
+end
+
 function ProgressionScaling.ComputeDamageMultiplier(config, pc, pawn, entry, hitParams)
     local breakdown = {
         mode = "none",
@@ -873,7 +1039,12 @@ function ProgressionScaling.ComputeDamageMultiplier(config, pc, pawn, entry, hit
         finalMult = 1.0,
         weaponName = "None",
         tier = 0,
-        magicLevel = nil
+        magicLevel = nil,
+        magicAttr = nil,
+        allCombatAttr = nil,
+        staffAttr = nil,
+        elemAttr = nil,
+        category = nil
     }
 
     if config and config.EnableStaffDamageScaling == false then
@@ -911,8 +1082,11 @@ function ProgressionScaling.ComputeDamageMultiplier(config, pc, pawn, entry, hit
 
     local ctrl = ResolvePlayerController(pc, pawn)
     local staffStats = ProgressionScaling.GetEquippedStaffStats(ctrl, pawn)
+    local equipPowerLevel = ProgressionScaling.GetPlayerEquipmentPowerLevel(ctrl, pawn)
     breakdown.weaponName = staffStats.weaponName
     breakdown.tier = staffStats.tier
+    breakdown.equipmentPowerLevel = equipPowerLevel
+    breakdown.tierSource = staffStats.hasMagicWeapon and "weapon" or "unarmed"
 
     local wantsStaff = (mode == "staff" or mode == "full")
     local wantsMagic = (mode == "magic" or mode == "full")
@@ -927,35 +1101,51 @@ function ProgressionScaling.ComputeDamageMultiplier(config, pc, pawn, entry, hit
         local masterworkBonus = tonumber(config and config.StaffMasterworkBonus) or 0.15
 
         -- Effective weapon multiplier from UHeldEquipmentData
-        local rawWeaponMult = math.max(0.25, (staffStats.damageMultiplier or 1.0) + (staffStats.additionalDamageMultiplier or 0.0))
+        local rawWeaponMult = math.max(0.25,
+            (staffStats.damageMultiplier or 1.0) + (staffStats.additionalDamageMultiplier or 0.0))
         breakdown.weaponMult = rawWeaponMult
 
-        -- Effective tier scaling (1.0x at baselineTier, +tierStep per tier above; scales down safely if unarmed/lower tier)
+        -- Effective tier scaling (1.0x at baselineTier, +tierStep per tier above; scales by gear power level if unarmed/quick-casting)
         local effTier = staffStats.tier
         local tierMult = 1.0
         if not staffStats.hasMagicWeapon and (not def or (def.damageClass or "magical") == "magical") then
-            -- Casting a magic staff-scaled spell without a magic weapon equipped applies a reduced unarmed factor
-            tierMult = tonumber(config and config.NoStaffDamageMultiplier) or 0.50
+            local powerMult = ProgressionScaling.ComputePowerLevelMultiplier(equipPowerLevel)
+            if powerMult then
+                tierMult = powerMult
+                breakdown.tier = math.floor(equipPowerLevel + 0.5)
+                breakdown.tierSource = "equipmentPowerLevel"
+            else
+                -- Truly unarmed with no readable gear power level: apply reduced unarmed factor
+                tierMult = tonumber(config and config.NoStaffDamageMultiplier) or 0.50
+                breakdown.tierSource = "unarmedFallback"
+            end
         elseif effTier and effTier > 0 then
             tierMult = math.max(0.40, 1.0 + (effTier - baselineTier) * tierStep)
             if staffStats.isMasterwork then
                 tierMult = tierMult + masterworkBonus
             end
-        elseif staffStats.basePowerLevel and staffStats.basePowerLevel > 0 then
-            -- Fallback if an item defines BasePowerLevel without Tier
-            tierMult = math.max(0.50, 0.75 + (staffStats.basePowerLevel * 0.025))
+        elseif staffStats.basePowerLevel and staffStats.basePowerLevel > 0 and rawWeaponMult <= 1.01 then
+            -- Fallback only if an item defines BasePowerLevel without Tier AND without a baked DamageMultiplier
+            -- (Native staves/wands like Splitbark have Tier=0, PowerLevel=5, DamageMultiplier=5.4 already baked!)
+            local powerMult = ProgressionScaling.ComputePowerLevelMultiplier(staffStats.basePowerLevel)
+            tierMult = powerMult or math.max(0.50, 0.75 + (staffStats.basePowerLevel * 0.025))
+            if staffStats.isMasterwork then
+                tierMult = tierMult + masterworkBonus
+            end
+        elseif staffStats.isMasterwork then
+            tierMult = 1.0 + masterworkBonus
         end
         breakdown.tierMult = tierMult
 
         local staffBonus = ResolveStaffSpecificBonus(def and def.staffBonus, staffStats.weaponName)
         breakdown.staffBonus = staffBonus
 
-        -- Weapon-type balance multiplier: wands default to config.WandDamageMultiplier (0.75) so fast wands don't hit as hard as staves
+        -- Weapon-type balance multiplier: wands & staves default to 1.0 (equal base damage; speed & spell kit differentiate them)
         local weaponTypeMult = 1.0
         if staffStats.isWand then
             weaponTypeMult = tonumber(def and def.wandDamageMultiplier)
                 or tonumber(config and config.WandDamageMultiplier)
-                or 0.75
+                or 1.0
         elseif staffStats.hasMagicWeapon then
             weaponTypeMult = tonumber(def and def.staffDamageMultiplier) or 1.0
         end
@@ -963,11 +1153,40 @@ function ProgressionScaling.ComputeDamageMultiplier(config, pc, pawn, entry, hit
         breakdown.weaponTypeMult = weaponTypeMult
         breakdown.isWand = staffStats.isWand == true
 
-        breakdown.staffMult = tierMult * rawWeaponMult * staffBonus * weaponTypeMult
+        -- Include live weapon-type staff perk/attribute modifier (e.g. vanilla + Perks of Ashenfall)
+        -- in "staff"-only mode, because TriggerModularAbilityForPlayer bypasses PA_MagicAttack_Primary_C
+        -- weapon-type perk scaling while still natively applying Magic skill + elemental attributes.
+        -- (In "full" mode, wantsMagic applies DamageModifierWeaponTypeStaff into attrMult instead.)
+        local staffPerkMult = 1.0
+        if not wantsMagic and staffStats.hasMagicWeapon and not staffStats.isWand then
+            local attrCompStaff = nil
+            pcall(function()
+                if HasUFunc(pawn, "GetPlayerAttributesComponent") then
+                    attrCompStaff = pawn:GetPlayerAttributesComponent()
+                else
+                    attrCompStaff = pawn.AttributesComponent
+                end
+            end)
+            if IsValidUObj(attrCompStaff) then
+                local staffAttrVal = ReadFloatAttributeValue(
+                    pawn,
+                    attrCompStaff,
+                    "/Script/Dominion.DamageModifierWeaponTypeStaff"
+                )
+                if staffAttrVal then
+                    breakdown.staffAttr = staffAttrVal
+                    staffPerkMult = NormalizeAdditiveModifier(staffAttrVal, 1.0)
+                end
+            end
+        end
+        breakdown.staffPerkMult = staffPerkMult
+
+        breakdown.staffMult = tierMult * rawWeaponMult * staffBonus * weaponTypeMult * staffPerkMult
     end
 
     if wantsMagic then
-        local magicLevel, skillComp, magicSkillData = ProgressionScaling.GetPlayerSkillLevel(ctrl, pawn, "Magic", staffStats.heldData)
+        local magicLevel, skillComp, magicSkillData = ProgressionScaling.GetPlayerSkillLevel(ctrl, pawn, "Magic",
+            staffStats.heldData)
         breakdown.magicLevel = magicLevel
 
         -- Native USkillComponent::CalculateDamageModifier(MagicSkillData)
@@ -997,31 +1216,84 @@ function ProgressionScaling.ComputeDamageMultiplier(config, pc, pawn, entry, hit
         end)
 
         local attrMult = 1.0
-        if IsValidUObj(attrComp) then
-            local magicAttr = ReadFloatAttributeValue(pawn, attrComp, "/Script/Dominion.DamageMultiplierMagicAttribute")
-            if magicAttr then attrMult = attrMult * NormalizeMultiplier(magicAttr, 1.0) end
 
-            local allCombatAttr = ReadFloatAttributeValue(pawn, attrComp, "/Script/Dominion.DamageMultiplierAllCombatStylesAttribute")
-            if allCombatAttr then attrMult = attrMult * NormalizeMultiplier(allCombatAttr, 1.0) end
+        -- Keep diagnostic values outside the conditional so they remain available
+        -- to the probe even when the attribute component or individual attributes
+        -- cannot be resolved.
+        local magicAttr = nil
+        local allCombatAttr = nil
+        local staffAttr = nil
+        local elemAttr = nil
+
+        local rawElem = nil
+        if hitParams and hitParams.damageType and hitParams.damageType ~= "" then
+            rawElem = hitParams.damageType
+        elseif hitParams and hitParams.element and hitParams.element ~= "" then
+            rawElem = hitParams.element
+        elseif hitParams and hitParams.damageClass and ELEMENT_ATTR_CLASS_PATHS[tostring(hitParams.damageClass):lower()] then
+            rawElem = hitParams.damageClass
+        elseif def and def.damageType and def.damageType ~= "" then
+            rawElem = def.damageType
+        else
+            rawElem = (entry and entry.categoryTag) or (def and def.category) or ""
+        end
+        local catBase = tostring(rawElem or ""):lower():gsub("_wand$", ""):gsub("_hold$", "")
+
+        if IsValidUObj(attrComp) then
+            magicAttr = ReadFloatAttributeValue(
+                pawn,
+                attrComp,
+                "/Script/Dominion.DamageMultiplierMagicAttribute"
+            )
+            if magicAttr then
+                attrMult = attrMult * NormalizeMultiplier(magicAttr, 1.0)
+            end
+
+            allCombatAttr = ReadFloatAttributeValue(
+                pawn,
+                attrComp,
+                "/Script/Dominion.DamageMultiplierAllCombatStylesAttribute"
+            )
+            if allCombatAttr then
+                attrMult = attrMult * NormalizeMultiplier(allCombatAttr, 1.0)
+            end
 
             if staffStats.hasMagicWeapon and not staffStats.isWand then
-                local staffAttr = ReadFloatAttributeValue(pawn, attrComp, "/Script/Dominion.DamageModifierWeaponTypeStaff")
-                if staffAttr then attrMult = attrMult * NormalizeMultiplier(staffAttr, 1.0) end
+                -- Avoid double-counting DamageModifierWeaponTypeStaff when wantsStaff already folded it into staffMult
+                if breakdown.staffAttr ~= nil then
+                    staffAttr = breakdown.staffAttr
+                else
+                    staffAttr = ReadFloatAttributeValue(
+                        pawn,
+                        attrComp,
+                        "/Script/Dominion.DamageModifierWeaponTypeStaff"
+                    )
+                    if staffAttr then
+                        attrMult = attrMult * NormalizeAdditiveModifier(staffAttr, 1.0)
+                    end
+                end
             end
 
-            local catBase = tostring((entry and entry.categoryTag) or (def and def.category) or ""):lower():gsub("_wand$", ""):gsub("_hold$", "")
             local elemPath = ELEMENT_ATTR_CLASS_PATHS[catBase]
             if elemPath then
-                local elemAttr = ReadFloatAttributeValue(pawn, attrComp, elemPath)
-                if elemAttr then attrMult = attrMult * NormalizeMultiplier(elemAttr, 1.0) end
+                elemAttr = ReadFloatAttributeValue(pawn, attrComp, elemPath)
+                if elemAttr then
+                    attrMult = attrMult * NormalizeMultiplier(elemAttr, 1.0)
+                end
             end
         end
+
         breakdown.attrMult = attrMult
+        breakdown.magicAttr = magicAttr
+        breakdown.allCombatAttr = allCombatAttr
+        breakdown.staffAttr = staffAttr
+        breakdown.elemAttr = elemAttr
+        breakdown.category = catBase
     end
 
     local finalMult = breakdown.staffMult * breakdown.skillMult * breakdown.attrMult
     local minCap = tonumber(config and config.MinScaledDamageMultiplier) or 0.25
-    local maxCap = tonumber(config and config.MaxScaledDamageMultiplier) or 10.0
+    local maxCap = tonumber(config and config.MaxScaledDamageMultiplier) or 15.0
     finalMult = math.max(minCap, math.min(maxCap, finalMult))
     breakdown.finalMult = finalMult
 
@@ -1053,7 +1325,8 @@ function ProgressionScaling.LogDebugSummary(config, state, pc, pawn, logFn)
         tostring(magicLv or "Unavailable"), tostring(rawSkillDmgMod),
         tostring(config.EnforceSpellLevelRequirements ~= false),
         tostring(config.EnableStaffDamageScaling ~= false)))
-    logFn(string.format("  Equipped Staff: %s (MagicWeapon=%s, Wand=%s, Tier=%d, BasePower=%d, DmgMult=%.2f, AddMult=%.2f, Masterwork=%s, EquipPower=%.1f)",
+    logFn(string.format(
+        "  Equipped Staff: %s (MagicWeapon=%s, Wand=%s, Tier=%d, BasePower=%d, DmgMult=%.2f, AddMult=%.2f, Masterwork=%s, EquipPower=%.1f)",
         tostring(staff.weaponName), tostring(staff.hasMagicWeapon), tostring(staff.isWand),
         tonumber(staff.tier) or 0, tonumber(staff.basePowerLevel) or 0,
         tonumber(staff.damageMultiplier) or 1.0, tonumber(staff.additionalDamageMultiplier) or 0.0,
@@ -1070,9 +1343,19 @@ function ProgressionScaling.LogDebugSummary(config, state, pc, pawn, logFn)
         for _, entry in ipairs(customNames) do
             local ok, lockInfo = ProgressionScaling.CheckSpellUnlocked(config, ctrl, pawn, entry)
             local mult, brk = ProgressionScaling.ComputeDamageMultiplier(config, ctrl, pawn, entry, nil)
+            logFn(string.format(
+                "    [AttributeProbe] Magic=%s AllCombat=%s Staff=%s Element=%s Category=%s",
+                tostring(brk.magicAttr),
+                tostring(brk.allCombatAttr),
+                tostring(brk.staffAttr),
+                tostring(brk.elemAttr),
+                tostring(brk.category)
+            ))
             local reqLv, reqSkill = ProgressionScaling.GetSpellRequirement(config, entry)
-            local statusStr = ok and "UNLOCKED" or ("LOCKED (" .. tostring(lockInfo and lockInfo.reason or "locked") .. ")")
-            logFn(string.format("  CustomSpell [%s]: %s | Req=%s:%d | Scale=%s (final=%.2fx: staff=%.2fx[T%d*%.2f] * skill=%.2fx * attr=%.2fx)",
+            local statusStr = ok and "UNLOCKED" or
+                ("LOCKED (" .. tostring(lockInfo and lockInfo.reason or "locked") .. ")")
+            logFn(string.format(
+                "  CustomSpell [%s]: %s | Req=%s:%d | Scale=%s (final=%.2fx: staff=%.2fx[T%d*%.2f] * skill=%.2fx * attr=%.2fx)",
                 tostring(entry.shortName), statusStr, tostring(reqSkill), tonumber(reqLv) or 0,
                 tostring(brk.mode), mult, brk.staffMult, brk.tier, brk.weaponMult, brk.skillMult, brk.attrMult))
         end

@@ -304,7 +304,7 @@ function RuleParser.ParseJsonMacros(rawJson, nameMapByCat, globalNameMap, discov
                 if type(rule.stages) == "table" and #rule.stages > 0 then
                     local stages = {}
                     for _, st in ipairs(rule.stages) do
-                        if type(st) == "table" then
+                        if type(st) == "table" and st.enabled ~= false then
                             local rawSteps = {}
                             if type(st.spells) == "table" then
                                 for _, tok in ipairs(st.spells) do

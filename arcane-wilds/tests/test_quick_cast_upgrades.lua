@@ -52,7 +52,7 @@ local function MakePlayerWithMagicLevel(magicLevel)
 end
 
 T.Suite("Quick-Cast Upgrades & Progression Fallbacks", function()
-    T.Test("shipped quick_cast.json configures FireBlast->FlamesOfZamorak (20) and AirBlast->StormOfArmadyl (77)", function()
+    T.Test("shipped quick_cast.json configures WaterfallTsunami, StormOfArmadyl (77), and expanded utility defaults", function()
         Mock.Reset()
         ProgressionScaling.ClearCache()
 
@@ -67,18 +67,21 @@ T.Suite("Quick-Cast Upgrades & Progression Fallbacks", function()
             }
             ConfigManager.LoadQuickCastFile(paths, cfg, state, nil, true)
 
-            local flamesBinding, stormBinding = nil, nil
+            T.AssertEq(#state.QuickCastBindings, 20, "shipped quick_cast.json should have 20 default bindings")
+
+            local waterfallBinding, stormBinding, homeTpBinding, mendingBinding = nil, nil, nil, nil
             for _, b in ipairs(state.QuickCastBindings) do
-                if b.id == "default.flames_of_zamorak" then flamesBinding = b end
+                T.AssertTrue(b.target ~= "WaterTestCombo", "WaterTestCombo must not remain in defaults")
+                T.AssertTrue(b.target ~= "AirDash", "AirDash must not be in defaults")
+                if b.id == "default.waterfall_tsunami" then waterfallBinding = b end
                 if b.id == "default.storm_of_armadyl" then stormBinding = b end
+                if b.id == "default.r3_home_teleport" then homeTpBinding = b end
+                if b.id == "default.ctrl_magical_mending" then mendingBinding = b end
             end
 
-            T.AssertNotNil(flamesBinding, "default.flames_of_zamorak binding should exist")
-            T.AssertEq(flamesBinding.target, "FireBlast")
-            T.AssertNotNil(flamesBinding.upgrades, "FlamesOfZamorak upgrades array should be parsed")
-            T.AssertEq(#flamesBinding.upgrades, 1)
-            T.AssertEq(flamesBinding.upgrades[1].target, "FlamesOfZamorak")
-            T.AssertEq(flamesBinding.upgrades[1].requiredMagicLevel, 20)
+            T.AssertNotNil(waterfallBinding, "default.waterfall_tsunami binding should exist")
+            T.AssertEq(waterfallBinding.target, "WaterfallTsunami")
+            T.AssertEq(waterfallBinding.modifier, "BLOCK")
 
             T.AssertNotNil(stormBinding, "default.storm_of_armadyl binding should exist")
             T.AssertEq(stormBinding.target, "AirBlast")
@@ -88,9 +91,65 @@ T.Suite("Quick-Cast Upgrades & Progression Fallbacks", function()
             T.AssertEq(stormBinding.upgrades[1].requiredMagicLevel, 77)
             T.AssertEq(stormBinding.upgrades[1].skill, "magic")
             T.AssertFalse(stormBinding.upgrades[1].isCombo)
+
+            T.AssertNotNil(homeTpBinding, "default.r3_home_teleport binding should exist")
+            T.AssertEq(homeTpBinding.target, "USD_HomeTeleport")
+            T.AssertEq(homeTpBinding.modifier, "NONE")
+            T.AssertEq(homeTpBinding.controllerModifier, "GP_R3")
+
+            T.AssertNotNil(mendingBinding, "default.ctrl_magical_mending binding should exist")
+            T.AssertEq(mendingBinding.target, "USD_MagicalMending")
+            T.AssertEq(mendingBinding.modifier, "CTRL")
+            T.AssertEq(mendingBinding.controllerModifier, "GP_R3")
         end)
         pcall(os.remove, tmpCfg)
         if not ok then error(err, 0) end
+    end)
+
+    T.Test("NotifyQuickCastUnavailable formats readable names, dispatches HUD toast, and respects cooldown + toggle", function()
+        Mock.Reset()
+        ProgressionScaling.ClearCache()
+
+        T.AssertEq(ProgressionScaling.FormatTargetDisplayName("USD_HomeTeleport"), "Home Teleport")
+        T.AssertEq(ProgressionScaling.FormatTargetDisplayName("USD_AccessPersonalChest"), "Access Personal Chest")
+        T.AssertEq(ProgressionScaling.FormatTargetDisplayName("WaterfallTsunami"), "Waterfall Tsunami")
+        T.AssertEq(ProgressionScaling.FormatTargetDisplayName("DA_Spell_Primary_Fire_03"), "Fire 03")
+        T.AssertEq(ProgressionScaling.FormatTargetDisplayName(""), "Spell")
+
+        WithUserdataMocks(function()
+            local dispatchedTexts = {}
+            local notifSub = MakeUObj("NotificationsSubsystem /Game/NotifSub", {
+                DispatchBasicTutorialNotification = function(_, ftext)
+                    local s = (type(ftext) == "table" and ftext._text) or tostring(ftext)
+                    table.insert(dispatchedTexts, s)
+                end,
+            })
+            Mock.RegisterClassInstance("NotificationsSubsystem", notifSub)
+
+            local logs = {}
+            local cfg = { NotifyOnLockedSpellCast = true, LockedSpellNotifyStyle = "tutorial", LockedSpellNotifyCooldownSec = 10.0 }
+            local ok1, msg1 = ProgressionScaling.NotifyQuickCastUnavailable(cfg, nil, nil, "USD_HomeTeleport", function(s) table.insert(logs, s) end)
+            T.AssertTrue(ok1, "first unavailable notification should dispatch")
+            T.AssertEq(msg1, "Home Teleport is not on the spell wheel or unavailable at current level")
+            T.AssertEq(#dispatchedTexts, 1)
+            T.AssertContains(dispatchedTexts[1], "Home Teleport is not on the spell wheel or unavailable at current level")
+            T.AssertContains(logs[1], "QUICK-CAST UNAVAILABLE:")
+
+            -- Cooldown suppresses immediate duplicate for same target
+            local ok2 = ProgressionScaling.NotifyQuickCastUnavailable(cfg, nil, nil, "USD_HomeTeleport")
+            T.AssertFalse(ok2, "second immediate notification for same target should be throttled")
+            T.AssertEq(#dispatchedTexts, 1)
+
+            -- forceNotify bypasses cooldown
+            local ok3 = ProgressionScaling.NotifyQuickCastUnavailable(cfg, nil, nil, "USD_HomeTeleport", nil, true)
+            T.AssertTrue(ok3, "forceNotify should bypass cooldown")
+            T.AssertEq(#dispatchedTexts, 2)
+
+            -- Disabled config suppresses notification completely
+            local ok4 = ProgressionScaling.NotifyQuickCastUnavailable({ NotifyOnLockedSpellCast = false }, nil, nil, "USD_Vengeance", nil, true)
+            T.AssertFalse(ok4, "NotifyOnLockedSpellCast=false should suppress unavailable notification")
+            T.AssertEq(#dispatchedTexts, 2)
+        end)
     end)
 
     T.Test("ResolveQuickCastTarget casts DA_Spell_Secondary_Air_HOLD below Magic 77 and upgrades to StormOfArmadyl at 77+", function()

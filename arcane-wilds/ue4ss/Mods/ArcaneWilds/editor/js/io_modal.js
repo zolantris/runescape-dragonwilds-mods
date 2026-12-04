@@ -160,6 +160,14 @@ export class ImportModal {
         ? migrated.doc.quickCast.bindings.length
         : 0;
 
+    const utilDoc = detectedKind === "user_utility_spells" ? migrated.doc : migrated.doc.utilitySpells;
+    const utilCount = utilDoc
+      ? new Set([
+          ...Object.keys(utilDoc.speeds || {}),
+          ...Object.keys(utilDoc.effectSpeeds || {}),
+        ]).size
+      : 0;
+
     const summaryParts = [];
     if (fileName) summaryParts.push(`<strong>File:</strong> ${escapeHtml(fileName)}`);
     summaryParts.push(`<strong>Detected Format:</strong> <code>${escapeHtml(detectedKind)}</code>`);
@@ -174,6 +182,12 @@ export class ImportModal {
     }
     if (detectedKind === "user_quick_cast" || (detectedKind === "bundle" && qcCount > 0)) {
       summaryParts.push(`<strong>Quick-Cast Bindings:</strong> ${qcCount}`);
+    }
+    if (detectedKind === "user_utility_spells" || (detectedKind === "bundle" && utilDoc)) {
+      summaryParts.push(`<strong>Utility Spell Overrides:</strong> ${utilCount}`);
+    }
+    if (detectedKind === "bundle" && migrated.doc.modConfig && typeof migrated.doc.modConfig === "object") {
+      summaryParts.push(`<strong>Config Settings:</strong> ${Object.keys(migrated.doc.modConfig).length}`);
     }
 
     let notesHtml = "";

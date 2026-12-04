@@ -11,6 +11,7 @@ export const CURRENT_VERSIONS = {
   user_spells: 1,
   user_combos: 1,
   user_quick_cast: 1,
+  user_utility_spells: 1,
 };
 
 export const FORMAT_IDS = {
@@ -21,6 +22,7 @@ export const FORMAT_IDS = {
   user_spells: "arcane-wilds.user_spells",
   user_combos: "arcane-wilds.user_combos",
   user_quick_cast: "arcane-wilds.user_quick_cast",
+  user_utility_spells: "arcane-wilds.user_utility_spells",
 };
 
 /**
@@ -122,6 +124,12 @@ export function detectKind(doc) {
   }
   if (Array.isArray(doc.bindings)) {
     return "user_quick_cast";
+  }
+  if (doc.format === "arcane-wilds.user_utility_spells" || doc.format === "arcane-wilds.user_utility_speeds") {
+    return "user_utility_spells";
+  }
+  if (doc.speeds && typeof doc.speeds === "object" && !doc.spells && !Array.isArray(doc.rules)) {
+    return "user_utility_spells";
   }
   if (Array.isArray(doc.vfx) || Array.isArray(doc.sfx) || Array.isArray(doc.categories)) {
     return "detected_catalog";
@@ -327,6 +335,15 @@ export function buildExportEnvelope(kind, payload, modVersion = "1.0.0") {
       bindings: payload.bindings || [],
     };
   }
+  if (kind === "user_utility_spells") {
+    return {
+      $schema: "./schemas/user_utility_spells.schema.json",
+      ...base,
+      globalSpeed: payload.globalSpeed ?? 1.0,
+      speeds: payload.speeds || {},
+      effectSpeeds: payload.effectSpeeds || {},
+    };
+  }
   if (kind === "bundle") {
     return {
       $schema: "./schemas/export_bundle.schema.json",
@@ -337,6 +354,9 @@ export function buildExportEnvelope(kind, payload, modVersion = "1.0.0") {
       disabledDefaultIds: payload.disabledDefaultIds || [],
       rules: payload.rules || [],
       quickCast: payload.quickCast || undefined,
+      utilitySpells: payload.utilitySpells || undefined,
+      modConfig: payload.modConfig || undefined,
+      quickCastPresets: payload.quickCastPresets || undefined,
     };
   }
   throw new Error(`Unsupported export kind: ${kind}`);

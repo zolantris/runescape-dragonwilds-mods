@@ -4,6 +4,7 @@ import { createCombobox } from "./combobox.js";
 
 const CUE_TYPES = [
   "stamina",
+  "surge",
   "vfx",
   "sfx",
   "spell",
@@ -960,6 +961,7 @@ export class SpellsTab {
           <div><code>hit</code> — Deals an area-of-effect damage pulse around a target.</div>
           <div><code>chainstrike</code> — Fires a multi-hit barrage that chains between nearby enemies.</div>
       <div><code>stamina</code> — Drains the set amount of player stamina when it fires (any cue can also set an optional Stamina Cost).</div>
+      <div><code>surge</code> — Launches the player horizontally (or directionally) with optional zero-gravity hover so you don't lose height in the air.</div>
           <div><code>anim</code> — Plays a casting animation on your character.</div>
           <div><code>weaponAnim</code> — Plays an animation on your equipped staff or wand.</div>
           <div><code>targetAnim</code> — Plays a hit-reaction animation on enemies hit by the spell.</div>
@@ -1366,7 +1368,7 @@ export class SpellsTab {
     }
 
     // Spatial target
-    if (t !== "anim" && t !== "weaponAnim" && t !== "stamina") {
+    if (t !== "anim" && t !== "weaponAnim" && t !== "stamina" && t !== "surge") {
       grid.appendChild(makeSpatialTargetField(cue, def, (v) => {
         if (!v || v.trim() === "") delete cue.target;
         else cue.target = v.trim();
@@ -1405,12 +1407,45 @@ export class SpellsTab {
         delete cue.staminaCost;
         this.onDirty();
       }));
-    } else {
-      grid.appendChild(makeNumberField("Stamina Cost (optional)", cue.staminaCost ?? "", 0, 1, (v) => {
-        if (v === null || v === 0) delete cue.staminaCost;
-        else cue.staminaCost = v;
+    }
+
+    if (t === "surge") {
+      grid.appendChild(makeSelectField("Direction", cue.direction ?? "input", [
+        "input", "forward", "back", "left", "right",
+      ], (v) => {
+        cue.direction = v;
         this.onDirty();
-      }, true));
+      }));
+      grid.appendChild(makeNumberField("Distance (cm, optional)", cue.distance ?? "", 50, 50, (v) => {
+        if (v === null || v === 0) delete cue.distance;
+        else cue.distance = v;
+        this.onDirty();
+      }, true, 3000));
+      grid.appendChild(makeNumberField("Speed (cm/s)", cue.speed ?? 1400, 100, 50, (v) => {
+        cue.speed = v;
+        this.onDirty();
+      }, false, 6000));
+      grid.appendChild(makeNumberField("Lift Z (cm/s)", cue.liftZ ?? 0, -1500, 25, (v) => {
+        cue.liftZ = v;
+        this.onDirty();
+      }, false, 2000));
+      grid.appendChild(makeNumberField("Hover Duration (sec)", cue.duration ?? 0.25, 0, 0.05, (v) => {
+        cue.duration = v;
+        this.onDirty();
+      }, false, 2.0));
+      grid.appendChild(makeNumberField("Gravity Scale", cue.gravityScale ?? 0.0, 0, 0.1, (v) => {
+        cue.gravityScale = v;
+        this.onDirty();
+      }, false, 5.0));
+      grid.appendChild(makeNumberField("Hold Loop Interval (sec, 0=once)", cue.loopInterval ?? 0, 0, 0.05, (v) => {
+        if (v === null || v <= 0) delete cue.loopInterval;
+        else cue.loopInterval = v;
+        this.onDirty();
+      }, true, 5.0));
+      grid.appendChild(makeCheckboxField("Air Only", cue.airOnly === true, (v) => {
+        cue.airOnly = v;
+        this.onDirty();
+      }));
     }
 
     if (t === "spell" || t === "custom_spell") {
@@ -1598,6 +1633,8 @@ function createDefaultCue(type) {
       return { type: "sfx", at: "@0.00", asset: "lightning", target: "player", volume: 1.0, pitch: 1.0 };
     case "stamina":
       return { type: "stamina", at: "@0.00", cost: 10 };
+    case "surge":
+      return { type: "surge", at: "@0.00", direction: "input", speed: 1400, liftZ: 0, duration: 0.25, gravityScale: 0.0, airOnly: true };
     case "spell":
       return { type: "spell", id: "proj", at: "@0.00", asset: "DA_Spell_Primary_Air_01", trackImpact: true, impactTimeout: 1.8 };
     case "custom_spell":

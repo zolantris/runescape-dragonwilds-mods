@@ -133,7 +133,7 @@ export class UtilityTab {
       }
     }
     const st = this.getState();
-    for (const sn of Object.keys(st.speeds || {})) {
+    for (const sn of [...Object.keys(st.speeds || {}), ...Object.keys(st.effectSpeeds || {})]) {
       const key = sn.toLowerCase();
       if (!map.has(key)) {
         map.set(key, { shortName: sn, name: formatReadableName(sn), montage: "", detected: false, known: KNOWN_LOOKUP_LOWER.has(key) });
@@ -141,10 +141,11 @@ export class UtilityTab {
     }
 
     const speeds = st.speeds || {};
+    const effectSpeeds = st.effectSpeeds || {};
     const rankOf = (item) => {
       const fIdx = FEATURED_ORDER.findIndex((f) => f.toLowerCase() === item.shortName.toLowerCase());
       if (fIdx >= 0) return [0, fIdx];
-      const hasOverride = Number(speeds[item.shortName]) > 0;
+      const hasOverride = Number(speeds[item.shortName]) > 0 || Number(effectSpeeds[item.shortName]) > 0;
       if (hasOverride) return [1, 0];
       if (item.known) return [2, 0];
       return [3, 0];
@@ -162,13 +163,20 @@ export class UtilityTab {
   updateBadge() {
     if (!this.badgeEl) return;
     const st = this.getState();
-    const count = Object.values(st.speeds || {}).filter((v) => Number(v) > 0).length;
-    this.badgeEl.textContent = String(count);
+    const keys = new Set();
+    for (const [k, v] of Object.entries(st.speeds || {})) {
+      if (Number(v) > 0) keys.add(k.toLowerCase());
+    }
+    for (const [k, v] of Object.entries(st.effectSpeeds || {})) {
+      if (Number(v) > 0) keys.add(k.toLowerCase());
+    }
+    this.badgeEl.textContent = String(keys.size);
   }
 
   render() {
     const st = this.getState();
     st.speeds = st.speeds || {};
+    st.effectSpeeds = st.effectSpeeds || {};
     if (this.globalSpeedEl && document.activeElement !== this.globalSpeedEl) {
       this.globalSpeedEl.value = String(st.globalSpeed ?? 1.0);
     }
@@ -237,9 +245,32 @@ export class UtilityTab {
       inp.max = "10";
       inp.step = "0.1";
       inp.placeholder = `${Number(st.globalSpeed ?? 1.0).toFixed(1)} (global)`;
-      inp.style.width = "125px";
+      inp.style.width = "110px";
       const curVal = st.speeds[sp.shortName];
       inp.value = (curVal !== undefined && Number(curVal) > 0) ? String(curVal) : "";
+
+      const effLbl = document.createElement("span");
+      effLbl.style.fontSize = "12px";
+      effLbl.style.opacity = "0.8";
+      effLbl.textContent = "Effect Speed (0 = anim):";
+      effLbl.title = "Optional override for the spawned spell effect/windup speed (e.g. set 1.0 on Rocksplosion to keep the rock visible while casting fast)";
+
+      const effInp = document.createElement("input");
+      effInp.type = "number";
+      effInp.className = "input";
+      effInp.min = "0";
+      effInp.max = "10";
+      effInp.step = "0.1";
+      const updateEffPlaceholder = () => {
+        const effFallback = (st.speeds[sp.shortName] !== undefined && Number(st.speeds[sp.shortName]) > 0)
+          ? Number(st.speeds[sp.shortName])
+          : Number(st.globalSpeed ?? 1.0);
+        effInp.placeholder = `${effFallback.toFixed(1)} (anim)`;
+      };
+      updateEffPlaceholder();
+      effInp.style.width = "110px";
+      const curEffVal = st.effectSpeeds[sp.shortName];
+      effInp.value = (curEffVal !== undefined && Number(curEffVal) > 0) ? String(curEffVal) : "";
 
       inp.addEventListener("input", () => {
         const raw = inp.value.trim();
@@ -253,6 +284,23 @@ export class UtilityTab {
             st.speeds[sp.shortName] = clamped;
           }
         }
+        updateEffPlaceholder();
+        this.onDirty();
+        this.updateBadge();
+      });
+
+      effInp.addEventListener("input", () => {
+        const raw = effInp.value.trim();
+        if (raw === "") {
+          delete st.effectSpeeds[sp.shortName];
+        } else {
+          const clamped = clampSpeed(raw);
+          if (clamped === 0) {
+            delete st.effectSpeeds[sp.shortName];
+          } else if (clamped !== null) {
+            st.effectSpeeds[sp.shortName] = clamped;
+          }
+        }
         this.onDirty();
         this.updateBadge();
       });
@@ -260,16 +308,21 @@ export class UtilityTab {
       const clearBtn = document.createElement("button");
       clearBtn.className = "btn btn-ghost";
       clearBtn.textContent = "Global";
-      clearBtn.title = "Inherit Global Utility Speed";
+      clearBtn.title = "Reset both Anim Speed and Effect Speed to inherit Global";
       clearBtn.addEventListener("click", () => {
         delete st.speeds[sp.shortName];
+        delete st.effectSpeeds[sp.shortName];
         inp.value = "";
+        effInp.value = "";
+        updateEffPlaceholder();
         this.onDirty();
         this.updateBadge();
       });
 
       controls.appendChild(lbl);
       controls.appendChild(inp);
+      controls.appendChild(effLbl);
+      controls.appendChild(effInp);
       controls.appendChild(clearBtn);
       row.appendChild(info);
       row.appendChild(controls);

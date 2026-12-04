@@ -26,12 +26,13 @@ This monorepo contains modular **UE4SS** Lua mods for *RuneScape: Dragonwilds* (
 
 4. **Lua Code Coverage**
    - Line coverage is collected automatically on every test run via `arcane-wilds/tests/coverage.lua` (zero-dependency Lua 5.4 `debug.sethook` coverage).
+   - **Coverage Targets**: Strive for **95%+** line coverage across all Lua modules, with a **hard minimum limit of 90%** total line coverage (`-MinCoverage 90`).
    - For any Lua file you add or modify, run with missed-line details and inspect coverage on your changed code:
      ```powershell
-     .\mod.ps1 test arcane-wilds -CoverageDetails
+     .\mod.ps1 test arcane-wilds -CoverageDetails -MinCoverage 90
      ```
    - Ensure new features and modified branches are covered by tests and do not regress coverage on touched modules.
-   - Standard LCOV output is supported via `-LcovPath <path>` (e.g. `arcane-wilds/tests/coverage.lcov`, gitignored) and optional floor enforcement via `-MinCoverage <percent>`.
+   - Standard LCOV output is supported via `-LcovPath <path>` (e.g. `arcane-wilds/tests/coverage.lcov`, gitignored) and floor enforcement via `-MinCoverage <percent>`.
 
 ## Repository Conventions
 

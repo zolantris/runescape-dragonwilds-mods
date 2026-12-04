@@ -1,0 +1,45 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://arcanewilds.local/schemas/user_utility_spells.schema.json",
+  "title": "Arcane Wilds Utility Spells Configuration",
+  "description": "Configuration for UtilitySpellData (USD_*) spells, including animation speeds, spawned effect speeds, and future utility spell settings.",
+  "type": "object",
+  "required": ["schemaVersion", "format"],
+  "additionalProperties": false,
+  "properties": {
+    "$schema": {
+      "type": "string"
+    },
+    "schemaVersion": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "format": {
+      "type": "string",
+      "enum": ["arcane-wilds.user_utility_spells", "arcane-wilds.user_utility_speeds"]
+    },
+    "globalSpeed": {
+      "type": "number",
+      "minimum": 0.1,
+      "maximum": 10.0
+    },
+    "speeds": {
+      "type": "object",
+      "description": "Per-spell animation speed multipliers keyed by UtilitySpellData short name (e.g. USD_Rocksplosion).",
+      "additionalProperties": {
+        "type": "number",
+        "minimum": 0.1,
+        "maximum": 10.0
+      }
+    },
+    "effectSpeeds": {
+      "type": "object",
+      "description": "Optional per-spell spawned AUtilitySpell effect/windup speed multipliers (inherits speeds when omitted).",
+      "additionalProperties": {
+        "type": "number",
+        "minimum": 0.1,
+        "maximum": 10.0
+      }
+    }
+  }
+}

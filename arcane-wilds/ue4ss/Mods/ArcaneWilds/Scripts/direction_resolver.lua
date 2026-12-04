@@ -165,10 +165,43 @@ function DirectionResolver.GetPlayerMovementInput(pawn, pc)
     return ix, iy
 end
 
--- Get reference yaw (degrees) from PlayerController control rotation, falling back to pawn actor rotation.
+-- Get reference yaw (degrees) from the pawn's actual facing orientation
+-- (GetActorForwardVector -> K2_GetActorRotation -> GetActorRotation),
+-- falling back to PlayerController control rotation only if actor orientation is unavailable.
 function DirectionResolver.GetReferenceYaw(pawn, pc)
     local yaw = nil
-    if IsValidUObject(pc) then
+    if IsValidUObject(pawn) then
+        pcall(function()
+            if pawn.GetActorForwardVector then
+                local fwd = pawn:GetActorForwardVector()
+                local fx, fy = ExtractVecXY(fwd)
+                if math.abs(fx) > 1e-4 or math.abs(fy) > 1e-4 then
+                    yaw = math.deg(math.atan(fy, fx))
+                end
+            end
+        end)
+    end
+    if yaw == nil and IsValidUObject(pawn) then
+        pcall(function()
+            if pawn.K2_GetActorRotation then
+                local rot = pawn:K2_GetActorRotation()
+                if rot ~= nil then
+                    yaw = tonumber(rot.Yaw or rot.yaw)
+                end
+            end
+        end)
+    end
+    if yaw == nil and IsValidUObject(pawn) then
+        pcall(function()
+            if pawn.GetActorRotation then
+                local rot = pawn:GetActorRotation()
+                if rot ~= nil then
+                    yaw = tonumber(rot.Yaw or rot.yaw)
+                end
+            end
+        end)
+    end
+    if yaw == nil and IsValidUObject(pc) then
         pcall(function()
             if pc.GetControlRotation then
                 local cr = pc:GetControlRotation()
@@ -187,16 +220,6 @@ function DirectionResolver.GetReferenceYaw(pawn, pc)
                     if cr ~= nil then
                         yaw = tonumber(cr.Yaw or cr.yaw)
                     end
-                end
-            end
-        end)
-    end
-    if yaw == nil and IsValidUObject(pawn) then
-        pcall(function()
-            if pawn.K2_GetActorRotation then
-                local rot = pawn:K2_GetActorRotation()
-                if rot ~= nil then
-                    yaw = tonumber(rot.Yaw or rot.yaw)
                 end
             end
         end)

@@ -258,6 +258,10 @@ T.Suite("overlap_and_lockon", function()
         local defs = CustomSpells.ParseDefinitions(ReadFile(MOD_ROOT .. "/custom_spells.json"))
         local tl, warnings = TimelineParser.BuildTimeline(defs["stormofarmadyl"])
         T.AssertEq(#warnings, 0)
+        -- Allow fallback impact window for Cast #2 (which intentionally has no trackedSpellActor in this test)
+        for _, cue in ipairs(tl.cues) do
+            if cue.params then cue.params.requireImpact = false end
+        end
         local entry = {
             shortName = "StormOfArmadyl",
             isCustomSpell = true,

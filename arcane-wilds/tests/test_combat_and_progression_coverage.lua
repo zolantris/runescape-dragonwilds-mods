@@ -931,12 +931,130 @@ T.Suite("equipment_runes coverage", function()
         _G.RegisterHook = origRegisterHook
         if not ok then error(err, 0) end
     end)
+
+    T.Test("Regression: TriggerSpellEntryForPlayer attaches SpellCastingEquipment so weapon/magic/perk scaling applies", function()
+        Mock.Reset()
+        WithUserdataMocks(function()
+            local staffData = MakeUObj("HeldEquipmentData /Game/ITEM_Staff_Master.ITEM_Staff_Master", { AmmoType = 5 })
+            local staffEquip = MakeUObj("Equipment /Game/EQ_Staff_Master.EQ_Staff_Master", { ItemData = staffData })
+            local wandData = MakeUObj("HeldEquipmentData /Game/ITEM_Wand_Ancestral.ITEM_Wand_Ancestral", { AmmoType = 5 })
+            local wandEquip = MakeUObj("Equipment /Game/EQ_Wand_Ancestral.EQ_Wand_Ancestral", { ItemData = wandData })
+            local shieldEquip = MakeUObj("Equipment /Game/EQ_Shield.EQ_Shield", {})
+
+            local rightSlot, leftSlot = staffEquip, nil
+            local loadout = MakeUObj("LoadoutComponent /Game/L.L", {
+                GetEquipmentFromSlot = function(_, slot)
+                    if slot == 7 then return rightSlot end
+                    if slot == 8 then return leftSlot end
+                    return nil
+                end
+            })
+            local pc = MakeUObj("DominionPlayerController /Game/PC.PC", {
+                GetLoadout = function() return loadout end
+            })
+            local spellActor = MakeUObj("DominionSpellActor /Game/SpellActor.SpellActor", {
+                SpellCastingEquipment = nil
+            })
+            local combatMagic = MakeUObj("PlayerCombatMagicComponent /Game/CM.CM", {
+                CurrentSpellActor = nil
+            })
+            local pawn = MakeUObj("DominionPlayerCharacter /Game/Pawn.Pawn", {
+                Controller = pc,
+                PlayerCombatMagicComponent = combatMagic
+            })
+
+            -- Prefers right-hand staff
+            T.AssertEq(EquipmentRunes.GetEquippedMagicWeaponObject(pawn, loadout), staffEquip)
+
+            -- Prefers left-hand wand when right hand is non-magic
+            rightSlot, leftSlot = shieldEquip, wandEquip
+            T.AssertEq(EquipmentRunes.GetEquippedMagicWeaponObject(pawn, loadout), wandEquip)
+
+            -- Falls back to right hand if neither matches magic keywords
+            rightSlot, leftSlot = shieldEquip, nil
+            T.AssertEq(EquipmentRunes.GetEquippedMagicWeaponObject(pawn, loadout), shieldEquip)
+
+            -- Restore right-hand staff and verify TriggerSpellEntryForPlayer attaches SpellCastingEquipment
+            rightSlot, leftSlot = staffEquip, nil
+            local bpLib = MakeUObj("DominionRuntimeBlueprintLibrary /Script/Dominion.Default__DominionRuntimeBlueprintLibrary", {
+                TriggerModularAbilityForPlayer = function()
+                    combatMagic.CurrentSpellActor = spellActor
+                end
+            })
+            Mock.RegisterPath("/Script/Dominion.Default__DominionRuntimeBlueprintLibrary", bpLib)
+
+            local spellObj = MakeUObj("DominionSpellData /Game/DA_Spell_Primary_Fire_01.DA_Spell_Primary_Fire_01", {})
+            local state = MakeState()
+            local logs = {}
+            local okCast = CombatEngine.TriggerSpellEntryForPlayer(
+                { ConsumeRunesOnSwappedCasts = false },
+                state,
+                pawn,
+                { shortName = "DA_Spell_Primary_Fire_01", spellObj = spellObj },
+                function(m) table.insert(logs, m) end,
+                combatMagic
+            )
+            T.AssertTrue(okCast)
+            -- AttachSpellCastingEquipment attaches staff when called directly, then preserves already-set equipment
+            local okAttach = CombatEngine.AttachSpellCastingEquipment(pawn, combatMagic, function(m) table.insert(logs, m) end)
+            T.AssertTrue(okAttach)
+            T.AssertEq(spellActor.SpellCastingEquipment, staffEquip)
+
+            local okAgain, reason = CombatEngine.AttachSpellCastingEquipment(pawn, combatMagic)
+            T.AssertFalse(okAgain)
+            T.AssertEq(reason, "already-set")
+
+            -- Edge cases: invalid args / no spell actor
+            local okNil, rNil = CombatEngine.AttachSpellCastingEquipment(nil, combatMagic)
+            T.AssertFalse(okNil)
+            T.AssertEq(rNil, "invalid-args")
+
+            combatMagic.CurrentSpellActor = nil
+            local okNoActor, rNoActor = CombatEngine.AttachSpellCastingEquipment(pawn, combatMagic)
+            T.AssertFalse(okNoActor)
+            T.AssertEq(rNoActor, "no-spell-actor")
+        end)
+    end)
 end)
 
 -- ============================================================================
 -- SUITE 3: progression_scaling.lua
 -- ============================================================================
 T.Suite("progression_scaling coverage", function()
+    T.Test("ComputePowerLevelMultiplier and unarmed quick-cast scaling via GetCurrentEquipmentPowerLevel", function()
+        Mock.Reset()
+        ProgressionScaling.ClearCache()
+
+        -- Exact Power 1..9 table values + interpolation + extrapolation
+        T.AssertNil(ProgressionScaling.ComputePowerLevelMultiplier(0))
+        T.AssertNear(ProgressionScaling.ComputePowerLevelMultiplier(2), 1.9, 0.001)
+        T.AssertNear(ProgressionScaling.ComputePowerLevelMultiplier(4), 4.1, 0.001)
+        T.AssertNear(ProgressionScaling.ComputePowerLevelMultiplier(4.5), 4.75, 0.001)
+        T.AssertNear(ProgressionScaling.ComputePowerLevelMultiplier(7), 8.3, 0.001)
+        T.AssertNear(ProgressionScaling.ComputePowerLevelMultiplier(9), 11.3, 0.001)
+        T.AssertNear(ProgressionScaling.ComputePowerLevelMultiplier(10), 12.8, 0.001)
+
+        WithUserdataMocks(function()
+            local bpLib = MakeUObj("DominionRuntimeBlueprintLibrary /Script/Dominion.Default__DominionRuntimeBlueprintLibrary", {
+                GetCurrentEquipmentPowerLevel = function() return 6.0 end
+            })
+            Mock.RegisterPath("/Script/Dominion.Default__DominionRuntimeBlueprintLibrary", bpLib)
+
+            local pc = MakeUObj("DominionPlayerController /Game/PC.PC", {})
+            local pawn = MakeUObj("DominionPlayerCharacter /Game/Pawn.Pawn", { Controller = pc })
+
+            T.AssertNear(ProgressionScaling.GetPlayerEquipmentPowerLevel(pc, pawn), 6.0, 0.001)
+
+            -- Unarmed quick-cast with Power 6 gear uses 6.8x instead of 0.50x unarmed fallback
+            local mult, brk = ProgressionScaling.ComputeDamageMultiplier({ MaxScaledDamageMultiplier = 15.0 }, pc, pawn, { shortName = "FireBlast" }, nil)
+            T.AssertEq(brk.tierSource, "equipmentPowerLevel")
+            T.AssertEq(brk.tier, 6)
+            T.AssertNear(brk.equipmentPowerLevel, 6.0, 0.001)
+            T.AssertNear(brk.tierMult, 6.8, 0.001)
+            T.AssertNear(mult, 6.8, 0.001)
+        end)
+    end)
+
     T.Test("FormatSpellDisplayName, GetSpellRequirement, CheckSpellUnlocked, and CheckMacroUnlocked", function()
         Mock.Reset()
         ProgressionScaling.ClearCache()
@@ -1420,7 +1538,65 @@ T.Suite("combat_engine coverage", function()
         -- Finish macro
         CombatEngine.AdvanceLockedMacro(cfg, state, nil, cm, logFn)
         T.AssertNil(state.ActiveMacro)
+        T.AssertFalse(state.PendingAnchorReturn)
         T.AssertContains(logs[#logs], "Macro finished")
+    end)
+
+    T.Test("regression: AdvanceLockedMacro loops directly into next macro without PendingAnchorReturn Fire_01 injection", function()
+        Mock.Reset()
+        WithUserdataMocks(function()
+            local state = MakeState()
+            local sp1 = MakeUObj("Spell /Game/DA_Spell_Primary_Fire_01.DA_Spell_Primary_Fire_01")
+            local sp2 = MakeUObj("Spell /Game/DA_Spell_Primary_Fire_02.DA_Spell_Primary_Fire_02")
+            state.SpellRegistry["da_spell_primary_fire_01"] = {
+                shortName = "DA_Spell_Primary_Fire_01", spellObj = sp1, categoryTag = "Fire",
+            }
+            state.SpellRegistry["da_spell_primary_fire_02"] = {
+                shortName = "DA_Spell_Primary_Fire_02", spellObj = sp2, prevSpellObj = sp1, categoryTag = "Fire",
+            }
+            state.DiscoveredLookup["da_spell_primary_fire_02"] = "DA_Spell_Primary_Fire_02"
+            state.SpellChains["fire"] = {
+                stepNames = { [0] = "DA_Spell_Primary_Fire_01", [1] = "DA_Spell_Primary_Fire_02" },
+                montages = {},
+            }
+            state.HasMagicWeaponEquipped = true
+            state.LastKnownEquippedElement = "Fire"
+            state.LastKnownWeaponName = "FireStaff"
+            state.ModifierHeld = true
+            state.PrimaryAttackHeld = true
+
+            local RuleParser = require("rule_parser")
+            local parsed = RuleParser.ParseWeightedMacros("Fire@DA_Spell_Primary_Fire_02:2.2 :5;", {}, {}, state.DiscoveredLookup)
+            state.ParsedMacros = parsed
+            state.ActiveMacro = parsed[1]
+            state.StageIndex = 1
+            state.StepInStage = 1
+
+            local staffData = MakeUObj("HeldEquipmentData /Game/ITEM_Staff.ITEM_Staff", { AmmoType = 5 })
+            local fireData = MakeUObj("MagicAmmoData /Game/ITEM_Rune_Fire.ITEM_Rune_Fire", { AmmoVfxElementValue = 2 })
+            local fireAmmo = MakeUObj("Item /Game/Ammo.Ammo", { Count = 10, BP_GetMagicAmmoData = function() return fireData end })
+            local loadout = MakeUObj("LoadoutComponent /Game/L.L", {
+                GetEquipmentFromSlot = function(_, s) return s == 6 and fireAmmo or nil end
+            })
+            local pc = MakeUObj("DominionPlayerController /Game/PC.PC", { LoadoutComponent = loadout })
+            local eqComp = MakeUObj("PlayerEquipmentComponent /Game/Eq.Eq", {
+                GetHeldEquipmentDataRight = function() return staffData end
+            })
+            local pawn = MakeUObj("Pawn /Game/Pawn.Pawn", { Controller = pc, PlayerEquipmentComponent = eqComp })
+
+            local cm = MakeUObj("CM", {})
+            local logs = {}
+            local logFn = function(m) table.insert(logs, m) end
+            local cfg = { DebugMode = true, BonusSpeedVariancePct = 0, TriggerComboOnModifierHold = false }
+
+            -- Finish 1-stage [bolt_2] macro while still holding modifier + attack
+            CombatEngine.AdvanceLockedMacro(cfg, state, pawn, cm, logFn)
+            T.AssertFalse(state.PendingAnchorReturn)
+            T.AssertNotNil(state.ActiveMacro)
+            T.AssertEq(state.StageIndex, 1)
+            T.AssertEq(state.StepInStage, 1)
+            T.AssertEq(cm.LastChainedSpell, sp1)
+        end)
     end)
 
     T.Test("EngageModifierAndRollMacro, RollAndEngageMacroForAnchor, and ReleaseModifierAndRevert full lifecycle", function()
@@ -1548,16 +1724,17 @@ T.Suite("combat_engine coverage", function()
         T.AssertNil(state.ActiveMacro)
     end)
 
-    T.Test("WandDamageMultiplier defaults to 0.75 vs Staff 1.0 and supports per-spell overrides", function()
+    T.Test("WandDamageMultiplier defaults to 1.0 parity with Staff, Splitbark uses exact 5.4x, and supports per-spell overrides", function()
         Mock.Reset()
         ProgressionScaling.ClearCache()
 
         WithUserdataMocks(function()
-            local function makeWeaponPawn(weaponPath, tier)
+            local function makeWeaponPawn(weaponPath, tier, dmgMult, powerLevel)
                 local heldData = MakeUObj(weaponPath, {
                     AmmoType = 5,
                     Tier = tier,
-                    DamageMultiplier = 1.0,
+                    PowerLevel = powerLevel or 0,
+                    DamageMultiplier = dmgMult or 1.0,
                     AdditionalDamageMultiplier = 0.0
                 })
                 local eqComp = MakeUObj("PlayerEquipmentComponent /Game/Eq.Eq", {
@@ -1575,14 +1752,26 @@ T.Suite("combat_engine coverage", function()
             local staffMult, staffBd = ProgressionScaling.ComputeDamageMultiplier({}, nil, staffPawn, entryDefault)
             local wandMult, wandBd   = ProgressionScaling.ComputeDamageMultiplier({}, nil, wandPawn, entryDefault)
 
-            -- T3 staff = 1.0 + (3-1)*0.30 = 1.60; T3 wand = 1.60 * 0.75 = 1.20
+            -- Staff and Wand default to equal 1.0 base parity (no artificial wand delta)
             T.AssertNear(staffMult, 1.60, 0.001)
-            T.AssertNear(wandMult, 1.20, 0.001)
+            T.AssertNear(wandMult, 1.60, 0.001)
             T.AssertFalse(staffBd.isWand)
             T.AssertTrue(wandBd.isWand)
-            T.AssertNear(wandBd.weaponTypeMult, 0.75, 0.001)
+            T.AssertNear(wandBd.weaponTypeMult, 1.0, 0.001)
 
-            -- Global config.WandDamageMultiplier override
+            -- Regression: native Splitbark staff (Tier=0, PowerLevel=5, DamageMultiplier=5.4) yields exact 5.4x (no 0.875 dilution)
+            local splitbarkPawn = makeWeaponPawn("HeldEquipmentData /Game/ITEM_Staff_Splitbark.ITEM_Staff_Splitbark", 0, 5.4, 5)
+            local splitbarkMult, splitbarkBd = ProgressionScaling.ComputeDamageMultiplier({}, nil, splitbarkPawn, { customDef = { damageScaling = "staff" } })
+            T.AssertNear(splitbarkMult, 5.4, 0.001)
+            T.AssertNear(splitbarkBd.tierMult, 1.0, 0.001)
+            T.AssertNear(splitbarkBd.weaponMult, 5.4, 0.001)
+
+            -- Regression: Tier 9 weapon (11.3x) is not clipped by the old 10.0x cap
+            local t9Pawn = makeWeaponPawn("HeldEquipmentData /Game/ITEM_Staff_T9.ITEM_Staff_T9", 0, 11.3, 9)
+            local t9Mult = ProgressionScaling.ComputeDamageMultiplier({}, nil, t9Pawn, { customDef = { damageScaling = "staff" } })
+            T.AssertNear(t9Mult, 11.3, 0.001)
+
+            -- Global config.WandDamageMultiplier override still works if configured
             local wandCustomGlobal = ProgressionScaling.ComputeDamageMultiplier({ WandDamageMultiplier = 0.60 }, nil, wandPawn, entryDefault)
             T.AssertNear(wandCustomGlobal, 1.60 * 0.60, 0.001)
 
@@ -1612,6 +1801,578 @@ T.Suite("combat_engine coverage", function()
                 nil, staffPawn, { customDef = { scaleWithStaff = false } }, nil)
             T.AssertEq(brkOptOut.mode, "none")
             T.AssertNear(multOptOut, 1.0, 0.001)
+        end)
+    end)
+
+    T.Test("SpellScanner.ApplySpellDamageMultiplier snapshots original DamageAmount, never compounds, and logs orig vs scaled", function()
+        Mock.Reset()
+        SpellScanner.ClearSnapshots()
+
+        local dmgMod = Mock.MakeUObject("SpellModule_Damage /Game/DA_Water_01.DA_Water_01:SpellModule_Damage_0", {
+            DamageAmount = 10.0
+        })
+        local trigMod = Mock.MakeUObject("SpellModule_DamageTrigger /Game/DA_Water_01.DA_Water_01:SpellModule_DamageTrigger_0", {
+            DamageAmount = 99.0
+        })
+        local spellObj = Mock.MakeUObject("DominionSpellData /Game/DA_Water_01.DA_Water_01", {
+            Modules = {
+                Modules = {
+                    ForEach = function(_, cb)
+                        cb(1, { get = function() return { Module = dmgMod } end })
+                        cb(2, { get = function() return { Module = trigMod } end })
+                    end
+                }
+            }
+        })
+
+        local logs = {}
+        local logFn = function(m) table.insert(logs, m) end
+        local brk = { staffMult = 1.6, skillMult = 1.25, attrMult = 1.0, mode = "full" }
+
+        -- First cast at 2.0x -> 10.0 -> 20.0 (DamageTrigger untouched)
+        local n1, res1 = SpellScanner.ApplySpellDamageMultiplier(spellObj, 2.0, logFn, brk)
+        T.AssertEq(n1, 1)
+        T.AssertNear(dmgMod.DamageAmount, 20.0, 0.001)
+        T.AssertNear(trigMod.DamageAmount, 99.0, 0.001)
+        T.AssertEq(#res1, 1)
+        T.AssertNear(res1[1].orig, 10.0, 0.001)
+        T.AssertNear(res1[1].scaled, 20.0, 0.001)
+        T.AssertContains(logs[#logs], "orig=10.00 -> scaled=20.00 (mult=2.00x)")
+
+        -- Repeated cast at 2.0x must NOT compound to 40.0; stays 20.0
+        local n2 = SpellScanner.ApplySpellDamageMultiplier(spellObj, 2.0, logFn, brk)
+        T.AssertEq(n2, 1)
+        T.AssertNear(dmgMod.DamageAmount, 20.0, 0.001)
+        T.AssertTrue(SpellScanner.HasModifiedSpellDamage())
+
+        -- RestoreAllSpellDamage restores exact original 10.0 so vanilla basic attacks never double-multiply
+        local restored = SpellScanner.RestoreAllSpellDamage()
+        T.AssertEq(restored, 1)
+        T.AssertNear(dmgMod.DamageAmount, 10.0, 0.001)
+        T.AssertFalse(SpellScanner.HasModifiedSpellDamage())
+
+        -- Restoring at 1.0x returns exact original 10.0
+        local n3 = SpellScanner.ApplySpellDamageMultiplier(spellObj, 1.0, logFn, brk)
+        T.AssertEq(n3, 1)
+        T.AssertNear(dmgMod.DamageAmount, 10.0, 0.001)
+        T.AssertFalse(SpellScanner.HasModifiedSpellDamage())
+    end)
+
+    T.Test("CombatEngine vanilla-cast hook and TickSpellDamageRestoreGuard isolate mod scaling from vanilla casts", function()
+        Mock.Reset()
+        SpellScanner.ClearSnapshots()
+        ProgressionScaling.ClearCache()
+
+        WithUserdataMocks(function()
+            local modActor = MakeUObj("DominionSpellActor /Game/ModActor.ModActor", {
+                GetAddress = function() return 0x1111 end
+            })
+            local vanillaActor = MakeUObj("DominionSpellActor /Game/VanillaActor.VanillaActor", {
+                GetAddress = function() return 0x2222 end
+            })
+            local combatMagic = MakeUObj("PlayerMagicComponent /Game/CM.CM", {
+                CurrentSpellActor = nil,
+                GetAddress = function() return 0xAAAA end
+            })
+            local remoteCombatMagic = MakeUObj("PlayerMagicComponent /Game/RemoteCM.RemoteCM", {
+                CurrentSpellActor = nil,
+                GetAddress = function() return 0xBBBB end
+            })
+            local dmgMod = Mock.MakeUObject("SpellModule_Damage /Game/DA_Spell_Primary_Water_01.DA_Spell_Primary_Water_01:SpellModule_Damage_0", {
+                DamageAmount = 10.0
+            })
+            local spellObj = Mock.MakeUObject("DominionSpellData /Game/DA_Spell_Primary_Water_01.DA_Spell_Primary_Water_01", {
+                Modules = {
+                    Modules = {
+                        ForEach = function(_, cb)
+                            cb(1, { get = function() return { Module = dmgMod } end })
+                        end
+                    }
+                }
+            })
+
+            local hookCb = nil
+            local origRegisterHook = _G.RegisterHook
+            _G.RegisterHook = function(path, cb)
+                if path == "/Script/Dominion.PlayerMagicComponent:Multicast_SendPayloadForSpellCasting" then
+                    hookCb = cb
+                end
+            end
+
+            local okTest, errTest = pcall(function()
+                local bpLib = Mock.MakeUObject("BPLib", {
+                    TriggerModularAbilityForPlayer = function()
+                        combatMagic.CurrentSpellActor = modActor
+                    end
+                })
+                Mock.RegisterPath("/Script/Dominion.Default__DominionRuntimeBlueprintLibrary", bpLib)
+
+                local staffData = MakeUObj("HeldEquipmentData /Game/ITEM_Staff_T3.ITEM_Staff_T3", {
+                    AmmoType = 5,
+                    Tier = 3,
+                    DamageMultiplier = 1.0,
+                    AdditionalDamageMultiplier = 0.0
+                })
+                local equipComp = MakeUObj("PlayerEquipmentComponent /Game/Eq.Eq", {
+                    GetHeldEquipmentDataRight = function() return staffData end
+                })
+                local pawn = MakeUObj("DominionPlayerCharacter /Game/Pawn.Pawn", {
+                    GetPlayerEquipmentComponent = function() return equipComp end
+                })
+
+                local state = MakeState()
+                state._LocalCombatMagic = combatMagic
+                T.AssertTrue(CombatEngine.InstallVanillaCastDamageGuardHook(state, nil))
+                T.AssertNotNil(hookCb)
+
+                local cfg = {
+                    EnableStaffDamageScaling = true,
+                    StaffBaselineTier = 1,
+                    StaffTierStep = 0.30,
+                    ConsumeRunesOnSwappedCasts = false
+                }
+                local entry = {
+                    shortName = "DA_Spell_Primary_Water_01",
+                    categoryTag = "Water",
+                    spellObj = spellObj
+                }
+
+                -- 1. Mod cast queues per-actor scaling (1.6x) WITHOUT mutating the shared static dmgMod (stays 10.0!)
+                local ok = CombatEngine.TriggerSpellEntryForPlayer(cfg, state, pawn, entry, nil, combatMagic)
+                T.AssertTrue(ok)
+                T.AssertNear(dmgMod.DamageAmount, 10.0, 0.001)
+                T.AssertNotNil(state._PendingModDamageCasts)
+                T.AssertEq(#state._PendingModDamageCasts, 1)
+                T.AssertNear(state._PendingModDamageCasts[1].mult, 1.6, 0.001)
+                T.AssertTrue(CombatEngine.IsModSpellActor(state, modActor))
+
+                -- Verify legacy restore guard still protects if SpellScanner.ApplySpellDamageMultiplier is ever used
+                SpellScanner.ApplySpellDamageMultiplier(spellObj, 1.6, nil, nil)
+                hookCb(combatMagic) -- async NetMulticast for our own mod cast
+                T.AssertNear(dmgMod.DamageAmount, 16.0, 0.001)
+
+                -- 1b. Remote player's Multicast_SendPayloadForSpellCasting is ignored (never interferes with local player)
+                hookCb(remoteCombatMagic)
+                T.AssertNear(dmgMod.DamageAmount, 16.0, 0.001)
+
+                -- 2. Tick guard keeps 16.0 while modActor is active
+                local r1 = CombatEngine.TickSpellDamageRestoreGuard(state, combatMagic, (state._LastModScaledCastTime or 0) + 0.5, false, nil)
+                T.AssertFalse(r1)
+                T.AssertNear(dmgMod.DamageAmount, 16.0, 0.001)
+
+                -- 3. Local vanilla cast fires Multicast_SendPayloadForSpellCasting outside mod trigger -> instant restore to 10.0
+                hookCb(combatMagic)
+                T.AssertNear(dmgMod.DamageAmount, 10.0, 0.001)
+                T.AssertFalse(SpellScanner.HasModifiedSpellDamage())
+
+                -- 4. Re-scale and verify non-mod CurrentSpellActor past 150ms window triggers tick guard restore ("vanilla-actor")
+                SpellScanner.ApplySpellDamageMultiplier(spellObj, 1.6, nil, nil)
+                combatMagic.CurrentSpellActor = vanillaActor
+                local r2, reason2 = CombatEngine.TickSpellDamageRestoreGuard(state, combatMagic, (state._PendingModMulticastAt or 0) + 0.5, false, nil)
+                T.AssertTrue(r2)
+                T.AssertEq(reason2, "vanilla-actor")
+                T.AssertNear(dmgMod.DamageAmount, 10.0, 0.001)
+
+                -- 5. Re-scale and verify idle grace window (2.5s) restores when idle
+                SpellScanner.ApplySpellDamageMultiplier(spellObj, 1.6, nil, nil)
+                combatMagic.CurrentSpellActor = nil
+                state.ActiveMacro = nil
+                state.StepInFlight = false
+                state.ModCastInFlightSpellObj = nil
+                local t0 = state._LastModScaledCastTime or 0
+                T.AssertFalse(CombatEngine.TickSpellDamageRestoreGuard(state, combatMagic, t0 + 1.0, false, nil))
+                local r3, reason3 = CombatEngine.TickSpellDamageRestoreGuard(state, combatMagic, t0 + 3.0, false, nil)
+                T.AssertTrue(r3)
+                T.AssertEq(reason3, "idle-grace")
+                T.AssertNear(dmgMod.DamageAmount, 10.0, 0.001)
+            end)
+            _G.RegisterHook = origRegisterHook
+            if not okTest then error(errTest) end
+        end)
+    end)
+
+    T.Test("regression: IsModifierKeyPhysicallyDown ignores Gamepad_LeftShoulder (LB secondary attack)", function()
+        Mock.Reset()
+        local pressed = {}
+        local pc = Mock.MakeUObject("DominionPlayerController /Game/PC.PC", {
+            IsInputKeyDown = function(_, keyStruct)
+                local name = keyStruct and keyStruct.KeyName
+                if type(name) == "table" and name.ToString then name = name:ToString() end
+                return pressed[tostring(name)] == true
+            end
+        })
+        local cfg = { ModifierKey = "RMB" }
+
+        -- LB alone must NOT trigger Block/RMB modifier
+        pressed["Gamepad_LeftShoulder"] = true
+        T.AssertFalse(CombatEngine.IsModifierKeyPhysicallyDown(cfg, pc))
+
+        -- LT (Block) and RMB must trigger Block/RMB modifier
+        pressed["Gamepad_LeftShoulder"] = false
+        pressed["Gamepad_LeftTrigger"] = true
+        T.AssertTrue(CombatEngine.IsModifierKeyPhysicallyDown(cfg, pc))
+
+        pressed["Gamepad_LeftTrigger"] = false
+        pressed["RightMouseButton"] = true
+        T.AssertTrue(CombatEngine.IsModifierKeyPhysicallyDown(cfg, pc))
+    end)
+
+    T.Test("regression: ClearStuckCastingLockout drains reference-counted CastingTag and EnforceCastingLockoutGuard clears lingering melee lockout", function()
+        Mock.Reset()
+        local tagCount = 4
+        local cancelCalls = 0
+        local bpRemoveCalls = 0
+        local tagsComp = Mock.MakeUObject("GameplayTagsComponent /Game/Tags.Tags", {
+            GetTagCount = function(_, tag) return tagCount end,
+            ClearLocalTag = function(_, tag)
+                if tagCount > 0 then tagCount = tagCount - 1 end
+            end
+        })
+        local bpLib = Mock.MakeUObject("BPLib", {
+            RemoveTagFromPlayerCharacter = function(_, pawn, tag)
+                bpRemoveCalls = bpRemoveCalls + 1
+            end
+        })
+        Mock.RegisterPath("/Script/Dominion.Default__DominionRuntimeBlueprintLibrary", bpLib)
+
+        local combatMagic = Mock.MakeUObject("CombatMagicComponent /Game/CM.CM", {
+            CastingTag = { TagName = "Status.Casting" },
+            GameplayTagsComponent = tagsComp,
+            CurrentSpellActor = nil,
+            Server_CancelSpell = function() cancelCalls = cancelCalls + 1 end
+        })
+        local swordData = Mock.MakeUObject("HeldEquipmentData /Game/ITEM_Sword_Iron.ITEM_Sword_Iron", {
+            AmmoType = 0
+        })
+        local equipComp = Mock.MakeUObject("PlayerEquipmentComponent /Game/Eq.Eq", {
+            GetHeldEquipmentDataRight = function() return swordData end
+        })
+        local pawn = Mock.MakeUObject("DominionPlayerCharacter /Game/Pawn.Pawn", {
+            GetPlayerEquipmentComponent = function() return equipComp end
+        })
+
+        local hasTag, canQuery = CombatEngine.HasStuckCastingTag(combatMagic)
+        T.AssertTrue(canQuery)
+        T.AssertTrue(hasTag)
+
+        -- Holding melee weapon with no active spell actor or mod cast state: guard must drain all 4 stacks without calling Server_CancelSpell
+        local state = MakeState()
+        state.HasMagicWeaponEquipped = false
+        state._PrevHasMagicWeaponEquipped = false
+        local triggered, reason = CombatEngine.EnforceCastingLockoutGuard({}, state, pawn, combatMagic, 10.0, nil, nil)
+        T.AssertTrue(triggered)
+        T.AssertEq(reason, "stuck-casting-tag-non-magic")
+        T.AssertEq(tagCount, 0)
+        T.AssertEq(cancelCalls, 0)
+        T.AssertTrue(bpRemoveCalls >= 4)
+
+        local stillHasTag, _ = CombatEngine.HasStuckCastingTag(combatMagic)
+        T.AssertFalse(stillHasTag)
+    end)
+
+    T.Test("regression: DiscoverRuneItemAssets never overwrites real runes with ITEM_WateringCan_Rune or ITEM_Ammo_Arrows_rune_Fire", function()
+        Mock.Reset()
+        local realFire = Mock.MakeUObject("MagicAmmoData /Game/Items/ITEM_Rune_Fire.ITEM_Rune_Fire")
+        local realWater = Mock.MakeUObject("MagicAmmoData /Game/Items/ITEM_Rune_Water.ITEM_Rune_Water")
+        local fireArrow = Mock.MakeUObject("ItemData /Game/Items/ITEM_Ammo_Arrows_rune_Fire.ITEM_Ammo_Arrows_rune_Fire")
+        local wateringCan = Mock.MakeUObject("ItemData /Game/Items/ITEM_WateringCan_Rune.ITEM_WateringCan_Rune")
+        Mock.RegisterClassInstance("MagicAmmoData", realFire)
+        Mock.RegisterClassInstance("MagicAmmoData", realWater)
+        Mock.RegisterClassInstance("ItemData", fireArrow)
+        Mock.RegisterClassInstance("ItemData", wateringCan)
+
+        local state = MakeState()
+        EquipmentRunes.DiscoverRuneItemAssets(state)
+        T.AssertEq(state.RuneItemDataCache["fire"], realFire)
+        T.AssertEq(state.RuneItemDataCache["water"], realWater)
+    end)
+
+    T.Test("regression: DamageModifierWeaponTypeStaff is treated as additive modifier (0.25 -> 1.25x, not 0.25x)", function()
+        Mock.Reset()
+        WithUserdataMocks(function()
+            local staffAttrClass = MakeUObj("Class /Script/Dominion.DamageModifierWeaponTypeStaff")
+            local magicAttrClass = MakeUObj("Class /Script/Dominion.DamageMultiplierMagicAttribute")
+            local allCombatClass = MakeUObj("Class /Script/Dominion.DamageMultiplierAllCombatStylesAttribute")
+            local waterAttrClass = MakeUObj("Class /Script/Dominion.DamageTypeOutgoingWaterMultiplierAttribute")
+            Mock.RegisterPath("/Script/Dominion.DamageModifierWeaponTypeStaff", staffAttrClass)
+            Mock.RegisterPath("/Script/Dominion.DamageMultiplierMagicAttribute", magicAttrClass)
+            Mock.RegisterPath("/Script/Dominion.DamageMultiplierAllCombatStylesAttribute", allCombatClass)
+            Mock.RegisterPath("/Script/Dominion.DamageTypeOutgoingWaterMultiplierAttribute", waterAttrClass)
+
+            local attrValues = { [1] = 0.25, [2] = 1.0, [3] = 1.0, [4] = 1.0 }
+            local staffAttrObj = MakeUObj("DamageModifierWeaponTypeStaff /Game/AttrStaff.AttrStaff", {
+                IsA = function(_, c) return c == staffAttrClass end
+            })
+            local magicAttrObj = MakeUObj("DamageMultiplierMagicAttribute /Game/AttrMagic.AttrMagic", {
+                IsA = function(_, c) return c == magicAttrClass end
+            })
+            local allCombatObj = MakeUObj("DamageMultiplierAllCombatStylesAttribute /Game/AttrAll.AttrAll", {
+                IsA = function(_, c) return c == allCombatClass end
+            })
+            local waterAttrObj = MakeUObj("DamageTypeOutgoingWaterMultiplierAttribute /Game/AttrWater.AttrWater", {
+                IsA = function(_, c) return c == waterAttrClass end
+            })
+            local attrComp = MakeUObj("DominionAttributesComponent /Game/Attr.Attr", {
+                FloatAttributes = MakeTArray({ staffAttrObj, magicAttrObj, allCombatObj, waterAttrObj }),
+                AttributeValues = attrValues
+            })
+            local staffData = MakeUObj("HeldEquipmentData /Game/ITEM_Staff_Water.ITEM_Staff_Water", {
+                AmmoType = 5,
+                Tier = 1,
+                DamageMultiplier = 1.0
+            })
+            local eqComp = MakeUObj("PlayerEquipmentComponent /Game/Eq.Eq", {
+                GetHeldEquipmentDataRight = function() return staffData end
+            })
+            local pawn = MakeUObj("DominionPlayerCharacter /Game/Pawn.Pawn", {
+                GetPlayerEquipmentComponent = function() return eqComp end,
+                GetPlayerAttributesComponent = function() return attrComp end
+            })
+            local entry = { categoryTag = "Water" }
+            local cfg = { EnableStaffDamageScaling = true, StaffBaselineTier = 1, StaffTierStep = 0.30 }
+
+            -- +0.25 additive staff modifier -> 1.25x (previously treated as 0.25x, slashing damage by 75%)
+            local mult, brk = ProgressionScaling.ComputeDamageMultiplier(cfg, nil, pawn, entry, nil)
+            T.AssertNear(brk.staffAttr, 0.25, 1e-4)
+            T.AssertNear(brk.attrMult, 1.25, 1e-4)
+            T.AssertNear(mult, 1.25, 1e-4)
+
+            -- 0.0 baseline -> 1.0x
+            attrValues[1] = 0.0
+            local multZero, brkZero = ProgressionScaling.ComputeDamageMultiplier(cfg, nil, pawn, entry, nil)
+            T.AssertNear(brkZero.attrMult, 1.0, 1e-4)
+            T.AssertNear(multZero, 1.0, 1e-4)
+
+            -- -0.10 debuff -> 0.90x
+            attrValues[1] = -0.10
+            local multDebuff, brkDebuff = ProgressionScaling.ComputeDamageMultiplier(cfg, nil, pawn, entry, nil)
+            T.AssertNear(brkDebuff.attrMult, 0.90, 1e-4)
+            T.AssertNear(multDebuff, 0.90, 1e-4)
+
+            -- Out-of-range corrupt read (-2.0) -> safe fallback 1.0x
+            attrValues[1] = -2.0
+            local multBad, brkBad = ProgressionScaling.ComputeDamageMultiplier(cfg, nil, pawn, entry, nil)
+            T.AssertNear(brkBad.attrMult, 1.0, 1e-4)
+            T.AssertNear(multBad, 1.0, 1e-4)
+        end)
+    end)
+
+    T.Test("CombatEngine TriggerSpellEntryForPlayer covers custom timeline, direct montage, impactAoE, utility, and no-op fallback", function()
+        Mock.Reset()
+        local state = MakeState()
+        local logs = {}
+        local debugLog = function(m) logs[#logs + 1] = m end
+        local cfg = { ConsumeRunesOnSwappedCasts = false }
+
+        local animInst = Mock.MakeUObject("AnimInst", {
+            Montage_Play = function() return 1.0 end,
+            Montage_IsPlaying = function() return true end,
+        })
+        local mesh = Mock.MakeUObject("Mesh", { GetAnimInstance = function() return animInst end })
+        local pawn = Mock.MakeUObject("DominionPlayerCharacter /Game/Pawn.Pawn", {
+            Mesh = mesh,
+            GetMesh = function() return mesh end,
+            PlayAnimMontage = function() return 1.0 end,
+        })
+        local cm = Mock.MakeUObject("PlayerCombatMagicComponent /Game/CM.CM", {})
+        local montageObj = Mock.MakeUObject("AnimMontage /Game/AM_Custom.AM_Custom", {})
+        Mock.RegisterPath("/Game/AM_Custom.AM_Custom", montageObj)
+
+        -- 1. Custom spell with timeline + suppressBaseSpell + impactAoEName
+        local tlEntry = {
+            shortName = "CustomTimelineSpell",
+            isCustomSpell = true,
+            hasTimeline = true,
+            suppressBaseSpell = true,
+            impactAoEName = "DA_Spell_AoE_Fire",
+            timeline = { cues = { { t = 0.0, kind = "vfx", asset = "NS_Test" } } },
+        }
+        T.AssertTrue(CombatEngine.TriggerSpellEntryForPlayer(cfg, state, pawn, tlEntry, debugLog, cm))
+
+        -- 2. Custom spell with timeline that fails to start (missing timeline) -> returns false
+        local badTlEntry = {
+            shortName = "EmptyTimelineSpell",
+            isCustomSpell = true,
+            hasTimeline = true,
+            suppressBaseSpell = true,
+            timeline = nil,
+        }
+        T.AssertFalse(CombatEngine.TriggerSpellEntryForPlayer(cfg, state, pawn, badTlEntry, debugLog, cm))
+
+        -- 3. Custom spell with direct montageObj + impactAoEName (no timeline, no bpLib)
+        state.ActiveTimelines = {}
+        local montageEntry = {
+            shortName = "DirectMontageSpell",
+            isCustomSpell = true,
+            hasTimeline = false,
+            suppressBaseSpell = true,
+            montageObj = montageObj,
+            montageName = "AM_Custom",
+            customDef = { montage = "/Game/AM_Custom.AM_Custom" },
+            impactAoEName = "DA_Spell_AoE_Fire",
+        }
+        T.AssertTrue(CombatEngine.TriggerSpellEntryForPlayer(cfg, state, pawn, montageEntry, debugLog, cm))
+        T.AssertTrue(#logs >= 1)
+
+        -- 4. Nothing triggered (no spellObj, no suppressBaseSpell, no montageObj) -> returns false
+        T.AssertFalse(CombatEngine.TriggerSpellEntryForPlayer(cfg, state, pawn, { shortName = "Empty" }, debugLog, cm))
+
+        -- 5. Special attack path with custom timeline + impactAoEName + isSpecialSpell cooldown
+        local specialSpell = Mock.MakeUObject("DominionSpellData /Game/DA_Spec.DA_Spec", {})
+        cm.CurrentSpecialCharge = 100.0
+        cm.MaxSpecialCharge = 100.0
+        cm.SpecialAttackSpell = specialSpell
+        cm.TryTriggerSpecialAttack = function() return true end
+        local bpLib = Mock.MakeUObject("BPLib", { TriggerModularAbilityForPlayer = function() end })
+        Mock.RegisterPath("/Script/Dominion.Default__DominionRuntimeBlueprintLibrary", bpLib)
+        local specialTlEntry = {
+            shortName = "SpecialTimeline",
+            spellObj = specialSpell,
+            isSpecial = true,
+            isSpecialSpell = true,
+            isCustomSpell = true,
+            hasTimeline = true,
+            impactAoEName = "DA_Spell_AoE_Fire",
+            timeline = { cues = { { t = 0.0, kind = "vfx", asset = "NS_Test" } } },
+        }
+        T.AssertTrue(CombatEngine.TriggerSpellEntryForPlayer(
+            { ConsumeRunesOnSwappedCasts = false, UseSpecialAttackPath = true },
+            state, pawn, specialTlEntry, debugLog, cm))
+
+        -- 6. Directional spell routing: cycle guard, empty target, missing target, and valid target with debugLog
+        state._DirectionalRouteDepth = 4
+        local dirEntry = { shortName = "DirSpell", suppressBaseSpell = true, directionalSpells = { default = "DirectMontageSpell" } }
+        T.AssertFalse(CombatEngine.TriggerSpellEntryForPlayer(cfg, state, pawn, dirEntry, debugLog, cm))
+        state._DirectionalRouteDepth = 0
+
+        local emptyDirEntry = { shortName = "EmptyDirSpell", suppressBaseSpell = true, directionalSpells = { default = "" } }
+        T.AssertFalse(CombatEngine.TriggerSpellEntryForPlayer(cfg, state, pawn, emptyDirEntry, debugLog, cm))
+
+        local missingDirEntry = { shortName = "MissingDirSpell", suppressBaseSpell = true, directionalSpells = { default = "NoSuchSpell" } }
+        T.AssertFalse(CombatEngine.TriggerSpellEntryForPlayer(cfg, state, pawn, missingDirEntry, debugLog, cm))
+
+        state.SpellRegistry["directmontagespell"] = montageEntry
+        state._LastTriggeredSpellPtr = nil
+        T.AssertTrue(CombatEngine.TriggerSpellEntryForPlayer(cfg, state, pawn, dirEntry, debugLog, cm))
+    end)
+
+    T.Test("CombatEngine InstallVanillaCastDamageGuard and TickSpellDamageRestoreGuard cover debug logs and failure fallback", function()
+        Mock.Reset()
+        local origReg = _G.RegisterHook
+        local logs = {}
+        local debugLog = function(m) logs[#logs + 1] = m end
+
+        -- 1. RegisterHook throws -> returns false and logs unavailable
+        _G.RegisterHook = function() error("no hook") end
+        local stFail = MakeState()
+        T.AssertFalse(CombatEngine.InstallVanillaCastDamageGuardHook(stFail, debugLog))
+        T.AssertContains(logs[#logs], "unavailable")
+
+        -- 2. RegisterHook succeeds -> logs installed
+        local capturedCb = nil
+        _G.RegisterHook = function(_, cb) capturedCb = cb end
+        local stOk = MakeState()
+        T.AssertTrue(CombatEngine.InstallVanillaCastDamageGuardHook(stOk, debugLog))
+        T.AssertContains(logs[#logs], "Installed vanilla cast damage guard hook")
+        _G.RegisterHook = origReg
+
+        -- 3. TickSpellDamageRestoreGuard within 150ms of BeginModSpellTrigger records actor; after 150ms restores
+        local spellObj = Mock.MakeUObject("DominionSpellData /Game/DA_Fire.DA_Fire", {})
+        local dmgMod = Mock.MakeUObject("SpellModule_Damage /Game/DA_Fire:Mod", {
+            DamageAmount = 10.0,
+            GetOuter = function() return spellObj end,
+        })
+        spellObj.Modules = { Modules = MakeTArray({ { Module = dmgMod } }) }
+        SpellScanner.ClearSnapshots()
+        SpellScanner.ApplySpellDamageMultiplier(spellObj, 2.0)
+
+        local actor1 = Mock.MakeUObject("DominionSpellActor /Game/A1.A1", { GetAddress = function() return 901 end })
+        local cm = Mock.MakeUObject("CM", { CurrentSpellActor = actor1 })
+        CombatEngine.BeginModSpellTrigger(stOk, 50.0)
+        local restored1 = CombatEngine.TickSpellDamageRestoreGuard(stOk, cm, 50.05, true, debugLog)
+        T.AssertFalse(restored1)
+        T.AssertTrue(CombatEngine.IsModSpellActor(stOk, actor1))
+
+        local actor2 = Mock.MakeUObject("DominionSpellActor /Game/A2.A2", { GetAddress = function() return 902 end })
+        cm.CurrentSpellActor = actor2
+        local restored2, reason2 = CombatEngine.TickSpellDamageRestoreGuard(stOk, cm, 51.0, false, debugLog)
+        T.AssertTrue(restored2)
+        T.AssertEq(reason2, "vanilla-actor")
+        T.AssertContains(logs[#logs], "Non-mod CurrentSpellActor detected")
+
+        -- 4. Captured vanilla cast multicast hook restores modified spell damage with debugLog
+        SpellScanner.ApplySpellDamageMultiplier(spellObj, 2.0)
+        stOk._PendingModMulticastCount = 0
+        capturedCb(cm)
+        T.AssertContains(logs[#logs], "Vanilla cast detected")
+        SpellScanner.ClearSnapshots()
+    end)
+
+    T.Test("CombatEngine EngageModifierAndRollMacro covers DetectActiveStartingSpell, SpellBelongsToCategory, locked and missing rules", function()
+        Mock.Reset()
+        WithUserdataMocks(function()
+            local state = MakeState()
+            local logs = {}
+            local logFn = function(m) logs[#logs + 1] = m end
+            local staffData = MakeUObj("HeldEquipmentData /Game/ITEM_Staff.ITEM_Staff", { AmmoType = 5 })
+            local fireData = MakeUObj("MagicAmmoData /Game/ITEM_Rune_Fire.ITEM_Rune_Fire", { AmmoVfxElementValue = 2 })
+            local fireAmmo = MakeUObj("Item /Game/FireAmmo.FireAmmo", { Count = 20, BP_GetMagicAmmoData = function() return fireData end })
+            local loadout = MakeUObj("LoadoutComponent /Game/L.L", {
+                GetEquipmentFromSlot = function(_, slot) return slot == 6 and fireAmmo or nil end
+            })
+            local pc = MakeUObj("DominionPlayerController /Game/PC.PC", {
+                GetLoadout = function() return loadout end
+            })
+            local eqComp = MakeUObj("PlayerEquipmentComponent /Game/Eq.Eq", {
+                GetHeldEquipmentDataRight = function() return staffData end
+            })
+            local pawn = MakeUObj("DominionPlayerCharacter /Game/Pawn.Pawn", {
+                Controller = pc,
+                PlayerEquipmentComponent = eqComp,
+            })
+
+            -- 1. CurrentSpellActor.Data is Water while equipped rune is Fire -> SpellBelongsToCategory returns false, clears LastChainedSpell
+            local waterSpell = MakeUObj("DominionSpellData /Game/DA_Spell_Primary_Water_01.DA_Spell_Primary_Water_01", {})
+            local cm = MakeUObj("PlayerCombatMagicComponent /Game/CM.CM", {
+                CurrentSpellActor = MakeUObj("DominionSpellActor /Game/Actor.Actor", { Data = waterSpell }),
+                LastChainedSpell = waterSpell,
+            })
+            state.SpellRegistry["da_spell_primary_water_01"] = { shortName = "DA_Spell_Primary_Water_01", categoryTag = "Water" }
+            state.ParsedMacros = {} -- no matching rule -> hits "No matching rule" log branch
+            CombatEngine.EngageModifierAndRollMacro({}, state, pawn, cm, logFn, logFn)
+            T.AssertNil(cm.LastChainedSpell)
+            T.AssertContains(logs[#logs], "No matching rule")
+
+            -- 2. LastChainedSpell fallback (no CurrentSpellActor) with matching Fire spell + locked macro rule
+            local fireSpell = MakeUObj("DominionSpellData /Game/DA_Spell_Primary_Fire_01.DA_Spell_Primary_Fire_01", {})
+            cm.CurrentSpellActor = nil
+            cm.LastChainedSpell = fireSpell
+            state.SpellRegistry["lockedfire"] = { shortName = "LockedFire", unlockedByDefault = false }
+            state.ParsedMacros = {
+                {
+                    raw = "LockedFire@1",
+                    weight = 1,
+                    stages = {
+                        {
+                            elementLower = "fire",
+                            steps = { { token = "LockedFire" } },
+                        }
+                    }
+                }
+            }
+            CombatEngine.EngageModifierAndRollMacro({ EnforceSpellLevelRequirements = true }, state, pawn, cm, logFn, logFn)
+            T.AssertContains(logs[#logs], "LockedFire@1")
+
+            -- 3. EnforceCastingLockoutGuard refreshes live weapon info when equipInfo.checked is true
+            CombatEngine.EnforceCastingLockoutGuard({}, state, pawn, cm, 100.0, logFn, logFn)
+            T.AssertTrue(state.HasMagicWeaponEquipped)
+            T.AssertEq(state.LastKnownWeaponName, "ITEM_Staff")
+
+            -- Non-magic weapon clears HasMagicWeaponEquipped
+            local swordData = MakeUObj("HeldEquipmentData /Game/ITEM_Sword.ITEM_Sword", { AmmoType = 2 })
+            eqComp.GetHeldEquipmentDataRight = function() return swordData end
+            CombatEngine.EnforceCastingLockoutGuard({}, state, pawn, cm, 101.0, logFn, logFn)
+            T.AssertFalse(state.HasMagicWeaponEquipped)
         end)
     end)
 end)

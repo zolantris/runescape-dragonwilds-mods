@@ -4,16 +4,19 @@ Creates or updates a GitHub Pull Request with AI-generated Description and Risks
 
 .DESCRIPTION
 - Syncs origin/<base> (default: main) and origin/<target> (default: current branch) before running.
-- When running on the current branch, pushes latest commits to origin first.
-- Computes the diff strictly against remote refs (origin/<base>...origin/<target>), never local uncommitted changes.
-- Summarizes the diff via local Ollama (default: qwen3-coder:30b) into a Description and a color-coded Risks table.
+- When running on the current branch, pushes latest commits to origin first (unless --squash is used).
+- Computes the diff strictly against remote refs (origin/<base>...origin/<target>), never local uncommitted changes (or origin/<base>...HEAD when --squash is used).
+- Summarizes the diff via local Ollama (default: qwen2.5-coder:14b) into a Description and a color-coded Risks table.
 - With -u / --update, updates ONLY the Description and Risks sections of the existing PR, preserving all other content.
+- With --squash, generates a Conventional Commit message summarizing the entire PR diff, squashes all branch commits into a single commit, and force-pushes with lease.
 
 .EXAMPLE
 .\scripts\create-pr.ps1
 .\scripts\create-pr.ps1 --base develop --target feature/my-branch
 .\scripts\create-pr.ps1 -u
 .\scripts\create-pr.ps1 --update --model qwen3-coder:30b --dry-run
+.\scripts\create-pr.ps1 --squash --dry-run
+.\scripts\create-pr.ps1 --squash -u
 #>
 
 [CmdletBinding()]
@@ -27,9 +30,10 @@ $ErrorActionPreference = "Stop"
 
 $script:RepoRoot = (Resolve-Path (Join-Path $PSScriptRoot "..")).Path
 $script:DefaultBase = "main"
-$script:DefaultModel = if ($env:PR_AI_MODEL) { $env:PR_AI_MODEL } else { "qwen3-coder:30b" }
-$script:OllamaUrl = if ($env:OLLAMA_HOST) { $env:OLLAMA_HOST.TrimEnd("/") } else { "http://127.0.0.1:11434" }
+$script:DefaultModel = if ($env:PR_AI_MODEL) { $env:PR_AI_MODEL } else { "" }
 $script:MaxDiffChars = 24000
+
+. (Join-Path $PSScriptRoot "ai-ollama-tier.ps1")
 
 function Show-Usage {
     @"
@@ -40,12 +44,13 @@ Usage:
 Options:
   --base <branch>      Base branch to target (default: main)
   --target <branch>    Head branch to summarize (default: current branch)
-  -u, --update         Update existing PR's Description and Risks sections only
-  --model <name>       Local Ollama model (default: qwen3-coder:30b or `$env:PR_AI_MODEL)
+  -u, --update         Update existing PR's Description and Risks (creates PR if none exists)
+  --model <name>       Override local Ollama model (default: VRAM-aware tier via ai-ollama-tier.ps1, or `$env:PR_AI_MODEL)
   --title <text>       Explicit PR title (create mode only)
   --draft              Create PR as a draft (create mode only)
+  --squash             Squash branch commits into one AI-summarized commit and force-push with lease
   --skip-summary       Skip Ollama AI summarization; just push and create PR from template
-  --dry-run            Print generated Description & Risks without creating/updating PR
+  --dry-run            Print generated output (including squash message) without squashing, pushing, or updating PR
   -h, --help           Show this help message
 "@ | Write-Host
 }
@@ -60,6 +65,7 @@ function Parse-PrCliArgs {
         Model       = $script:DefaultModel
         Title       = $null
         Draft       = $false
+        Squash      = $false
         SkipSummary = $false
         DryRun      = $false
         Help        = $false
@@ -83,6 +89,10 @@ function Parse-PrCliArgs {
             }
             '^(--draft|-Draft)$' {
                 $opts.Draft = $true
+                $i++
+            }
+            '^(--squash|-Squash)$' {
+                $opts.Squash = $true
                 $i++
             }
             '^(--skip-summary|-SkipSummary)$' {
@@ -279,48 +289,10 @@ function Update-PrBodySections {
     return $updated.TrimEnd() + "`n"
 }
 
-function Test-OllamaModelAvailable {
-    param([string]$ModelName)
-
-    try {
-        $resp = Invoke-RestMethod -Uri "$($script:OllamaUrl)/api/tags" -Method Get -TimeoutSec 5
-    }
-    catch {
-        throw "Could not reach local Ollama at $($script:OllamaUrl). Start Ollama (e.g. 'ollama serve') and try again. Details: $($_.Exception.Message)"
-    }
-
-    $models = @()
-    if ($resp -and $resp.models) {
-        $models = @($resp.models | ForEach-Object { [string]$_.name })
-    }
-
-    $found = $false
-    foreach ($m in $models) {
-        if ($m -ieq $ModelName -or $m -ieq "${ModelName}:latest") {
-            $found = $true
-            break
-        }
-    }
-
-    if (-not $found) {
-        $availableList = if ($models.Count -gt 0) { $models -join ", " } else { "(none)" }
-        $msg = @"
-Ollama model '$ModelName' is not installed locally.
-
-Recommended: install it with:
-  ollama pull $ModelName
-
-Or specify another installed/newer model via --model <name> (or set `$env:PR_AI_MODEL).
-Installed local models: $availableList
-"@
-        throw $msg.TrimEnd()
-    }
-}
-
 function Invoke-OllamaPrSummary {
     param(
-        [Parameter(Mandatory = $true)]
-        [string]$ModelName,
+        [Parameter(Mandatory = $false)]
+        [string]$ModelName = "",
         [Parameter(Mandatory = $true)]
         [string]$BaseBranch,
         [Parameter(Mandatory = $true)]
@@ -389,37 +361,25 @@ $DiffPatch
         required   = @("description", "risks")
     }
 
-    $body = @{
-        model    = $ModelName
-        stream   = $false
-        format   = $jsonSchema
-        options  = @{
-            temperature = 0.2
-            num_ctx     = 32768
-        }
-        messages = @(
-            @{ role = "system"; content = $systemPrompt }
-            @{ role = "user"; content = $userPrompt }
-        )
-    } | ConvertTo-Json -Depth 10
+    $aiResult = Invoke-AiTieredChat `
+        -SystemPrompt $systemPrompt `
+        -UserPrompt $userPrompt `
+        -JsonSchema $jsonSchema `
+        -Temperature 0.2 `
+        -TimeoutSec 300 `
+        -ModelOverride $ModelName `
+        -Profile 'Analysis' `
+        -LogPrefix 'pr' `
+        -TaskDescription 'Summarizing PR diff'
 
-    Write-Host "Summarizing diff with local Ollama model '$ModelName'..." -ForegroundColor Cyan
-    $resp = Invoke-RestMethod `
-        -Uri "$($script:OllamaUrl)/api/chat" `
-        -Method Post `
-        -ContentType "application/json; charset=utf-8" `
-        -Body ([System.Text.Encoding]::UTF8.GetBytes($body)) `
-        -TimeoutSec 300
-
-    $rawContent = [string]$resp.message.content
-    if ([string]::IsNullOrWhiteSpace($rawContent)) {
-        throw "Ollama returned an empty response."
+    if (-not $aiResult.Success) {
+        throw "Ollama PR summary failed: $($aiResult.Error)"
     }
 
-    # Strip any <think>...</think> blocks (e.g. Qwen3 reasoning tokens) and accidental markdown code fences
-    $cleanJson = ([regex]::Replace($rawContent, '(?is)<think>[\s\S]*?</think>', '')).Trim()
-    if ($cleanJson -match '^```(?:json)?\s*([\s\S]*?)\s*```$') {
-        $cleanJson = $Matches[1].Trim()
+    $cleanJson = $aiResult.Content
+    $rawContent = $aiResult.RawContent
+    if ([string]::IsNullOrWhiteSpace($cleanJson)) {
+        throw "Ollama returned an empty response."
     }
 
     try {
@@ -445,14 +405,144 @@ $DiffPatch
     }
 }
 
+function Format-SquashCommitMessage {
+    param(
+        [Parameter(Mandatory = $true)]
+        [psobject]$Parsed
+    )
+
+    $allowedTypes = @('feat', 'fix', 'refactor', 'chore', 'docs', 'test', 'build', 'ci', 'perf', 'style')
+    $commitType = if ($Parsed.PSObject.Properties['type']) { ([string]$Parsed.type).Trim().ToLowerInvariant() } else { '' }
+    $commitScope = if ($Parsed.PSObject.Properties['scope']) { ([string]$Parsed.scope).Trim().ToLowerInvariant() } else { '' }
+    $isBreaking = if ($Parsed.PSObject.Properties['breaking']) { [bool]$Parsed.breaking } else { $false }
+    $commitSubject = if ($Parsed.PSObject.Properties['subject']) { ([string]$Parsed.subject).Trim().TrimEnd('.') } else { '' }
+    $commitSubject = [regex]::Replace($commitSubject, '^(?:feat|fix|refactor|chore|docs|test|build|ci|perf|style)(?:\([^)]+\))?!?:\s*', '', [System.Text.RegularExpressions.RegexOptions]::IgnoreCase).Trim()
+    $commitBody = if ($Parsed.PSObject.Properties['body']) { ([string]$Parsed.body).Trim() } else { '' }
+
+    if ($allowedTypes -notcontains $commitType) {
+        throw "Invalid squash commit type '$commitType' returned by Ollama."
+    }
+    if ([string]::IsNullOrWhiteSpace($commitSubject) -or $commitSubject.Length -gt 100 -or $commitSubject -match '[\r\n]') {
+        throw "Squash commit subject failed validation: '$commitSubject'."
+    }
+    if (-not [string]::IsNullOrWhiteSpace($commitScope) -and ($commitScope.Length -gt 30 -or $commitScope -notmatch '^[a-z0-9._/-]+$')) {
+        $commitScope = ''
+    }
+
+    $bang = if ($isBreaking) { '!' } else { '' }
+    $header = if (-not [string]::IsNullOrWhiteSpace($commitScope)) {
+        "${commitType}(${commitScope})${bang}: ${commitSubject}"
+    }
+    else {
+        "${commitType}${bang}: ${commitSubject}"
+    }
+
+    if ([string]::IsNullOrWhiteSpace($commitBody)) {
+        return $header
+    }
+
+    $normalizedBody = ($commitBody -replace "`r`n", "`n").Trim()
+    return "$header`n`n$normalizedBody"
+}
+
+function Invoke-OllamaSquashCommitMessage {
+    param(
+        [Parameter(Mandatory = $false)]
+        [string]$ModelName = "",
+        [Parameter(Mandatory = $true)]
+        [string]$BaseBranch,
+        [Parameter(Mandatory = $true)]
+        [string]$TargetBranch,
+        [Parameter(Mandatory = $true)]
+        [string]$CommitLog,
+        [Parameter(Mandatory = $true)]
+        [string]$DiffStat,
+        [Parameter(Mandatory = $true)]
+        [string]$DiffPatch
+    )
+
+    $systemPrompt = @"
+You are a senior software engineer writing a single Conventional Commit squash message that summarizes the final end result of an entire Pull Request across all changed files.
+Analyze the full PR diff and commit history, focusing on the net end result (ignoring intermediate WIP/fixup churn), and return ONLY valid JSON matching the schema.
+
+Rules:
+- type: pick the single best Conventional Commit type: feat, fix, refactor, chore, docs, test, build, ci, perf, style.
+- scope: short lowercase scope if changes are focused on one area (e.g. arcane-wilds, agility-adds-stamina, scripts, hooks), or empty string "" if repo-wide.
+- breaking: true ONLY if the PR introduces a breaking change; otherwise false.
+- subject: concise imperative summary of the overall PR result, <= 72 chars, lowercase start, no trailing period, no type/scope prefix.
+- body: concise '- ' bullet points summarizing the key end-result changes across the files in the PR (or empty string "" if the PR is a single trivial change).
+"@
+
+    $userPrompt = @"
+Base branch: origin/$BaseBranch
+Target branch: $TargetBranch
+
+Original commits being squashed:
+$CommitLog
+
+Full PR diff stat (all files):
+$DiffStat
+
+Full PR diff:
+$DiffPatch
+"@
+
+    $jsonSchema = @{
+        type       = "object"
+        properties = @{
+            type     = @{
+                type = "string"
+                enum = @("feat", "fix", "refactor", "chore", "docs", "test", "build", "ci", "perf", "style")
+            }
+            scope    = @{ type = "string" }
+            breaking = @{ type = "boolean" }
+            subject  = @{ type = "string" }
+            body     = @{ type = "string" }
+        }
+        required   = @("type", "scope", "breaking", "subject", "body")
+    }
+
+    $aiResult = Invoke-AiTieredChat `
+        -SystemPrompt $systemPrompt `
+        -UserPrompt $userPrompt `
+        -JsonSchema $jsonSchema `
+        -Temperature 0.2 `
+        -TimeoutSec 300 `
+        -ModelOverride $ModelName `
+        -Profile 'Commit' `
+        -LogPrefix 'pr-squash' `
+        -TaskDescription 'Generating squash commit message'
+
+    if (-not $aiResult.Success) {
+        throw "Ollama squash commit message generation failed: $($aiResult.Error)"
+    }
+
+    $cleanJson = $aiResult.Content
+    $rawContent = $aiResult.RawContent
+    if ([string]::IsNullOrWhiteSpace($cleanJson)) {
+        throw "Ollama returned an empty response while generating squash commit message."
+    }
+
+    try {
+        $parsed = $cleanJson | ConvertFrom-Json
+    }
+    catch {
+        throw "Failed to parse JSON from Ollama squash commit response: $($_.Exception.Message)`nRaw response:`n$rawContent"
+    }
+
+    return Format-SquashCommitMessage -Parsed $parsed
+}
+
 function Get-FilteredRemoteDiff {
     param(
         [string]$BaseBranch,
         [string]$TargetBranch,
+        [string]$TargetRef = $null,
         [int]$MaxChars = $script:MaxDiffChars
     )
 
-    $range = "origin/$BaseBranch...origin/$TargetBranch"
+    $resolvedTargetRef = if ([string]::IsNullOrWhiteSpace($TargetRef)) { "origin/$TargetBranch" } else { $TargetRef }
+    $range = "origin/$BaseBranch...$resolvedTargetRef"
     $diffArgs = @(
         "diff", $range, "--",
         ".",
@@ -521,9 +611,8 @@ function Invoke-CreatePrMain {
     if ($opts.SkipSummary -and $opts.Update) {
         throw "Cannot combine --skip-summary with -u/--update (update mode only updates AI-generated Description and Risks)."
     }
-
-    if (-not $opts.SkipSummary) {
-        Test-OllamaModelAvailable -ModelName $opts.Model
+    if ($opts.SkipSummary -and $opts.Squash) {
+        throw "Cannot combine --skip-summary with --squash (squash mode requires AI summarization to generate the squash commit message)."
     }
 
     # Resolve current branch and target branch
@@ -540,35 +629,74 @@ function Invoke-CreatePrMain {
         throw "Target branch '$targetBranch' cannot be the same as base branch '$baseBranch'."
     }
 
-    # Push latest commits if running on the current branch
-    if ($isCurrentBranch) {
-        $status = (Invoke-Git -GitArgs @("status", "--porcelain")).Output.Trim()
-        if (-not [string]::IsNullOrWhiteSpace($status)) {
-            Write-Warning "You have uncommitted local changes. The PR summary only inspects pushed commits on origin/$targetBranch."
-        }
-        Write-Host "Pushing current branch '$targetBranch' to origin..." -ForegroundColor Cyan
-        Invoke-Git -GitArgs @("push", "-u", "origin", $targetBranch) | Out-Null
+    if ($opts.Squash -and -not $isCurrentBranch) {
+        throw "--squash can only be used on the current branch ('$currentBranch'). Switch to '$targetBranch' first."
     }
 
-    # Always sync origin/<base> and origin/<target>
-    Write-Host "Syncing origin/$baseBranch and origin/$targetBranch..." -ForegroundColor Cyan
-    Invoke-Git -GitArgs @("fetch", "origin", $baseBranch) | Out-Null
-    Invoke-Git -GitArgs @("fetch", "origin", $targetBranch) | Out-Null
+    $targetRef = "origin/$targetBranch"
+    $mergeBase = $null
 
-    # Gather strictly remote commit log and diff
-    $logRes = Invoke-Git -GitArgs @("log", "origin/$baseBranch..origin/$targetBranch", "--oneline")
+    if ($opts.Squash) {
+        $status = (Invoke-Git -GitArgs @("status", "--porcelain")).Output.Trim()
+        if (-not [string]::IsNullOrWhiteSpace($status)) {
+            if ($opts.DryRun) {
+                Write-Warning "You have uncommitted local changes. In --dry-run mode, the squash summary only inspects committed changes on HEAD."
+            }
+            else {
+                throw "Cannot --squash with uncommitted local changes. Commit or stash your changes first."
+            }
+        }
+
+        Write-Host "Syncing origin/$baseBranch..." -ForegroundColor Cyan
+        Invoke-Git -GitArgs @("fetch", "origin", $baseBranch) | Out-Null
+        # Also fetch origin/<target> if it exists so --force-with-lease has up-to-date remote tracking info
+        Invoke-Git -GitArgs @("fetch", "origin", $targetBranch) -AllowFailure | Out-Null
+
+        $mergeBase = (Invoke-Git -GitArgs @("merge-base", "origin/$baseBranch", "HEAD")).Output.Trim()
+        $targetRef = "HEAD"
+    }
+    else {
+        # Push latest commits if running on the current branch
+        if ($isCurrentBranch) {
+            $status = (Invoke-Git -GitArgs @("status", "--porcelain")).Output.Trim()
+            if (-not [string]::IsNullOrWhiteSpace($status)) {
+                Write-Warning "You have uncommitted local changes. The PR summary only inspects pushed commits on origin/$targetBranch."
+            }
+            Write-Host "Pushing current branch '$targetBranch' to origin..." -ForegroundColor Cyan
+            Invoke-Git -GitArgs @("push", "-u", "origin", $targetBranch) | Out-Null
+        }
+
+        # Always sync origin/<base> and origin/<target>
+        Write-Host "Syncing origin/$baseBranch and origin/$targetBranch..." -ForegroundColor Cyan
+        Invoke-Git -GitArgs @("fetch", "origin", $baseBranch) | Out-Null
+        Invoke-Git -GitArgs @("fetch", "origin", $targetBranch) | Out-Null
+    }
+
+    # Gather commit log and diff
+    $logRes = Invoke-Git -GitArgs @("log", "origin/$baseBranch..$targetRef", "--oneline")
     $commitLines = @($logRes.Lines | Where-Object { -not [string]::IsNullOrWhiteSpace($_) })
     if ($commitLines.Count -eq 0) {
-        throw "No commits found on origin/$targetBranch ahead of origin/$baseBranch."
+        throw "No commits found on $targetRef ahead of origin/$baseBranch."
     }
 
     $summary = $null
     $risksMarkdown = $null
+    $squashCommitMessage = $null
     if (-not $opts.SkipSummary) {
-        $diffStat = (Invoke-Git -GitArgs @("diff", "--stat", "origin/$baseBranch...origin/$targetBranch")).Output.Trim()
-        $diffPatch = Get-FilteredRemoteDiff -BaseBranch $baseBranch -TargetBranch $targetBranch
+        $diffStat = (Invoke-Git -GitArgs @("diff", "--stat", "origin/$baseBranch...$targetRef")).Output.Trim()
+        $diffPatch = Get-FilteredRemoteDiff -BaseBranch $baseBranch -TargetBranch $targetBranch -TargetRef $targetRef
 
-        # Run local Ollama summarization
+        if ($opts.Squash) {
+            $squashCommitMessage = Invoke-OllamaSquashCommitMessage `
+                -ModelName $opts.Model `
+                -BaseBranch $baseBranch `
+                -TargetBranch $targetBranch `
+                -CommitLog ($commitLines -join "`n") `
+                -DiffStat $diffStat `
+                -DiffPatch $diffPatch
+        }
+
+        # Run local Ollama summarization for PR Description & Risks
         $summary = Invoke-OllamaPrSummary `
             -ModelName $opts.Model `
             -BaseBranch $baseBranch `
@@ -583,8 +711,11 @@ function Invoke-CreatePrMain {
     if ($opts.DryRun) {
         Write-Host "`n--- DRY RUN OUTPUT ---" -ForegroundColor Yellow
         Write-Host "Base:   origin/$baseBranch"
-        Write-Host "Target: origin/$targetBranch"
-        Write-Host "Mode:   $(if ($opts.Update) { 'Update' } else { 'Create' })"
+        Write-Host "Target: $targetRef"
+        Write-Host "Mode:   $(if ($opts.Update) { 'Update' } else { 'Create' })$(if ($opts.Squash) { ' + Squash (force-with-lease)' } else { '' })"
+        if ($opts.Squash) {
+            Write-Host "`n## Squash Commit Message ($($commitLines.Count) commit(s) -> 1)`n$squashCommitMessage"
+        }
         if ($opts.SkipSummary) {
             Write-Host "Summary: Skipped (--skip-summary; PR will use .github/pull_request_template.md as-is)"
         }
@@ -596,16 +727,42 @@ function Invoke-CreatePrMain {
         return
     }
 
+    if ($opts.Squash) {
+        $tempCommitFile = [System.IO.Path]::GetTempFileName()
+        try {
+            Write-Utf8NoBom -Path $tempCommitFile -Content ($squashCommitMessage + "`n")
+            Write-Host "Squashing $($commitLines.Count) commit(s) onto merge-base $mergeBase..." -ForegroundColor Cyan
+            Invoke-Git -GitArgs @("reset", "--soft", $mergeBase) | Out-Null
+            Invoke-Git -GitArgs @("commit", "--no-verify", "-F", $tempCommitFile) | Out-Null
+            Write-Host "Force-pushing squashed branch '$targetBranch' with lease..." -ForegroundColor Cyan
+            Invoke-Git -GitArgs @("push", "--force-with-lease", "-u", "origin", $targetBranch) | Out-Null
+            # Refresh commitLines so default PR title reflects the single squashed commit
+            $squashedSubject = ($squashCommitMessage -split "`r?`n")[0].Trim()
+            $commitLines = @("0000000 $squashedSubject")
+        }
+        finally {
+            if (Test-Path -LiteralPath $tempCommitFile) {
+                Remove-Item -LiteralPath $tempCommitFile -Force -ErrorAction SilentlyContinue
+            }
+        }
+    }
+
     $tempBodyFile = [System.IO.Path]::GetTempFileName()
     try {
+        $existingPr = $null
         if ($opts.Update) {
-            Write-Host "Fetching existing PR for branch '$targetBranch'..." -ForegroundColor Cyan
+            Write-Host "Checking for existing PR on branch '$targetBranch'..." -ForegroundColor Cyan
             $prJsonRaw = & gh pr view $targetBranch --json number, body, url 2>&1
-            if ($LASTEXITCODE -ne 0) {
-                throw "No existing PR found for branch '$targetBranch' (run without -u/--update to create one). Details: $($prJsonRaw | Out-String)"
+            if ($LASTEXITCODE -eq 0) {
+                $existingPr = ($prJsonRaw | Out-String) | ConvertFrom-Json
             }
-            $prInfo = ($prJsonRaw | Out-String) | ConvertFrom-Json
-            $existingBody = if ($null -ne $prInfo.body) { [string]$prInfo.body } else { "" }
+            else {
+                Write-Host "No existing PR found for branch '$targetBranch'; creating a new PR instead..." -ForegroundColor Yellow
+            }
+        }
+
+        if ($null -ne $existingPr) {
+            $existingBody = if ($null -ne $existingPr.body) { [string]$existingPr.body } else { "" }
 
             $updatedBody = Update-PrBodySections `
                 -ExistingBody $existingBody `
@@ -613,12 +770,12 @@ function Invoke-CreatePrMain {
                 -RisksMarkdown $risksMarkdown
 
             Write-Utf8NoBom -Path $tempBodyFile -Content $updatedBody
-            Write-Host "Updating PR #$($prInfo.number) ($($prInfo.url))..." -ForegroundColor Cyan
-            & gh pr edit $prInfo.number --body-file $tempBodyFile
+            Write-Host "Updating PR #$($existingPr.number) ($($existingPr.url))..." -ForegroundColor Cyan
+            & gh pr edit $existingPr.number --body-file $tempBodyFile
             if ($LASTEXITCODE -ne 0) {
                 throw "gh pr edit failed with exit code $LASTEXITCODE."
             }
-            Write-Host "Updated PR #$($prInfo.number): $($prInfo.url)" -ForegroundColor Green
+            Write-Host "Updated PR #$($existingPr.number): $($existingPr.url)" -ForegroundColor Green
         }
         else {
             # Load PR template

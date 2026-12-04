@@ -2522,4 +2522,65 @@ T.Test("StaticFindObject/LoadAsset fallbacks for vfx/sfx/chainstrike, empty-forw
     T.AssertEq(#fired, 2, "n2 fires at negative offset before n1 cast finishes")
 end)
 
+T.Test("regression: fixed-timestamp spell cues defer while CurrentSpellActor is active and respect 1.5s safety cap", function()
+    Mock.Reset()
+    local pawn = Mock.MakeUObject("PlayerCharacter /Game/P_WaterCombo")
+    local combatMagic = Mock.MakeUObject("PlayerCombatMagicComponent /Game/CM_WaterCombo")
+    combatMagic.CurrentSpellActor = nil
+
+    local isSpell = function(_, c) return c and c:GetFullName():find("DominionSpellData", 1, true) ~= nil end
+    local spBolt = Mock.MakeUObject("DominionSpellData /Game/DA_Spell_Primary_Water_01.DA_Spell_Primary_Water_01", { IsA = isSpell })
+    local spTsunami = Mock.MakeUObject("DominionSpellData /Game/DA_Spell_Primary_Water_04.DA_Spell_Primary_Water_04", { IsA = isSpell })
+    local spWaterfall = Mock.MakeUObject("DominionSpellData /Game/DA_Spell_Primary_Water_03.DA_Spell_Primary_Water_03", { IsA = isSpell })
+
+    local fired = {}
+    Mock.RegisterPath("/Script/Dominion.Default__DominionRuntimeBlueprintLibrary", Mock.MakeUObject("Default__DominionRuntimeBlueprintLibrary", {
+        TriggerModularAbilityForPlayer = function(_, _, spObj)
+            table.insert(fired, spObj:GetFullName())
+            -- Simulate Dragonwilds setting CurrentSpellActor while the spell is casting
+            combatMagic.CurrentSpellActor = Mock.MakeUObject("DominionSpellActor /Game/SA_" .. tostring(#fired))
+        end,
+    }))
+
+    local def = {
+        jsonCues = {
+            { type = "spell", at = 0,    asset = "DA_Spell_Primary_Water_01", speed = 2 },
+            { type = "spell", at = 0.33, asset = "DA_Spell_Primary_Water_04", speed = 2 },
+            { type = "spell", at = 0.66, asset = "DA_Spell_Primary_Water_03", speed = 2 },
+        },
+    }
+    local tl = TimelineParser.BuildTimeline(def)
+    local state = {
+        SpellRegistry = {
+            da_spell_primary_water_01 = { spellObj = spBolt },
+            da_spell_primary_water_04 = { spellObj = spTsunami },
+            da_spell_primary_water_03 = { spellObj = spWaterfall },
+        },
+    }
+    local entry = { shortName = "WaterTestCombo", customOverrideSpeed = 1.0, timeline = tl, customDef = def }
+
+    local inst = TimelineRunner.StartSpellTimeline({}, state, pawn, combatMagic, entry, 1.0, CustomSpells, safeName, function() end)
+    T.AssertEq(#fired, 1, "Water_01 fires immediately at t=0")
+    T.AssertContains(fired[1], "DA_Spell_Primary_Water_01")
+
+    -- At t=0.35, Water_01 is still casting (CurrentSpellActor is valid): Water_04 must defer, not drop
+    TimelineRunner.Tick(inst.startedAt + 0.35, {}, state, pawn, combatMagic, CustomSpells, safeName, function() end)
+    T.AssertEq(#fired, 1, "Water_04 defers while Water_01 CurrentSpellActor is still active")
+
+    -- Once Water_01 finishes (CurrentSpellActor clears), Water_04 fires immediately on the next tick
+    combatMagic.CurrentSpellActor = nil
+    TimelineRunner.Tick(inst.startedAt + 0.45, {}, state, pawn, combatMagic, CustomSpells, safeName, function() end)
+    T.AssertEq(#fired, 2, "Water_04 fires as soon as Water_01 CurrentSpellActor clears")
+    T.AssertContains(fired[2], "DA_Spell_Primary_Water_04")
+
+    -- At t=0.70, Water_04 is still casting: Water_03 defers
+    TimelineRunner.Tick(inst.startedAt + 0.70, {}, state, pawn, combatMagic, CustomSpells, safeName, function() end)
+    T.AssertEq(#fired, 2, "Water_03 defers while Water_04 CurrentSpellActor is still active")
+
+    -- Even if CurrentSpellActor stayed stuck past fireAt (0.66) + 1.5s = 2.16s, safety cap allows Water_03 to fire
+    TimelineRunner.Tick(inst.startedAt + 2.20, {}, state, pawn, combatMagic, CustomSpells, safeName, function() end)
+    T.AssertEq(#fired, 3, "Water_03 fires once 1.5s safety cap elapses even if CurrentSpellActor remained valid")
+    T.AssertContains(fired[3], "DA_Spell_Primary_Water_03")
+end)
+
 end)
