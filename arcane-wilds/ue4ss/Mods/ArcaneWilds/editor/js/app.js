@@ -4,6 +4,7 @@ import { CatalogStore } from "./catalog_store.js";
 import { CombosTab, cleanRuleForSave, buildCustomSpellFromCombo } from "./combos_tab.js";
 import { SpellsTab, validateSpellTargets } from "./spells_tab.js";
 import { QuickCastTab } from "./quickcast_tab.js";
+import { QuickCastPresetsModal } from "./qc_presets_modal.js";
 import { UtilityTab } from "./utility_tab.js";
 import { ConfigTab, coerceSettingValue } from "./config_tab.js";
 import { ImportModal } from "./io_modal.js";
@@ -44,6 +45,7 @@ const state = {
     bindings: [],
     defaultBindings: [],
   },
+  userQuickCastPresets: [],
   userUtilitySpeeds: {
     globalSpeed: 1.0,
     speeds: {
@@ -747,10 +749,101 @@ document.getElementById("btn-import-spells").addEventListener("click", () => imp
 document.getElementById("btn-export-spells").addEventListener("click", () => exportAndReveal("user_spells"));
 document.getElementById("btn-save-spells").addEventListener("click", () => saveUserSpells());
 
+const QC_PRESETS_STORAGE_KEY = "arcane_wilds_qc_presets_v1";
+
+async function loadUserQuickCastPresets() {
+  if (state.connected) {
+    try {
+      const res = await fetch("/api/user/quickcast-presets", { cache: "no-store" });
+      if (res.ok) {
+        const doc = await res.json();
+        if (Array.isArray(doc.presets)) {
+          state.userQuickCastPresets = doc.presets;
+          return;
+        }
+      }
+    } catch {
+      // Fall through to localStorage
+    }
+  }
+  try {
+    const raw = window.localStorage.getItem(QC_PRESETS_STORAGE_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (Array.isArray(parsed)) state.userQuickCastPresets = parsed;
+    }
+  } catch {
+    // Ignore storage errors
+  }
+}
+
+async function persistUserQuickCastPresets(nextPresets, successMsg) {
+  state.userQuickCastPresets = Array.isArray(nextPresets) ? nextPresets : [];
+  try {
+    window.localStorage.setItem(QC_PRESETS_STORAGE_KEY, JSON.stringify(state.userQuickCastPresets));
+  } catch {
+    // Ignore storage errors
+  }
+  if (state.connected) {
+    try {
+      const payload = {
+        schemaVersion: 1,
+        format: "arcane-wilds.user_quick_cast_presets",
+        presets: state.userQuickCastPresets,
+      };
+      const res = await fetch("/api/user/quickcast-presets", {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload, null, 2),
+      });
+      const data = await res.json();
+      if (!res.ok || !data.ok) throw new Error(data.error || `HTTP ${res.status}`);
+    } catch (err) {
+      toast(`Saved preset locally, but disk write failed: ${err.message}`, "warn");
+      return;
+    }
+  }
+  if (successMsg) toast(successMsg, "success");
+}
+
+const qcPresetsModal = new QuickCastPresetsModal({
+  modalEl: document.getElementById("qc-preset-modal"),
+  titleEl: document.getElementById("qc-preset-modal-title"),
+  bodyEl: document.getElementById("qc-preset-modal-body"),
+  footerEl: document.getElementById("qc-preset-modal-footer"),
+  closeBtn: document.getElementById("qc-preset-modal-close"),
+  getState: () => state.userQuickCast,
+  getUserPresets: () => state.userQuickCastPresets,
+  onSaveUserPresets: (nextPresets, msg) => {
+    persistUserQuickCastPresets(nextPresets, msg);
+  },
+  onApplyPreset: ({ preset, mode, disableAllDefaults }) => {
+    const incoming = structuredClone(preset.bindings || []);
+    if (mode === "replace") {
+      state.userQuickCast.bindings = incoming;
+    } else {
+      state.userQuickCast.bindings = [...(state.userQuickCast.bindings || []), ...incoming];
+    }
+    if (disableAllDefaults) {
+      state.userQuickCast.disableAllDefaults = true;
+    }
+    state.dirtyQuickCast = true;
+    saveWebDraft();
+    updateCountsAndStats();
+    quickCastTab.render();
+    toast(
+      `Applied preset '${preset.name}' (${mode}, ${incoming.length} binding${incoming.length === 1 ? "" : "s"}). Click Save Quick-Cast to persist.`,
+      "success"
+    );
+  },
+});
+
 document.getElementById("btn-add-qc").addEventListener("click", () => quickCastTab.addBinding());
+document.getElementById("btn-qc-presets").addEventListener("click", () => qcPresetsModal.open("load"));
 document.getElementById("btn-reset-qc").addEventListener("click", () => resetUserQuickCast());
 document.getElementById("btn-import-qc").addEventListener("click", () => importModal.open("user_quick_cast"));
 document.getElementById("btn-export-qc").addEventListener("click", () => exportAndReveal("user_quick_cast"));
+setTimeout(() => loadUserQuickCastPresets(), 300);
 const utilityTab = new UtilityTab({
   listEl: document.getElementById("util-list"),
   searchEl: document.getElementById("util-search"),

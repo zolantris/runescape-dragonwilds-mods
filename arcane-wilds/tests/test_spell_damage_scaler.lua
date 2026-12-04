@@ -134,19 +134,21 @@ T.Suite("SpellDamageScaler - Per-Actor Damage Scaling & Multiplayer Isolation", 
         T.AssertNear(triggerMod.DamageAmount, 5.0, 0.01)
     end)
 
-    T.Test("InstallHooks registers NotifyOnNewObject on /Script/Dominion.SpellModule_Damage and ClearState resets queues", function()
+    T.Test("InstallHooks registers NotifyOnNewObject on all 3 USpellModule_Damage classes and ClearState resets queues", function()
         Mock.Reset()
-        local registeredPath = nil
-        local registeredCb = nil
+        local registeredPaths = {}
+        local registeredCbs = {}
         _G.NotifyOnNewObject = function(path, cb)
-            registeredPath = path
-            registeredCb = cb
+            registeredPaths[#registeredPaths + 1] = path
+            registeredCbs[path] = cb
         end
 
         local state = {}
         T.AssertTrue(SpellDamageScaler.InstallHooks(state))
-        T.AssertEq(registeredPath, "/Script/Dominion.SpellModule_Damage")
-        T.AssertNotNil(registeredCb)
+        T.AssertEq(#registeredPaths, 3)
+        T.AssertNotNil(registeredCbs["/Script/Dominion.SpellModule_Damage"])
+        T.AssertNotNil(registeredCbs["/Script/Dominion.SpellModule_DamageByEquipment"])
+        T.AssertNotNil(registeredCbs["/Script/Dominion.SpellModule_WandDamage"])
 
         -- Second call is idempotent
         T.AssertFalse(SpellDamageScaler.InstallHooks(state))
@@ -159,7 +161,7 @@ T.Suite("SpellDamageScaler - Per-Actor Damage Scaling & Multiplayer Isolation", 
 
         local actor = MakeActor(500, pawnA, spellData)
         local dmgMod = MakeDamageModule(30, actor, 6.0)
-        registeredCb(dmgMod)
+        registeredCbs["/Script/Dominion.SpellModule_Damage"](dmgMod)
         T.AssertNear(dmgMod.DamageAmount, 6.0, 0.001)
     end)
 end)

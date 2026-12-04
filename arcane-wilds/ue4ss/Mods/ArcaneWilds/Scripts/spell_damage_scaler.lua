@@ -57,17 +57,23 @@ end
 
 local function GetModuleOuterActor(modObj)
     if not IsValidUObj(modObj) then return nil end
-    local outer = nil
-    pcall(function()
-        if modObj.GetOuter then
-            outer = modObj:GetOuter()
+    local cur = modObj
+    for _ = 1, 4 do
+        local outer = nil
+        pcall(function()
+            if cur.GetOuter then
+                outer = cur:GetOuter()
+            end
+        end)
+        if not IsValidUObj(outer) then return nil end
+        local outerName = SafeName(outer)
+        if outerName:find("Default__", 1, true) or outerName:find("DominionSpellData", 1, true) then
+            return nil
         end
-    end)
-    if not IsValidUObj(outer) then return nil end
-    local outerName = SafeName(outer)
-    if outerName:find("Default__", 1, true) then return nil end
-    if outerName:find("DominionSpellActor", 1, true) then
-        return outer
+        if outerName:find("DominionSpellActor", 1, true) then
+            return outer
+        end
+        cur = outer
     end
     return nil
 end
@@ -292,19 +298,31 @@ function SpellDamageScaler.ProcessPending(state, now, debugLogFn)
     return scaledCount
 end
 
+local DAMAGE_MODULE_CLASS_PATHS = {
+    "/Script/Dominion.SpellModule_Damage",
+    "/Script/Dominion.SpellModule_DamageByEquipment",
+    "/Script/Dominion.SpellModule_WandDamage"
+}
+
 function SpellDamageScaler.InstallHooks(state, debugLogFn)
     if not state or state._SpellDamageScalerHookInstalled then return false end
     if type(NotifyOnNewObject) ~= "function" then return false end
 
-    local ok = pcall(function()
-        NotifyOnNewObject("/Script/Dominion.SpellModule_Damage", function(modObj)
-            SpellDamageScaler.OnNewSpellDamageModule(state, modObj, os.clock(), debugLogFn)
+    local registeredAny = false
+    for _, clsPath in ipairs(DAMAGE_MODULE_CLASS_PATHS) do
+        local ok = pcall(function()
+            NotifyOnNewObject(clsPath, function(modObj)
+                SpellDamageScaler.OnNewSpellDamageModule(state, modObj, os.clock(), debugLogFn)
+            end)
         end)
-    end)
-    if ok then
+        if ok then
+            registeredAny = true
+        end
+    end
+    if registeredAny then
         state._SpellDamageScalerHookInstalled = true
         if debugLogFn then
-            debugLogFn("Installed per-actor USpellModule_Damage scaler hook (zero shared asset mutation)")
+            debugLogFn("Installed per-actor USpellModule_Damage (+DamageByEquipment/+WandDamage) scaler hooks (zero shared asset mutation)")
         end
         return true
     end

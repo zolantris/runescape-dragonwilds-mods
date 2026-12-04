@@ -638,7 +638,7 @@ end
 
 -- Convert a raw spell ID (e.g. "USD_HomeTeleport", "WaterfallTsunami", "DA_Spell_Primary_Fire_03")
 -- into a readable display name for HUD notifications.
-function ProgressionScaling.FormatSpellDisplayName(rawName)
+function ProgressionScaling.FormatTargetDisplayName(rawName)
     local s = Trim(rawName or "")
     if s == "" then return "Spell" end
     s = s:gsub("^[Uu][Ss][Dd]_", "")
@@ -687,7 +687,7 @@ function ProgressionScaling.NotifyQuickCastUnavailable(config, pc, pawn, targetN
     if config and config.NotifyOnLockedSpellCast == false then return false end
 
     local raw = Trim(targetName or "")
-    local displayName = ProgressionScaling.FormatSpellDisplayName(raw)
+    local displayName = ProgressionScaling.FormatTargetDisplayName(raw)
     local now = os.clock()
     local key = "qc_unavailable:" .. (raw ~= "" and raw:lower() or "spell")
     local cooldownSec = math.max(0.25, tonumber(config and config.LockedSpellNotifyCooldownSec) or 1.5)
@@ -1091,7 +1091,35 @@ function ProgressionScaling.ComputeDamageMultiplier(config, pc, pawn, entry, hit
         breakdown.weaponTypeMult = weaponTypeMult
         breakdown.isWand = staffStats.isWand == true
 
-        breakdown.staffMult = tierMult * rawWeaponMult * staffBonus * weaponTypeMult
+        -- Include live weapon-type staff perk/attribute modifier (e.g. vanilla + Perks of Ashenfall)
+        -- in "staff"-only mode, because TriggerModularAbilityForPlayer bypasses PA_MagicAttack_Primary_C
+        -- weapon-type perk scaling while still natively applying Magic skill + elemental attributes.
+        -- (In "full" mode, wantsMagic applies DamageModifierWeaponTypeStaff into attrMult instead.)
+        local staffPerkMult = 1.0
+        if not wantsMagic and staffStats.hasMagicWeapon and not staffStats.isWand then
+            local attrCompStaff = nil
+            pcall(function()
+                if HasUFunc(pawn, "GetPlayerAttributesComponent") then
+                    attrCompStaff = pawn:GetPlayerAttributesComponent()
+                else
+                    attrCompStaff = pawn.AttributesComponent
+                end
+            end)
+            if IsValidUObj(attrCompStaff) then
+                local staffAttrVal = ReadFloatAttributeValue(
+                    pawn,
+                    attrCompStaff,
+                    "/Script/Dominion.DamageModifierWeaponTypeStaff"
+                )
+                if staffAttrVal then
+                    breakdown.staffAttr = staffAttrVal
+                    staffPerkMult = NormalizeAdditiveModifier(staffAttrVal, 1.0)
+                end
+            end
+        end
+        breakdown.staffPerkMult = staffPerkMult
+
+        breakdown.staffMult = tierMult * rawWeaponMult * staffBonus * weaponTypeMult * staffPerkMult
     end
 
     if wantsMagic then
@@ -1161,13 +1189,18 @@ function ProgressionScaling.ComputeDamageMultiplier(config, pc, pawn, entry, hit
             end
 
             if staffStats.hasMagicWeapon and not staffStats.isWand then
-                staffAttr = ReadFloatAttributeValue(
-                    pawn,
-                    attrComp,
-                    "/Script/Dominion.DamageModifierWeaponTypeStaff"
-                )
-                if staffAttr then
-                    attrMult = attrMult * NormalizeAdditiveModifier(staffAttr, 1.0)
+                -- Avoid double-counting DamageModifierWeaponTypeStaff when wantsStaff already folded it into staffMult
+                if breakdown.staffAttr ~= nil then
+                    staffAttr = breakdown.staffAttr
+                else
+                    staffAttr = ReadFloatAttributeValue(
+                        pawn,
+                        attrComp,
+                        "/Script/Dominion.DamageModifierWeaponTypeStaff"
+                    )
+                    if staffAttr then
+                        attrMult = attrMult * NormalizeAdditiveModifier(staffAttr, 1.0)
+                    end
                 end
             end
 
