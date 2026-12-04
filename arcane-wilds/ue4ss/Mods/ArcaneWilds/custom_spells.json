@@ -72,7 +72,7 @@
     "StormOfArmadyl": {
       "enabled": true,
       "displayName": "Storm of Armadyl",
-      "description": "Fires an Air Bolt and erupts a windstorm AoE on impact.",
+      "description": "Fires an Air Bolt and erupts a windstorm AoE on impact. Replicating the Storm of Armadyl effect from Runescape.",
       "requiredMagicLevel": 77,
       "scaleWithStaff": true,
       "damageScaling": "full",
@@ -82,7 +82,7 @@
       "clamp": true,
       "runeCost": {
         "type": "air",
-        "count": 2
+        "count": 10
       },
       "timelineDuration": "auto",
       "stepAdvanceAt": 0.9,
@@ -107,8 +107,8 @@
           "target": "impact",
           "radius": 350,
           "damage": [
-            75,
-            140
+            45,
+            85
           ],
           "class": "Magical",
           "force": 260,
