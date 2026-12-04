@@ -141,6 +141,7 @@
         </div>
         <div class="toolbar-actions">
           <button id="btn-add-qc" class="btn btn-primary">+ Add Binding</button>
+          <button id="btn-qc-presets" class="btn btn-secondary" title="Load built-in or saved hotkey presets (Merge or Replace with preview) or save your current bindings as a preset">Presets</button>
           <button id="btn-reset-qc" class="btn btn-ghost">Reset to Mod Defaults</button>
           <button id="btn-import-qc" class="btn btn-secondary">Import JSON</button>
           <button id="btn-export-qc" class="btn btn-secondary">Export &amp; Reveal</button>
@@ -179,6 +180,18 @@
       </div>
       <div id="io-modal-body" class="modal-body"></div>
       <div id="io-modal-footer" class="modal-footer"></div>
+    </div>
+  </div>
+
+  <!-- QUICK-CAST PRESETS MODAL -->
+  <div id="qc-preset-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="qc-preset-modal-title">
+    <div class="modal-card modal-card-wide">
+      <div class="modal-header">
+        <h3 id="qc-preset-modal-title">Quick-Cast Hotkey Presets</h3>
+        <button id="qc-preset-modal-close" class="btn btn-ghost btn-sm" aria-label="Close">✕</button>
+      </div>
+      <div id="qc-preset-modal-body" class="modal-body"></div>
+      <div id="qc-preset-modal-footer" class="modal-footer"></div>
     </div>
   </div>
 

@@ -206,10 +206,10 @@
         }
       ]
     },
-    "TidalSurgeCombo": {
+    "WaterfallTsunami": {
       "enabled": true,
-      "displayName": "Tidal Surge Combo",
-      "description": "Water combo packaged as a single custom spell: chains Water Bolt -> Water Wave -> Tsunami using spell cues.",
+      "displayName": "Waterfall Tsunami",
+      "description": "Water combo packaged as a single custom spell: runs Waterfall (DA_Spell_Primary_Water_03) + Tsunami (DA_Spell_Primary_Water_04) using spell cues.",
       "baseSpell": null,
       "category": "Water",
       "speed": 1.6,
@@ -219,26 +219,20 @@
         "count": 2
       },
       "timelineDuration": "auto",
-      "stepAdvanceAt": 1.35,
+      "stepAdvanceAt": 0.95,
       "cancelOnRelease": false,
       "overlapPolicy": "replace",
       "cues": [
         {
           "type": "spell",
-          "id": "water_1",
+          "id": "waterfall",
           "at": "@0.00",
-          "asset": "DA_Spell_Primary_Water_01"
-        },
-        {
-          "type": "spell",
-          "id": "water_2",
-          "at": "@0.45",
           "asset": "DA_Spell_Primary_Water_03"
         },
         {
           "type": "spell",
-          "id": "water_3",
-          "at": "@0.95",
+          "id": "tsunami",
+          "at": "@0.45",
           "asset": "DA_Spell_Primary_Water_04"
         }
       ]

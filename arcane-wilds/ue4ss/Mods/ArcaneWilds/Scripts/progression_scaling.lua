@@ -593,30 +593,7 @@ local function GetNotificationsSubsystem()
     return nil
 end
 
--- Display an in-game notification when a player attempts to cast a spell above their Magic level.
--- Cooldown-throttled per spell so rapid key presses never flood the HUD.
-function ProgressionScaling.NotifySpellLocked(config, pc, pawn, lockInfo, logFn, forceNotify)
-    if not lockInfo then return false end
-    if config and config.NotifyOnLockedSpellCast == false then return false end
-
-    local now = os.clock()
-    local key = tostring(lockInfo.spellName or lockInfo.displayName or "spell"):lower()
-    local cooldownSec = math.max(0.25, tonumber(config and config.LockedSpellNotifyCooldownSec) or 1.5)
-    if not forceNotify and LastLockedNotifyAt[key] and (now - LastLockedNotifyAt[key]) < cooldownSec then
-        return false
-    end
-    LastLockedNotifyAt[key] = now
-
-    local msg = lockInfo.reason or string.format("%s requires %s Level %d (Current: %d)",
-        tostring(lockInfo.displayName or "Spell"),
-        tostring(lockInfo.requiredSkill or "Magic"),
-        tonumber(lockInfo.requiredLevel) or 1,
-        tonumber(lockInfo.currentLevel) or 0)
-
-    if logFn then
-        logFn("LOCKED SPELL: " .. msg)
-    end
-
+local function DispatchHudNotification(config, pc, pawn, msg)
     local ctrl = ResolvePlayerController(pc, pawn)
     local notifSub = GetNotificationsSubsystem()
     local ftextVal = MakeFTextSafe(msg)
@@ -657,6 +634,74 @@ function ProgressionScaling.NotifySpellLocked(config, pc, pawn, lockInfo, logFn,
     end
 
     return dispatched
+end
+
+-- Convert a raw spell ID (e.g. "USD_HomeTeleport", "WaterfallTsunami", "DA_Spell_Primary_Fire_03")
+-- into a readable display name for HUD notifications.
+function ProgressionScaling.FormatSpellDisplayName(rawName)
+    local s = Trim(rawName or "")
+    if s == "" then return "Spell" end
+    s = s:gsub("^[Uu][Ss][Dd]_", "")
+    s = s:gsub("^[Dd][Aa]_[Ss]pell_[Pp]rimary_", "")
+    s = s:gsub("^[Dd][Aa]_[Ss]pell_[Ss]econdary_", "")
+    s = s:gsub("^[Dd][Aa]_[Ss]pell_", "")
+    s = s:gsub("^[Dd][Aa]_", "")
+    s = s:gsub("_+", " ")
+    s = s:gsub("(%l)(%u)", "%1 %2")
+    s = s:gsub("%s+", " ")
+    s = Trim(s)
+    if s == "" then return "Spell" end
+    return s
+end
+
+-- Display an in-game notification when a player attempts to cast a spell above their Magic level.
+-- Cooldown-throttled per spell so rapid key presses never flood the HUD.
+function ProgressionScaling.NotifySpellLocked(config, pc, pawn, lockInfo, logFn, forceNotify)
+    if not lockInfo then return false end
+    if config and config.NotifyOnLockedSpellCast == false then return false end
+
+    local now = os.clock()
+    local key = tostring(lockInfo.spellName or lockInfo.displayName or "spell"):lower()
+    local cooldownSec = math.max(0.25, tonumber(config and config.LockedSpellNotifyCooldownSec) or 1.5)
+    if not forceNotify and LastLockedNotifyAt[key] and (now - LastLockedNotifyAt[key]) < cooldownSec then
+        return false
+    end
+    LastLockedNotifyAt[key] = now
+
+    local msg = lockInfo.reason or string.format("%s requires %s Level %d (Current: %d)",
+        tostring(lockInfo.displayName or "Spell"),
+        tostring(lockInfo.requiredSkill or "Magic"),
+        tonumber(lockInfo.requiredLevel) or 1,
+        tonumber(lockInfo.currentLevel) or 0)
+
+    if logFn then
+        logFn("LOCKED SPELL: " .. msg)
+    end
+
+    return DispatchHudNotification(config, pc, pawn, msg)
+end
+
+-- Display an in-game notification when a Quick-Cast hotkey target is not found in loaded/custom spells
+-- (e.g. a utility spell that is not equipped on the spell wheel or not yet unlocked at current level).
+function ProgressionScaling.NotifyQuickCastUnavailable(config, pc, pawn, targetName, logFn, forceNotify)
+    if config and config.NotifyOnLockedSpellCast == false then return false end
+
+    local raw = Trim(targetName or "")
+    local displayName = ProgressionScaling.FormatSpellDisplayName(raw)
+    local now = os.clock()
+    local key = "qc_unavailable:" .. (raw ~= "" and raw:lower() or "spell")
+    local cooldownSec = math.max(0.25, tonumber(config and config.LockedSpellNotifyCooldownSec) or 1.5)
+    if not forceNotify and LastLockedNotifyAt[key] and (now - LastLockedNotifyAt[key]) < cooldownSec then
+        return false
+    end
+    LastLockedNotifyAt[key] = now
+
+    local msg = string.format("%s is not on the spell wheel or unavailable at current level", displayName)
+    if logFn then
+        logFn("QUICK-CAST UNAVAILABLE: " .. msg)
+    end
+
+    return DispatchHudNotification(config, pc, pawn, msg), msg
 end
 
 -- ============================================================================

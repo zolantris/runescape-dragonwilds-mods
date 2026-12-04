@@ -781,6 +781,24 @@ try {
                 }
             }
 
+            if ($path -eq "/api/user/quickcast-presets") {
+                $uQcPresetsPath = Join-Path $UserDir "user_quick_cast_presets.json"
+                if ($method -eq "GET") {
+                    if (Test-Path -LiteralPath $uQcPresetsPath -PathType Leaf) {
+                        Write-JsonResponse $res 200 (Get-Content -LiteralPath $uQcPresetsPath -Raw -Encoding UTF8)
+                    } else {
+                        Write-JsonResponse $res 200 '{"schemaVersion":1,"format":"arcane-wilds.user_quick_cast_presets","presets":[]}'
+                    }
+                    continue
+                } elseif ($method -eq "PUT" -or $method -eq "POST") {
+                    $body = Read-RequestBody $req
+                    Save-JsonAtomically -TargetPath $uQcPresetsPath -JsonText $body
+                    $resp = [ordered]@{ ok = $true; path = $uQcPresetsPath; savedAt = [DateTime]::UtcNow.ToString("o") } | ConvertTo-Json
+                    Write-JsonResponse $res 200 $resp
+                    continue
+                }
+            }
+
             if ($path -eq "/api/user/utility-speeds") {
                 $uUtilPath = Join-Path $UserDir "user_utility_speeds.json"
                 if ($method -eq "GET") {

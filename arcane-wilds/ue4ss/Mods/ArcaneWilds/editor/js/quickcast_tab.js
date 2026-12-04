@@ -61,23 +61,24 @@ const QUICK_KEY_GROUPS = [
   },
 ];
 
-function normalizeMod(m) {
+export function normalizeMod(m) {
   const up = String(m || "NONE").trim().toUpperCase();
   if (!up || up === "OFF" || up === "FALSE") return "NONE";
   if (up === "RMB" || up === "MODIFIER" || up === "MOD") return "BLOCK";
+  if (up === "SPECIAL" || up === "SPECIALACTION" || up === "SPECIAL_ACTION") return "SECONDARY";
   return up;
 }
 
-function isGamepadKey(k) {
+export function isGamepadKey(k) {
   const up = String(k || "").trim().toUpperCase();
   return up.startsWith("GP_") || up.startsWith("GAMEPAD_");
 }
 
-function getDefaultId(b, idx) {
+export function getDefaultId(b, idx) {
   return String((b && b.id) || `default.${idx + 1}`);
 }
 
-function parseKeysArray(keys) {
+export function parseKeysArray(keys) {
   if (Array.isArray(keys)) {
     return keys.map((k) => String(k || "").trim()).filter(Boolean);
   }
@@ -521,6 +522,48 @@ export class QuickCastTab {
 
         targetWrap.append(targetCombo, upgradesWrap, conflictBadge);
 
+        const actionsCol = document.createElement("div");
+        actionsCol.className = "qc-row-actions";
+
+        const upBtn = document.createElement("button");
+        upBtn.type = "button";
+        upBtn.className = "btn btn-ghost btn-sm";
+        upBtn.textContent = "↑";
+        upBtn.title = "Move binding up";
+        upBtn.disabled = idx === 0;
+        upBtn.addEventListener("click", () => {
+          if (idx === 0) return;
+          [qc.bindings[idx - 1], qc.bindings[idx]] = [qc.bindings[idx], qc.bindings[idx - 1]];
+          this.onDirty();
+          this.render();
+        });
+
+        const downBtn = document.createElement("button");
+        downBtn.type = "button";
+        downBtn.className = "btn btn-ghost btn-sm";
+        downBtn.textContent = "↓";
+        downBtn.title = "Move binding down";
+        downBtn.disabled = idx >= qc.bindings.length - 1;
+        downBtn.addEventListener("click", () => {
+          if (idx >= qc.bindings.length - 1) return;
+          [qc.bindings[idx + 1], qc.bindings[idx]] = [qc.bindings[idx], qc.bindings[idx + 1]];
+          this.onDirty();
+          this.render();
+        });
+
+        const dupBtn = document.createElement("button");
+        dupBtn.type = "button";
+        dupBtn.className = "btn btn-ghost btn-sm";
+        dupBtn.textContent = "Duplicate";
+        dupBtn.title = "Duplicate this binding right below so you can tweak keys or target";
+        dupBtn.addEventListener("click", () => {
+          const copy = structuredClone(b);
+          delete copy.id;
+          qc.bindings.splice(idx + 1, 0, copy);
+          this.onDirty();
+          this.render();
+        });
+
         const delBtn = document.createElement("button");
         delBtn.type = "button";
         delBtn.className = "btn btn-danger btn-sm";
@@ -531,7 +574,9 @@ export class QuickCastTab {
           this.render();
         });
 
-        row.append(chk, modSel, ctrlModSel, keysWrap, targetWrap, delBtn);
+        actionsCol.append(upBtn, downBtn, dupBtn, delBtn);
+
+        row.append(chk, modSel, ctrlModSel, keysWrap, targetWrap, actionsCol);
         this._rowElements.set(rowKey, { row, badge: conflictBadge });
         this.containerEl.appendChild(row);
       });

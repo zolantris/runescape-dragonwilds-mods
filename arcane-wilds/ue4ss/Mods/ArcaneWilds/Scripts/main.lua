@@ -512,6 +512,12 @@ local function PollQuickCastHotkeys(now, pc, pawn, combatMagic)
                                     State._LastQuickCastTime = now
                                     ProgressionScaling.NotifySpellLocked(Config, pc, pawn, lockInfo, Log)
                                     firedAny = true
+                                elseif not ent1 then
+                                    State._LastQuickCastTime = now
+                                    Log(string.format("QuickCast #%d [%s%s]: combo '%s' first spell not found in loaded/custom spells",
+                                        idx, prefix, tostring(triggeredKey), targetStr))
+                                    ProgressionScaling.NotifyQuickCastUnavailable(Config, pc, pawn, targetStr, Log)
+                                    firedAny = true
                                 else
                                     State._LastQuickCastTime = now
                                     State.ActiveMacro = parsed[1]
@@ -525,21 +531,22 @@ local function PollQuickCastHotkeys(now, pc, pawn, combatMagic)
                                         tostring(triggeredKey), targetStr))
                                     CombatEngine.ApplyStageSpeedAndPriming(Config, State, combatMagic, st1, 1, pawn,
                                         DebugLog)
-                                    if ent1 then
-                                        State.LastAutoAttackTime = now
-                                        State.LastTriggeredSpellTime = now
-                                        State.StepInFlight = true
-                                        State.InFlightSpellObj = ent1.spellObj
-                                        State.InFlightStartedTime = now
-                                        CombatEngine.TriggerSpellEntryForPlayer(Config, State, pawn, ent1, DebugLog,
-                                            combatMagic, true)
-                                    end
+                                    State.LastAutoAttackTime = now
+                                    State.LastTriggeredSpellTime = now
+                                    State.StepInFlight = true
+                                    State.InFlightSpellObj = ent1.spellObj
+                                    State.InFlightStartedTime = now
+                                    CombatEngine.TriggerSpellEntryForPlayer(Config, State, pawn, ent1, DebugLog,
+                                        combatMagic, true)
                                     firedAny = true
                                 end
                             end
                         else
+                            State._LastQuickCastTime = now
                             Log(string.format("QuickCast #%d [%s%s]: combo '%s' failed to parse", idx, prefix,
                                 tostring(triggeredKey), targetStr))
+                            ProgressionScaling.NotifyQuickCastUnavailable(Config, pc, pawn, targetStr, Log)
+                            firedAny = true
                         end
                     else
                         local entry = ResolveQuickCastEntry(targetStr)
@@ -575,8 +582,11 @@ local function PollQuickCastHotkeys(now, pc, pawn, combatMagic)
                                 end
                             end
                         else
+                            State._LastQuickCastTime = now
                             Log(string.format("QuickCast #%d [%s%s]: spell '%s' not found in loaded/custom spells", idx,
                                 prefix, tostring(triggeredKey), targetStr))
+                            ProgressionScaling.NotifyQuickCastUnavailable(Config, pc, pawn, targetStr, Log)
+                            firedAny = true
                         end
                     end
                 end

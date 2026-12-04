@@ -3,20 +3,14 @@
   "schemaVersion": 1,
   "bindings": [
     {
-      "id": "default.flames_of_zamorak",
+      "id": "default.waterfall_tsunami",
       "enabled": true,
       "modifier": "BLOCK",
       "keys": [
         "1",
         "GP_X"
       ],
-      "target": "FireBlast",
-      "upgrades": [
-        {
-          "target": "FlamesOfZamorak",
-          "requiredMagicLevel": 20
-        }
-      ]
+      "target": "WaterfallTsunami"
     },
     {
       "id": "default.storm_of_armadyl",
@@ -133,6 +127,77 @@
         "GP_A"
       ],
       "target": "ElementalCataclysm"
+    },
+    {
+      "id": "default.run_vengeance",
+      "enabled": true,
+      "modifier": "RUN",
+      "keys": [
+        "5",
+        "GP_DOWN"
+      ],
+      "target": "USD_Vengeance"
+    },
+    {
+      "id": "default.shift_enchant_weapon_fire",
+      "enabled": true,
+      "modifier": "SHIFT",
+      "keys": [
+        "1",
+        "GP_X"
+      ],
+      "target": "USD_EnchantWeapon_Fire"
+    },
+    {
+      "id": "default.r3_home_teleport",
+      "enabled": true,
+      "modifier": "NONE",
+      "controllerModifier": "GP_R3",
+      "keys": [
+        "GP_Y"
+      ],
+      "target": "USD_HomeTeleport"
+    },
+    {
+      "id": "default.ctrl_magical_mending",
+      "enabled": true,
+      "modifier": "CTRL",
+      "controllerModifier": "GP_R3",
+      "keys": [
+        "1",
+        "GP_X"
+      ],
+      "target": "USD_MagicalMending"
+    },
+    {
+      "id": "default.run_rocksplosion",
+      "enabled": true,
+      "modifier": "RUN",
+      "keys": [
+        "4",
+        "GP_A"
+      ],
+      "target": "USD_Rocksplosion"
+    },
+    {
+      "id": "default.run_axtral_projection",
+      "enabled": true,
+      "modifier": "RUN",
+      "keys": [
+        "1",
+        "GP_X"
+      ],
+      "target": "USD_AxtralProjection"
+    },
+    {
+      "id": "default.run_splinter",
+      "enabled": true,
+      "modifier": "RUN",
+      "keys": [
+        "2",
+        "GP_Y"
+      ],
+      "target": "USD_Splinter"
     }
   ]
 }
