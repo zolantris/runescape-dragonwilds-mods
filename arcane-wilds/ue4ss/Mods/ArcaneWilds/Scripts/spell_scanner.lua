@@ -8,11 +8,15 @@ local ERELATIVE_SPACE_CASTER_FORWARD = 0
 local ERELATIVE_SPACE_TRACED_CAMERA_FORWARD = 2
 
 local _MovementSnapshots = {}
+local _DamageSnapshots = {}
+local _ModifiedDamageModules = {}
 local _AimSnapshots = {}
 local _LastAimPatchState = {}
 
 function SpellScanner.ClearSnapshots()
     _MovementSnapshots = {}
+    _DamageSnapshots = {}
+    _ModifiedDamageModules = {}
     _AimSnapshots = {}
     _LastAimPatchState = {}
 end
@@ -360,8 +364,12 @@ local function ExtractCostItemsFromModule(modObj, costList)
     for _, prop in ipairs(arrayProps) do
         pcall(function()
             local arr = modObj[prop]
-            if arr and type(arr) == "userdata" then
-                arr:ForEach(function(_, elemWrapper)
+            if arr and (type(arr) == "userdata" or type(arr) == "table") then
+                local okValid, isValid = pcall(function() return arr:IsValid() end)
+                local validArr = (not okValid) or (isValid ~= false)
+                local okFn, forEachFn = pcall(function() return arr.ForEach end)
+                if validArr and okFn and type(forEachFn) == "function" then
+                    arr:ForEach(function(_, elemWrapper)
                     local elem = nil
                     pcall(function() elem = elemWrapper:get() end)
                     if elem then
@@ -378,6 +386,7 @@ local function ExtractCostItemsFromModule(modObj, costList)
                         end
                     end
                 end)
+                end
             end
         end)
     end
@@ -463,6 +472,108 @@ local function PatchSpellModules(spellObj, cfg, chainEntry, idx, lowerName)
     end)
 
     return foundMontage, foundMontageName, costItems, hasSpecialChargeCost
+end
+
+-- Snapshot each USpellModule_Damage's original DamageAmount once and apply `mult`
+-- relative to the original baseline so repeated casts never compound.
+-- Returns count of patched damage modules and a list of { module, orig, scaled } entries.
+function SpellScanner.ApplySpellDamageMultiplier(spellObj, mult, debugLogFn, breakdown)
+    if not spellObj then return 0, {} end
+    local okV, valid = pcall(function() return spellObj:IsValid() end)
+    if not okV or not valid then return 0, {} end
+
+    local m = tonumber(mult) or 1.0
+    if m ~= m or m <= 0 then m = 1.0 end
+
+    local spellName = SpellScanner.ExtractShortObjectName(SpellScanner.SafeGetName(spellObj))
+    local patched = 0
+    local results = {}
+
+    pcall(function()
+        local mods = spellObj.Modules
+        if not (mods and mods.Modules) then return end
+        mods.Modules:ForEach(function(_, elemWrapper)
+            local modObj = nil
+            pcall(function() modObj = elemWrapper:get().Module end)
+            if not (modObj and modObj:IsValid()) then return end
+            local modFull = SpellScanner.SafeGetName(modObj)
+            local isDmgMod = modFull:find("SpellModule_Damage", 1, true) ~= nil
+                and modFull:find("SpellModule_DamageTrigger", 1, true) == nil
+            if not isDmgMod then return end
+
+            local okRead, curAmt = pcall(function() return modObj.DamageAmount end)
+            if not okRead or type(curAmt) ~= "number" then return end
+
+            local key = "dmg:" .. modFull
+            local origAmt = _DamageSnapshots[key]
+            if origAmt == nil then
+                origAmt = curAmt
+                _DamageSnapshots[key] = origAmt
+            end
+
+            local targetAmt = origAmt * m
+            local okWrite = pcall(function() modObj.DamageAmount = targetAmt end)
+            if okWrite then
+                if math.abs(m - 1.0) > 1e-4 then
+                    _ModifiedDamageModules[key] = modObj
+                else
+                    _ModifiedDamageModules[key] = nil
+                end
+                patched = patched + 1
+                local modShort = SpellScanner.ExtractShortObjectName(modFull)
+                results[#results + 1] = {
+                    module = modShort,
+                    orig = origAmt,
+                    scaled = targetAmt,
+                    mult = m
+                }
+                if debugLogFn then
+                    local brkStr = ""
+                    if type(breakdown) == "table" then
+                        brkStr = string.format(
+                            " | staff=%.2fx skill=%.2fx attr=%.2fx (mode=%s, magic=%s, allCombat=%s, staffAttr=%s, elem=%s)",
+                            tonumber(breakdown.staffMult) or 1.0,
+                            tonumber(breakdown.skillMult) or 1.0,
+                            tonumber(breakdown.attrMult) or 1.0,
+                            tostring(breakdown.mode or "?"),
+                            tostring(breakdown.magicAttr),
+                            tostring(breakdown.allCombatAttr),
+                            tostring(breakdown.staffAttr),
+                            tostring(breakdown.elemAttr)
+                        )
+                    end
+                    debugLogFn(string.format(
+                        "SpellDamage [%s] %s: orig=%.2f -> scaled=%.2f (mult=%.2fx)%s",
+                        tostring(spellName), tostring(modShort), origAmt, targetAmt, m, brkStr
+                    ))
+                end
+            end
+        end)
+    end)
+
+    return patched, results
+end
+
+-- Restore all scaled USpellModule_Damage assets back to their snapshotted original DamageAmount
+-- so vanilla basic attacks never double-multiply on top of ArcaneWilds's scaling.
+function SpellScanner.RestoreAllSpellDamage()
+    local restored = 0
+    for key, modObj in pairs(_ModifiedDamageModules) do
+        local origAmt = _DamageSnapshots[key]
+        if origAmt ~= nil and modObj then
+            local okV, valid = pcall(function() return modObj:IsValid() end)
+            if okV and valid then
+                local okW = pcall(function() modObj.DamageAmount = origAmt end)
+                if okW then restored = restored + 1 end
+            end
+        end
+        _ModifiedDamageModules[key] = nil
+    end
+    return restored
+end
+
+function SpellScanner.HasModifiedSpellDamage()
+    return next(_ModifiedDamageModules) ~= nil
 end
 
 local function CollectAirReferenceAimConfig(chain)

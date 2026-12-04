@@ -54,6 +54,7 @@ function ConfigManager.BuildUserPaths(userDir)
         USER_COMBOS_PATH     = norm .. "user_combos.json",
         USER_QUICK_CAST_PATH = norm .. "user_quick_cast.json",
         USER_UTILITY_SPEEDS_PATH = norm .. "user_utility_speeds.json",
+        USER_CONFIG_PATH     = norm .. "user_config.txt",
     }
 end
 
@@ -149,7 +150,7 @@ local DEFAULT_QUICK_CAST_JSON_CONTENT = table.concat({
     '  "$schema": "./schemas/user_quick_cast.schema.json",',
     '  "schemaVersion": 1,',
     '  "bindings": [',
-    '    { "id": "default.flames_of_zamorak", "enabled": true, "modifier": "BLOCK", "keys": ["1", "GP_X"], "target": "FireBlast", "upgrades": [{ "target": "FlamesOfZamorak", "requiredMagicLevel": 20 }] },',
+    '    { "id": "default.waterfall_tsunami", "enabled": true, "modifier": "BLOCK", "keys": ["1", "GP_X"], "target": "WaterfallTsunami" },',
     '    { "id": "default.storm_of_armadyl", "enabled": true, "modifier": "BLOCK", "keys": ["2", "GP_Y"], "target": "AirBlast", "upgrades": [{ "target": "StormOfArmadyl", "requiredMagicLevel": 77 }] },',
     '    { "id": "default.surge_directional", "enabled": true, "modifier": "BLOCK", "keys": ["3", "GP_B"], "target": "SurgeDirectional" },',
     '    { "id": "default.windstep", "enabled": true, "modifier": "BLOCK", "keys": ["4", "GP_A"], "target": "USD_Windstep" },',
@@ -157,9 +158,17 @@ local DEFAULT_QUICK_CAST_JSON_CONTENT = table.concat({
     '    { "id": "default.axtral_projection", "enabled": true, "modifier": "BLOCK", "keys": ["6", "GP_RIGHT"], "target": "USD_AxtralProjection" },',
     '    { "id": "default.splinter", "enabled": true, "modifier": "BLOCK", "keys": ["7", "GP_DOWN"], "target": "USD_Splinter" },',
     '    { "id": "default.rocksplosion", "enabled": true, "modifier": "BLOCK", "keys": ["8", "GP_LEFT"], "target": "USD_Rocksplosion" },',
-    '    { "id": "default.special_fire_blast", "enabled": true, "modifier": "SPECIAL", "keys": ["1", "GP_X"], "target": "FireBlast" },',
-    '    { "id": "default.special_elemental_cataclysm", "enabled": true, "modifier": "SPECIAL", "keys": ["2", "GP_Y"], "target": "ElementalCataclysm" },',
-    '    { "id": "default.special_saradomin_strike", "enabled": true, "modifier": "SPECIAL", "keys": ["3", "GP_B"], "target": "SaradominStrike" }',
+    '    { "id": "default.fireexplosion", "enabled": true, "modifier": "SECONDARY", "keys": ["1", "GP_X"], "target": "explosion" },',
+    '    { "id": "default.secondary_air_hold_knockdown", "enabled": true, "modifier": "SECONDARY", "keys": ["2", "GP_Y"], "target": "DA_Spell_Secondary_Air_HOLD" },',
+    '    { "id": "default.special_saradomin_strike", "enabled": true, "modifier": "SECONDARY", "keys": ["3", "GP_B"], "target": "SaradominStrike" },',
+    '    { "id": "default.special_elemental_cataclysm", "enabled": true, "modifier": "SECONDARY", "keys": ["4", "GP_A"], "target": "ElementalCataclysm" },',
+    '    { "id": "default.run_vengeance", "enabled": true, "modifier": "RUN", "keys": ["5", "GP_DOWN"], "target": "USD_Vengeance" },',
+    '    { "id": "default.shift_enchant_weapon_fire", "enabled": true, "modifier": "SHIFT", "keys": ["1", "GP_X"], "target": "USD_EnchantWeapon_Fire" },',
+    '    { "id": "default.r3_home_teleport", "enabled": true, "modifier": "NONE", "controllerModifier": "GP_R3", "keys": ["GP_Y"], "target": "USD_HomeTeleport" },',
+    '    { "id": "default.ctrl_magical_mending", "enabled": true, "modifier": "CTRL", "controllerModifier": "GP_R3", "keys": ["1", "GP_X"], "target": "USD_MagicalMending" },',
+    '    { "id": "default.run_rocksplosion", "enabled": true, "modifier": "RUN", "keys": ["4", "GP_A"], "target": "USD_Rocksplosion" },',
+    '    { "id": "default.run_axtral_projection", "enabled": true, "modifier": "RUN", "keys": ["1", "GP_X"], "target": "USD_AxtralProjection" },',
+    '    { "id": "default.run_splinter", "enabled": true, "modifier": "RUN", "keys": ["2", "GP_Y"], "target": "USD_Splinter" }',
     '  ]',
     '}'
 }, "\n") .. "\n"
@@ -167,7 +176,7 @@ local DEFAULT_QUICK_CAST_JSON_CONTENT = table.concat({
 local DEFAULT_QUICK_CAST_CONTENT = table.concat({
     "# ArcaneWilds Quick-Cast Hotkeys (Hot-Reloaded Automatically on Save!)",
     "# Syntax: [Modifier +] Key1, Key2 = SpellName (or Category@spell:speed -> ...)",
-    "# Modifiers: Block (RMB / LT / RB), Run (Shift / L3), Special (MMB / RB / RT), Shift, Alt, Ctrl, None",
+    "# Modifiers: Block (RMB / LT / RB), Run (Shift / L3), Secondary (MMB / RB / RT), Shift, Alt, Ctrl, None",
     "# Controller Aliases: GP_X, GP_Y, GP_B, GP_A, GP_LB, GP_RB, GP_LT, GP_RT, GP_L3, GP_R3, GP_UP/DOWN/LEFT/RIGHT",
     "Block + 1, GP_X = FireBlast",
     "Block + 2, GP_Y = AirBlast",
@@ -192,7 +201,7 @@ local ORDERED_CONFIG_KEYS = {
     "AutoTargetMaxDistance", "AutoTargetConeDeg", "RequireLockOnForChainSpells",
     "EnableStaffDamageScaling", "StaffBaselineTier", "StaffTierStep", "StaffMasterworkBonus", "NoStaffDamageMultiplier", "WandDamageMultiplier",
     "EnforceSpellLevelRequirements", "DefaultCustomSpellRequiredMagicLevel", "NotifyOnLockedSpellCast", "LockedSpellNotifyStyle", "LockedSpellNotifyCooldownSec",
-    "EnableMultiJump", "AirJumpMaxCount", "EnableAirSurge", "AirSurgeKey", "AirSurgeSpeed", "AirSurgeDuration", "AirSurgeCooldown", "AirSurgeUpwardBoost",
+    "EnableMultiJump", "AirJumpScaleWithAgility", "AirJumpBaseCount", "AirJumpAgilityLevelsPerJump", "AirJumpMaxCount", "EnableAirSurge", "AirSurgeSpell", "AirSurgeAirOnly", "AirSurgeScaleWithAgility", "AirSurgeBaseCharges", "AirSurgeAgilityLevelsPerCharge", "AirSurgeMaxCharges", "EnableHoldAirSurge", "AirSurgeHoldSpell", "AirSurgeKey", "AirSurgeCooldown",
     "MaxMoveSpeed", "ActiveComboRulesCount", "DetectedSpellsSummary"
 }
 
@@ -268,33 +277,52 @@ function ConfigManager.CreateDefaultConfig()
         StaffTierStep = 0.30,
         StaffMasterworkBonus = 0.15,
         NoStaffDamageMultiplier = 0.50,
-        WandDamageMultiplier = 0.75,
+        WandDamageMultiplier = 1.0,
         EnforceSpellLevelRequirements = true,
         DefaultCustomSpellRequiredMagicLevel = 0,
         NotifyOnLockedSpellCast = true,
         LockedSpellNotifyStyle = "auto",
         LockedSpellNotifyCooldownSec = 1.5,
         EnableMultiJump = true,
+        AirJumpScaleWithAgility = true,
+        AirJumpBaseCount = 2,
+        AirJumpAgilityLevelsPerJump = 20,
         AirJumpMaxCount = 5,
         EnableAirSurge = true,
-        AirSurgeKey = "B",
-        AirSurgeSpeed = 1400.0,
-        AirSurgeDuration = 0.25,
+        AirSurgeSpell = "AirSurgeDirectional",
+        AirSurgeAirOnly = true,
+        AirSurgeScaleWithAgility = true,
+        AirSurgeBaseCharges = 1,
+        AirSurgeAgilityLevelsPerCharge = 20,
+        AirSurgeMaxCharges = 0,
+        EnableHoldAirSurge = true,
+        AirSurgeHoldSpell = "AirSurgeHold",
+        AirSurgeKey = "AUTO",
         AirSurgeCooldown = 0.35,
-        AirSurgeUpwardBoost = 0.0,
         MaxMoveSpeed = 600.0,
         ActiveComboRulesCount = "Loading combo_rules.json...",
         DetectedSpellsSummary = "Auto-detecting on world load..."
     }
 end
 
-function ConfigManager.SaveConfigFile(paths, config)
-    local f = io.open(paths.CONFIG_PATH, "w")
-    if not f then return end
+local function WriteConfigToPath(path, config)
+    if not path or path == "" then return false end
+    local f = io.open(path, "w")
+    if not f then return false end
     for _, k in ipairs(ORDERED_CONFIG_KEYS) do
         f:write(k .. "=" .. tostring(config[k]) .. "\n")
     end
     f:close()
+    return true
+end
+
+function ConfigManager.SaveConfigFile(paths, config)
+    if paths.CONFIG_PATH then
+        WriteConfigToPath(paths.CONFIG_PATH, config)
+    end
+    if paths.USER_CONFIG_PATH then
+        WriteConfigToPath(paths.USER_CONFIG_PATH, config)
+    end
 end
 
 function ConfigManager.ResolveStepEntry(state, stage, stepDescriptor)
@@ -958,7 +986,7 @@ local function SerializeQuickCastFromConfig(config)
     local lines = {
         "# ArcaneWilds Quick-Cast Hotkeys (Hot-Reloaded Automatically on Save!)",
         "# Syntax: [Modifier +] Key1, Key2 = SpellName (or Category@spell:speed -> ...)",
-        "# Modifiers: Block (RMB / LT / RB), Run (Shift / L3), Special (MMB / RB / RT), Shift, Alt, Ctrl, None",
+        "# Modifiers: Block (RMB / LT / RB), Run (Shift / L3), Secondary (MMB / RB / RT), Shift, Alt, Ctrl, None",
         "# Controller Aliases: GP_X, GP_Y, GP_B, GP_A, GP_LB, GP_RB, GP_LT, GP_RT, GP_L3, GP_R3, GP_UP/DOWN/LEFT/RIGHT"
     }
     for i = 1, 4 do
@@ -1176,9 +1204,18 @@ local DEFAULT_UTILITY_SPELL_SPEEDS = {
 }
 
 function ConfigManager.LoadUtilitySpeedsFile(paths, state, logFn, forceReload)
-    if not paths or not paths.USER_UTILITY_SPEEDS_PATH or not state then return end
-    local raw = ReadExistingFile(paths.USER_UTILITY_SPEEDS_PATH)
-    local key = raw or "__MISSING__"
+    if not paths or (not paths.USER_UTILITY_SPELLS_PATH and not paths.USER_UTILITY_SPEEDS_PATH and not paths.UTILITY_SPELLS_PATH) or not state then return end
+    local raw = paths.USER_UTILITY_SPELLS_PATH and ReadExistingFile(paths.USER_UTILITY_SPELLS_PATH) or nil
+    local sourceLabel = "user_utility_spells.json"
+    if (not raw or ConfigManager.Trim(raw) == "") and paths.USER_UTILITY_SPEEDS_PATH then
+        raw = ReadExistingFile(paths.USER_UTILITY_SPEEDS_PATH)
+        sourceLabel = "user_utility_speeds.json"
+    end
+    if (not raw or ConfigManager.Trim(raw) == "") and paths.UTILITY_SPELLS_PATH then
+        raw = ReadExistingFile(paths.UTILITY_SPELLS_PATH)
+        sourceLabel = "utility_spells.json"
+    end
+    local key = (raw or "__MISSING__") .. "::" .. sourceLabel
     if not forceReload and state.LastUtilitySpeedsRaw == key then return end
     state.LastUtilitySpeedsRaw = key
     if not raw or ConfigManager.Trim(raw) == "" then
@@ -1186,11 +1223,12 @@ function ConfigManager.LoadUtilitySpeedsFile(paths, state, logFn, forceReload)
         for k, v in pairs(DEFAULT_UTILITY_SPELL_SPEEDS) do defaults[k] = v end
         state.UtilityGlobalSpeed = nil
         state.UtilitySpellSpeeds = defaults
+        state.UtilityEffectSpeeds = {}
         return
     end
     local doc, err = Json.Decode(raw)
     if type(doc) ~= "table" then
-        if logFn then logFn("[ERROR] Failed to parse user_utility_speeds.json (" .. tostring(err) .. ")") end
+        if logFn then logFn("[ERROR] Failed to parse " .. sourceLabel .. " (" .. tostring(err) .. ")") end
         return
     end
     local g = tonumber(doc.globalSpeed)
@@ -1210,10 +1248,22 @@ function ConfigManager.LoadUtilitySpeedsFile(paths, state, logFn, forceReload)
             end
         end
     end
+    local effectMap = {}
+    local effectCount = 0
+    if type(doc.effectSpeeds) == "table" then
+        for k, v in pairs(doc.effectSpeeds) do
+            local n = tonumber(v)
+            if type(k) == "string" and k ~= "" and n and n > 0 then
+                effectMap[k:lower()] = math.max(0.1, math.min(10.0, n))
+                effectCount = effectCount + 1
+            end
+        end
+    end
     state.UtilitySpellSpeeds = map
+    state.UtilityEffectSpeeds = effectMap
     if logFn then
-        logFn(string.format("Loaded user_utility_speeds.json (global=%.2fx, %d per-spell override(s))",
-            tonumber(state.UtilityGlobalSpeed) or 1.0, count))
+        logFn(string.format("Loaded user_utility_speeds.json (global=%.2fx, %d anim override(s), %d effect override(s))",
+            tonumber(state.UtilityGlobalSpeed) or 1.0, count, effectCount))
     end
 end
 
@@ -1384,18 +1434,19 @@ function ConfigManager.LoadQuickCastFile(paths, config, state, logFn, forceReloa
     end
 end
 
-function ConfigManager.LoadConfigFile(paths, config, state, logFn, forceRebuildMacros)
+local function ReadFileRaw(path)
+    if not path or path == "" then return nil end
+    local f = io.open(path, "r")
+    if not f then return nil end
+    local content = f:read("*a")
+    f:close()
+    return content
+end
+
+local function ApplyKvTextToConfig(content, config)
     local legacyWeightedRules = nil
-    local f = io.open(paths.CONFIG_PATH, "r")
-    if not f then
-        ConfigManager.SaveConfigFile(paths, config)
-        ConfigManager.LoadComboRulesFile(paths, config, state, logFn, true, nil)
-        return
-    end
-
-    local prevDebug = config.AllowDebugCommands
-
-    for line in f:lines() do
+    if type(content) ~= "string" then return nil end
+    for line in (content .. "\n"):gmatch("([^\r\n]*)\r?\n") do
         local clean = ConfigManager.Trim(line)
         if clean ~= "" and not clean:match("^#") and not clean:match("^;") then
             local k, v = clean:match("^([^=]+)=(.*)$")
@@ -1466,13 +1517,21 @@ function ConfigManager.LoadConfigFile(paths, config, state, logFn, forceRebuildM
                 elseif k == "LockedSpellNotifyStyle" then config.LockedSpellNotifyStyle = (v ~= "" and v:lower() or "auto")
                 elseif k == "LockedSpellNotifyCooldownSec" then config.LockedSpellNotifyCooldownSec = math.max(0.25, tonumber(v) or 1.5)
                 elseif k == "EnableMultiJump" then config.EnableMultiJump = ConfigManager.ParseBool(v, true)
+                elseif k == "AirJumpScaleWithAgility" then config.AirJumpScaleWithAgility = ConfigManager.ParseBool(v, true)
+                elseif k == "AirJumpBaseCount" then config.AirJumpBaseCount = math.max(1, math.min(20, math.floor(tonumber(v) or 2)))
+                elseif k == "AirJumpAgilityLevelsPerJump" then config.AirJumpAgilityLevelsPerJump = math.max(1, math.min(99, math.floor(tonumber(v) or 20)))
                 elseif k == "AirJumpMaxCount" then config.AirJumpMaxCount = math.max(1, math.min(99, math.floor(tonumber(v) or 5)))
                 elseif k == "EnableAirSurge" then config.EnableAirSurge = ConfigManager.ParseBool(v, true)
-                elseif k == "AirSurgeKey" then config.AirSurgeKey = (v ~= "" and v or "B")
-                elseif k == "AirSurgeSpeed" then config.AirSurgeSpeed = math.max(200.0, math.min(5000.0, tonumber(v) or 1400.0))
-                elseif k == "AirSurgeDuration" then config.AirSurgeDuration = math.max(0.0, math.min(2.0, tonumber(v) or 0.25))
+                elseif k == "AirSurgeSpell" then config.AirSurgeSpell = v
+                elseif k == "AirSurgeAirOnly" then config.AirSurgeAirOnly = ConfigManager.ParseBool(v, true)
+                elseif k == "AirSurgeScaleWithAgility" then config.AirSurgeScaleWithAgility = ConfigManager.ParseBool(v, true)
+                elseif k == "AirSurgeBaseCharges" then config.AirSurgeBaseCharges = math.max(0, math.min(20, math.floor(tonumber(v) or 1)))
+                elseif k == "AirSurgeAgilityLevelsPerCharge" then config.AirSurgeAgilityLevelsPerCharge = math.max(1, math.min(99, math.floor(tonumber(v) or 20)))
+                elseif k == "AirSurgeMaxCharges" then config.AirSurgeMaxCharges = math.max(0, math.min(50, math.floor(tonumber(v) or 0)))
+                elseif k == "EnableHoldAirSurge" then config.EnableHoldAirSurge = ConfigManager.ParseBool(v, true)
+                elseif k == "AirSurgeHoldSpell" then config.AirSurgeHoldSpell = v
+                elseif k == "AirSurgeKey" then config.AirSurgeKey = (v ~= "" and v or "AUTO")
                 elseif k == "AirSurgeCooldown" then config.AirSurgeCooldown = math.max(0.05, math.min(10.0, tonumber(v) or 0.35))
-                elseif k == "AirSurgeUpwardBoost" then config.AirSurgeUpwardBoost = math.max(-500.0, math.min(1500.0, tonumber(v) or 0.0))
                 elseif k == "MaxMoveSpeed" then config.MaxMoveSpeed = tonumber(v) or 600.0
                 elseif k == "ActiveComboRulesCount" then config.ActiveComboRulesCount = v
                 elseif k == "DetectedSpellsSummary" then config.DetectedSpellsSummary = v
@@ -1480,7 +1539,57 @@ function ConfigManager.LoadConfigFile(paths, config, state, logFn, forceRebuildM
             end
         end
     end
-    f:close()
+    return legacyWeightedRules
+end
+
+function ConfigManager.LoadConfigFile(paths, config, state, logFn, forceRebuildMacros)
+    local modText = ReadFileRaw(paths.CONFIG_PATH)
+    local userText = paths.USER_CONFIG_PATH and ReadFileRaw(paths.USER_CONFIG_PATH) or nil
+
+    if not modText and not userText then
+        ConfigManager.SaveConfigFile(paths, config)
+        ConfigManager.LoadComboRulesFile(paths, config, state, logFn, true, nil)
+        return
+    end
+
+    local prevDebug = config.AllowDebugCommands
+    local legacyWeightedRules = nil
+
+    local isInitial = (state._LastModConfigText == nil and state._LastUserConfigText == nil)
+    if isInitial or forceRebuildMacros then
+        if modText then
+            legacyWeightedRules = ApplyKvTextToConfig(modText, config) or legacyWeightedRules
+        end
+        if userText then
+            legacyWeightedRules = ApplyKvTextToConfig(userText, config) or legacyWeightedRules
+            -- Re-sync persistent user_config.txt back to mod config.txt so Mod Menu reflects
+            -- preserved user settings even right after a mod rebuild/redeploy/update.
+            if paths.CONFIG_PATH and modText ~= userText then
+                WriteConfigToPath(paths.CONFIG_PATH, config)
+                modText = ReadFileRaw(paths.CONFIG_PATH)
+            end
+        end
+        state._LastModConfigText = modText
+        state._LastUserConfigText = userText
+    elseif userText ~= nil and userText ~= state._LastUserConfigText then
+        -- Persistent user_config.txt was updated (e.g. by Arcane Wilds Studio)
+        legacyWeightedRules = ApplyKvTextToConfig(userText, config)
+        if paths.CONFIG_PATH then
+            WriteConfigToPath(paths.CONFIG_PATH, config)
+            modText = ReadFileRaw(paths.CONFIG_PATH)
+        end
+        state._LastUserConfigText = userText
+        state._LastModConfigText = modText
+    elseif modText ~= nil and modText ~= state._LastModConfigText then
+        -- Mod folder config.txt was updated (e.g. by Mod Menu) -> apply and persist to user_config.txt
+        legacyWeightedRules = ApplyKvTextToConfig(modText, config)
+        if paths.USER_CONFIG_PATH then
+            WriteConfigToPath(paths.USER_CONFIG_PATH, config)
+            userText = ReadFileRaw(paths.USER_CONFIG_PATH)
+        end
+        state._LastModConfigText = modText
+        state._LastUserConfigText = userText
+    end
 
     if prevDebug ~= config.AllowDebugCommands then
         if config.AllowDebugCommands then
@@ -1501,6 +1610,10 @@ function ConfigManager.LoadConfigFile(paths, config, state, logFn, forceRebuildM
     ConfigManager.LoadComboRulesFile(paths, config, state, logFn, forceRebuildMacros, legacyWeightedRules)
     ConfigManager.LoadQuickCastFile(paths, config, state, logFn, forceRebuildMacros, modMenuQuickCastChanged)
     ConfigManager.LoadUtilitySpeedsFile(paths, state, logFn, forceRebuildMacros)
+
+    -- Refresh cached config snapshots after any internal SaveConfigFile calls above
+    state._LastModConfigText = ReadFileRaw(paths.CONFIG_PATH)
+    state._LastUserConfigText = paths.USER_CONFIG_PATH and ReadFileRaw(paths.USER_CONFIG_PATH) or nil
 end
 
 return ConfigManager

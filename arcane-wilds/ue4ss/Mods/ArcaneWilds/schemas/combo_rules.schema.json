@@ -63,6 +63,11 @@
           "minimum": 1.0,
           "default": 1.0,
           "description": "Animation playback speed multiplier for this stage (e.g. 2.2 = 2.2x)."
+        },
+        "enabled": {
+          "type": "boolean",
+          "default": true,
+          "description": "Set to false to disable/skip this stage without deleting it."
         }
       },
       "anyOf": [

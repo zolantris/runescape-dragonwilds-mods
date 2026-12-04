@@ -86,7 +86,6 @@ export function buildCustomSpellFromCombo(rule, catalogStore) {
 
   const stages = normalizeStages(rule);
   const cues = [];
-  let cursor = 0.0;
   let firstCategory = "Air";
   for (let sIdx = 0; sIdx < stages.length; sIdx++) {
     const st = stages[sIdx];
@@ -94,22 +93,23 @@ export function buildCustomSpellFromCombo(rule, catalogStore) {
       firstCategory = st.category;
     }
     const speed = Math.max(0.25, Number(st.speed) || 1.0);
-    const stepSpacing = Math.round((0.65 / speed) * 100) / 100;
     const spList = Array.isArray(st.spells) ? st.spells : [];
     for (const tok of spList) {
       const asset = resolveTokenToAsset(tok, st.category);
       if (!asset) continue;
+      const stepNum = cues.length + 1;
+      const cueId = `step_${stepNum}`;
+      const prevId = cues.length > 0 ? cues[cues.length - 1].id : null;
       cues.push({
-        at: Math.round(cursor * 100) / 100,
+        id: cueId,
+        at: prevId ? `>${prevId}` : "@0.00",
         type: "spell",
         asset,
         speed,
       });
-      cursor += Math.max(0.2, stepSpacing);
     }
   }
 
-  const totalDur = Math.round(Math.max(0.4, cursor) * 100) / 100;
   return {
     suggestedId: baseId,
     spellDef: {
@@ -126,7 +126,6 @@ export function buildCustomSpellFromCombo(rule, catalogStore) {
       suppressBaseSpell: true,
       timelineDuration: "auto",
       overlapPolicy: "replace",
-      stepAdvanceAt: totalDur,
       cues,
     },
   };
@@ -278,7 +277,12 @@ export class CombosTab {
             flowCol.appendChild(arr);
           }
           const pill = document.createElement("span");
-          pill.className = "stage-pill";
+          pill.className = `stage-pill${st.enabled === false ? " disabled" : ""}`;
+          if (st.enabled === false) {
+            pill.style.opacity = "0.45";
+            pill.style.textDecoration = "line-through";
+            pill.title = "Stage disabled";
+          }
           const spList = Array.isArray(st.spells) ? st.spells : st.spell ? [st.spell] : [];
           const catHtml = st.category ? `<span class="stage-pill-cat">${escapeHtml(st.category)}</span>` : "";
           pill.innerHTML = `${catHtml}<span>${escapeHtml(spList.join(", ") || "(empty)")}</span><span class="stage-pill-spd">${Number(st.speed || 1).toFixed(1)}x</span>`;
@@ -535,13 +539,48 @@ export class CombosTab {
       }
 
       const card = document.createElement("div");
-      card.className = "stage-card";
+      card.className = `stage-card${stage.enabled === false ? " disabled" : ""}`;
+      if (stage.enabled === false) {
+        card.style.opacity = "0.55";
+      }
 
       const cardHead = document.createElement("div");
       cardHead.className = "stage-card-header";
-      cardHead.innerHTML = `<strong>Stage ${sIdx + 1}</strong>`;
+      const stageLeft = document.createElement("div");
+      stageLeft.className = "combo-row-left";
+      const stageToggle = document.createElement("input");
+      stageToggle.type = "checkbox";
+      stageToggle.checked = stage.enabled !== false;
+      stageToggle.title = "Enable / Disable stage";
+      stageToggle.addEventListener("change", () => {
+        stage.enabled = stageToggle.checked;
+        this.onDirty();
+        this.render();
+      });
+      const stageTitle = document.createElement("strong");
+      stageTitle.textContent = `Stage ${sIdx + 1}${stage.enabled === false ? " (Disabled)" : ""}`;
+      stageLeft.append(stageToggle, stageTitle);
+      cardHead.appendChild(stageLeft);
+
       const sBtns = document.createElement("div");
       sBtns.className = "combo-row-actions";
+      const stageUpBtn = makeBtn("↑", "btn-ghost btn-xs", () => {
+        if (sIdx === 0) return;
+        [rule.stages[sIdx - 1], rule.stages[sIdx]] = [rule.stages[sIdx], rule.stages[sIdx - 1]];
+        this.onDirty();
+        this.render();
+      });
+      stageUpBtn.title = "Move stage up";
+      stageUpBtn.disabled = sIdx === 0;
+      const stageDownBtn = makeBtn("↓", "btn-ghost btn-xs", () => {
+        if (sIdx >= rule.stages.length - 1) return;
+        [rule.stages[sIdx + 1], rule.stages[sIdx]] = [rule.stages[sIdx], rule.stages[sIdx + 1]];
+        this.onDirty();
+        this.render();
+      });
+      stageDownBtn.title = "Move stage down";
+      stageDownBtn.disabled = sIdx >= rule.stages.length - 1;
+      sBtns.append(stageUpBtn, stageDownBtn);
       if (rule.stages.length > 1) {
         sBtns.appendChild(makeBtn("Remove Stage", "btn-danger btn-xs", () => {
           rule.stages.splice(sIdx, 1);

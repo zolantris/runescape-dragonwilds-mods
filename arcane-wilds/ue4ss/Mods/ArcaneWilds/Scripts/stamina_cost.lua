@@ -100,4 +100,84 @@ function StaminaCost.Consume(pawn, amount, logFn)
     return false, "unsupported"
 end
 
+-- Resolve the stamina cost required to cast a spell entry.
+-- Sums explicit spell/cue stamina costs (e.g. `stamina` cues or `staminaCost` fields)
+-- and falls back to native `spellObj.StaminaCost` / `BaseStaminaCost` when present.
+function StaminaCost.ResolveSpellStaminaCost(entry)
+    if not entry then return 0 end
+
+    local total = 0
+    local def = entry.customDef
+    local topCost = StaminaCost.NormalizeCost(entry.staminaCost or (def and def.staminaCost))
+    if topCost then
+        total = total + topCost
+    end
+
+    if entry.timeline and type(entry.timeline.cues) == "table" then
+        for _, cue in ipairs(entry.timeline.cues) do
+            if cue and cue.enabled ~= false and type(cue.params) == "table" then
+                local c = StaminaCost.NormalizeCost(cue.params.staminaCost)
+                if c then total = total + c end
+            end
+        end
+    elseif def and type(def.jsonCues) == "table" then
+        for _, cue in ipairs(def.jsonCues) do
+            if type(cue) == "table" and cue.enabled ~= false then
+                local raw = cue.staminaCost
+                if raw == nil and tostring(cue.type or ""):lower() == "stamina" then
+                    raw = cue.cost
+                end
+                local c = StaminaCost.NormalizeCost(raw)
+                if c then total = total + c end
+            end
+        end
+    end
+
+    if total <= 0 and IsValid(entry.spellObj) then
+        for _, prop in ipairs({ "StaminaCost", "BaseStaminaCost" }) do
+            local ok, v = pcall(function() return entry.spellObj[prop] end)
+            if ok then
+                local c = StaminaCost.NormalizeCost(v)
+                if c then
+                    total = c
+                    break
+                end
+            end
+        end
+    end
+
+    return total
+end
+
+-- Check whether the player has sufficient stamina to cast `entry`.
+-- Returns: (ok, staminaInfoOrNil)
+function StaminaCost.HasSufficientStaminaForSpellEntry(pawn, entry, debugLogFn)
+    if not IsValid(pawn) or not entry then
+        return true, nil
+    end
+    local comp = StaminaCost.GetStaminaComponent(pawn)
+    if not comp then
+        return true, nil
+    end
+    local cur = StaminaCost.GetCurrent(comp)
+    if cur == nil then
+        return true, nil
+    end
+
+    local required = StaminaCost.ResolveSpellStaminaCost(entry)
+    if (required > 0 and cur < required) or (required <= 0 and cur <= 0) then
+        if debugLogFn then
+            debugLogFn(string.format("Insufficient stamina for [%s]: need %.1f, have %.1f",
+                tostring(entry.shortName or "Spell"), required, cur))
+        end
+        return false, {
+            spellName = tostring(entry.shortName or "Spell"),
+            required = required,
+            current = cur
+        }
+    end
+
+    return true, nil
+end
+
 return StaminaCost

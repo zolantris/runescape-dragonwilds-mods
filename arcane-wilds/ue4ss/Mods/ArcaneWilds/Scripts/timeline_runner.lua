@@ -6,6 +6,7 @@
 local TimelineRunner = {}
 local DirectionResolver = require("direction_resolver")
 local StaminaCost = require("stamina_cost")
+local AirMobility = require("air_mobility")
 
 local TimelineInstanceCounter = 0
 local CachedUeClasses = {}
@@ -1163,9 +1164,14 @@ local function FireSingleChainStrike(tlInst, cue, cueState, pawn, customSpells, 
         for k, v in pairs(tlInst.entry.customDef) do effDef[k] = v end
     end
     if p.damageClass and p.damageClass ~= "" then effDef.damageClass = p.damageClass:lower() end
+    if p.damageType and p.damageType ~= "" then effDef.damageType = p.damageType:lower() end
     if p.force ~= nil then effDef.damageForce = tonumber(p.force) end
     if p.ge and p.ge ~= "" then effDef.damageGE = p.ge end
-    local effEntry = { shortName = tlInst.spellName, customDef = effDef }
+    local effEntry = {
+        shortName = tlInst.spellName,
+        categoryTag = tlInst.entry and tlInst.entry.categoryTag or nil,
+        customDef = effDef
+    }
 
     local instLoc = select(1, GetActorLocAndRot(pawn))
     local applied, trace = false, ""
@@ -1619,6 +1625,19 @@ local function ExecuteCueOnGameThread(tlInst, cue, cueState, config, state, pawn
     if cType == "stamina" then
         cueState.expectedDur = 0.0
 
+    elseif cType == "surge" then
+        local pc = nil
+        pcall(function()
+            if pawn and pawn:IsValid() and pawn.Controller and pawn.Controller:IsValid() then
+                pc = pawn.Controller
+            end
+        end)
+        if not pc then
+            pcall(function() pc = FindFirstOf("PlayerController") end)
+        end
+        AirMobility.ExecuteSurgeCue(now, p, state, pc, pawn, debugLogFn)
+        cueState.expectedDur = tonumber(p.dur) or 0.25
+
     elseif cType == "anim" then
         local effectiveAsset = cue.asset
         if type(cue.directional) == "table" then
@@ -2068,15 +2087,29 @@ local function ExecuteCueOnGameThread(tlInst, cue, cueState, config, state, pawn
             pcall(function()
                 local handledUtility = false
                 if reg and reg.isUtilitySpell then
-                    local okCE, ce = pcall(require, "combat_engine")
-                    if okCE and ce and ce.TriggerUtilitySpellForPlayer then
-                        handledUtility = ce.TriggerUtilitySpellForPlayer(pawn, reg, debugLogFn, config) == true
+                    local okUS, us = pcall(require, "utility_spells")
+                    if okUS and us and us.TriggerForPlayer then
+                        handledUtility = us.TriggerForPlayer(pawn, reg, debugLogFn, config) == true
                     end
                 end
                 if not handledUtility then
                     local bpLib = StaticFindObject("/Script/Dominion.Default__DominionRuntimeBlueprintLibrary")
                     if IsValidUObject(bpLib) and HasUFunc(bpLib, "TriggerModularAbilityForPlayer") then
-                        bpLib:TriggerModularAbilityForPlayer(pawn, spObj)
+                        local okPS, PS = pcall(require, "progression_scaling")
+                        local okSDS, SDS = pcall(require, "spell_damage_scaler")
+                        if okPS and PS and PS.ComputeDamageMultiplier and okSDS and SDS and SDS.QueueModCast then
+                            local nativeScaleParams = (p and p.dmgScale == "none") and p or { dmgScale = "staff" }
+                            local dmgMult, dmgBrk = PS.ComputeDamageMultiplier(tlInst.config, nil, pawn, reg or tlInst.entry, nativeScaleParams)
+                            SDS.QueueModCast(state, pawn, spObj, dmgMult, dmgBrk, os.clock(), debugLogFn)
+                        end
+                        local okCE, ce = pcall(require, "combat_engine")
+                        if okCE and ce and ce.BeginModSpellTrigger then
+                            ce.BeginModSpellTrigger(state)
+                        end
+                        pcall(function() bpLib:TriggerModularAbilityForPlayer(pawn, spObj) end)
+                        if okCE and ce and ce.RecordModSpellActor then
+                            ce.RecordModSpellActor(state, combatMagic)
+                        end
                     end
                 end
             end)
@@ -2235,7 +2268,21 @@ local function ExecuteCueOnGameThread(tlInst, cue, cueState, config, state, pawn
             pcall(function()
                 local bpLib = StaticFindObject("/Script/Dominion.Default__DominionRuntimeBlueprintLibrary")
                 if IsValidUObject(bpLib) and HasUFunc(bpLib, "TriggerModularAbilityForPlayer") then
-                    bpLib:TriggerModularAbilityForPlayer(pawn, targetEntry.spellObj)
+                    local okPS, PS = pcall(require, "progression_scaling")
+                    local okSDS, SDS = pcall(require, "spell_damage_scaler")
+                    if not targetEntry.isUtilitySpell and okPS and PS and PS.ComputeDamageMultiplier and okSDS and SDS and SDS.QueueModCast then
+                        local nativeScaleParams = (p and p.dmgScale == "none") and p or { dmgScale = "staff" }
+                        local dmgMult, dmgBrk = PS.ComputeDamageMultiplier(tlInst.config, nil, pawn, targetEntry, nativeScaleParams)
+                        SDS.QueueModCast(state, pawn, targetEntry.spellObj, dmgMult, dmgBrk, os.clock(), debugLogFn)
+                    end
+                    local okCE, ce = pcall(require, "combat_engine")
+                    if okCE and ce and ce.BeginModSpellTrigger then
+                        ce.BeginModSpellTrigger(state)
+                    end
+                    pcall(function() bpLib:TriggerModularAbilityForPlayer(pawn, targetEntry.spellObj) end)
+                    if okCE and ce and ce.RecordModSpellActor then
+                        ce.RecordModSpellActor(state, combatMagic)
+                    end
                 end
             end)
         end
@@ -2760,7 +2807,39 @@ function TimelineRunner.Tick(now, config, state, pawn, combatMagic, customSpells
                     for i, cue in ipairs(cues) do
                         local cs = tlInst.cueStates[i]
                         if cs.status == "pending" then
-                            local shouldFire = EvaluateCueFireTime(tlInst, cue, tNow)
+                            local shouldFire, fireAt = EvaluateCueFireTime(tlInst, cue, tNow)
+                            local cueMode = cue.timing and cue.timing.mode or "abs"
+                            if shouldFire and cue.type == "spell" and cueMode ~= "after_end" and IsValidUObject(combatMagic) then
+                                -- Dragonwilds rejects TriggerModularAbilityForPlayer while another spell's
+                                -- CurrentSpellActor is still active on the pawn. Defer subsequent spell cues
+                                -- in the same timeline until the previous cast finishes (with a 1.5s safety cap).
+                                local hasPriorSpell = false
+                                local priorPendingExec = false
+                                for j = 1, i - 1 do
+                                    local prevCue = cues[j]
+                                    if prevCue and prevCue.type == "spell" then
+                                        local prevCs = tlInst.cueStates[j]
+                                        if prevCs and prevCs.status ~= "pending" then
+                                            hasPriorSpell = true
+                                            if not prevCs.executed then
+                                                priorPendingExec = true
+                                                break
+                                            end
+                                        end
+                                    end
+                                end
+                                if hasPriorSpell and (tNow - (fireAt or tNow)) < 1.5 then
+                                    local castActive = priorPendingExec
+                                    if not castActive then
+                                        pcall(function()
+                                            castActive = IsValidUObject(combatMagic.CurrentSpellActor)
+                                        end)
+                                    end
+                                    if castActive then
+                                        shouldFire = false
+                                    end
+                                end
+                            end
                             if shouldFire then
                                 cs.status = "active"
                                 cs.startedAt = tNow

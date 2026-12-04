@@ -21,36 +21,73 @@ local MAGIC_AMMO_VFX_TO_ELEM = {
     [4] = "Earth"
 }
 
+local NON_RUNE_ITEM_PATTERNS = {
+    "arrow", "wateringcan", "watering_can", "staff", "wand", "sword", "axe",
+    "pickaxe", "bow", "shield", "armor", "armour", "helm", "robe", "boots",
+    "gloves", "potion", "recipe", "blueprint", "grimoire"
+}
+
+local function IsNonRuneItemName(shortLower)
+    for _, pat in ipairs(NON_RUNE_ITEM_PATTERNS) do
+        if shortLower:find(pat, 1, true) then
+            return true
+        end
+    end
+    return false
+end
+
+local function ScoreRuneCandidate(shortLower, elemKey, isMagicAmmoPool)
+    if IsNonRuneItemName(shortLower) then
+        return 0
+    end
+    local score = isMagicAmmoPool and 100 or 10
+    if shortLower == ("item_rune_" .. elemKey) or shortLower == ("rune_" .. elemKey) then
+        score = score + 50
+    elseif shortLower:find("item_rune_", 1, true) then
+        score = score + 30
+    end
+    return score
+end
+
 function EquipmentRunes.DiscoverRuneItemAssets(state)
     local pools = {}
     local magicAmmos = nil
     pcall(function() magicAmmos = FindAllOf("MagicAmmoData") end)
     if magicAmmos and #magicAmmos > 0 then
-        table.insert(pools, magicAmmos)
+        table.insert(pools, { list = magicAmmos, isMagicAmmo = true })
     end
     local items = nil
     pcall(function() items = FindAllOf("ItemData") end)
     if items and #items > 0 then
-        table.insert(pools, items)
+        table.insert(pools, { list = items, isMagicAmmo = false })
     end
-    for _, list in ipairs(pools) do
-        for _, item in ipairs(list) do
+    local bestScores = {}
+    local function consider(elemKey, item, shortLower, isMagicAmmo)
+        local score = ScoreRuneCandidate(shortLower, elemKey, isMagicAmmo)
+        if score <= 0 then return end
+        if score > (bestScores[elemKey] or 0) then
+            bestScores[elemKey] = score
+            state.RuneItemDataCache[elemKey] = item
+        end
+    end
+    for _, pool in ipairs(pools) do
+        for _, item in ipairs(pool.list) do
             if item and item:IsValid() then
                 local full = SpellScanner.SafeGetName(item):lower()
                 local short = SpellScanner.ExtractShortObjectName(full):lower()
                 if full:find("rune") or short:find("rune") then
-                    if short:find("fire") then state.RuneItemDataCache["fire"] = item
-                    elseif short:find("water") then state.RuneItemDataCache["water"] = item
-                    elseif short:find("air") or short:find("wind") then state.RuneItemDataCache["air"] = item
-                    elseif short:find("earth") then state.RuneItemDataCache["earth"] = item
-                    elseif short:find("blood") then state.RuneItemDataCache["blood"] = item
-                    elseif short:find("ice") or short:find("frost") then state.RuneItemDataCache["ice"] = item
-                    elseif short:find("smoke") then state.RuneItemDataCache["smoke"] = item
-                    elseif short:find("shadow") then state.RuneItemDataCache["shadow"] = item
-                    elseif short:find("death") then state.RuneItemDataCache["death"] = item
-                    elseif short:find("chaos") then state.RuneItemDataCache["chaos"] = item
-                    elseif short:find("nature") then state.RuneItemDataCache["nature"] = item
-                    elseif short:find("law") then state.RuneItemDataCache["law"] = item
+                    if short:find("fire") then consider("fire", item, short, pool.isMagicAmmo)
+                    elseif short:find("water") then consider("water", item, short, pool.isMagicAmmo)
+                    elseif short:find("air") or short:find("wind") then consider("air", item, short, pool.isMagicAmmo)
+                    elseif short:find("earth") then consider("earth", item, short, pool.isMagicAmmo)
+                    elseif short:find("blood") then consider("blood", item, short, pool.isMagicAmmo)
+                    elseif short:find("ice") or short:find("frost") then consider("ice", item, short, pool.isMagicAmmo)
+                    elseif short:find("smoke") then consider("smoke", item, short, pool.isMagicAmmo)
+                    elseif short:find("shadow") then consider("shadow", item, short, pool.isMagicAmmo)
+                    elseif short:find("death") then consider("death", item, short, pool.isMagicAmmo)
+                    elseif short:find("chaos") then consider("chaos", item, short, pool.isMagicAmmo)
+                    elseif short:find("nature") then consider("nature", item, short, pool.isMagicAmmo)
+                    elseif short:find("law") then consider("law", item, short, pool.isMagicAmmo)
                     end
                 end
             end
@@ -130,18 +167,31 @@ local function ResolveLoadoutComponent(pawn)
     return nil
 end
 
+local function HasCallableMethod(obj, methodName)
+    if not IsValidUObj(obj) or not methodName then return false end
+    local ok, fn = pcall(function() return obj[methodName] end)
+    if not ok or fn == nil then return false end
+    local t = type(fn)
+    if t == "function" then return true end
+    if t == "userdata" then
+        local okV, valid = pcall(function() return fn:IsValid() end)
+        return okV and valid == true
+    end
+    return false
+end
+
 local function ExtractItemDataFromItem(itemObj)
     if not IsValidUObj(itemObj) then return nil end
     local dataObj = nil
     pcall(function()
-        if itemObj.BP_GetMagicAmmoData then
+        if HasCallableMethod(itemObj, "BP_GetMagicAmmoData") then
             local d = itemObj:BP_GetMagicAmmoData()
             if IsValidUObj(d) then dataObj = d end
         end
     end)
     if IsValidUObj(dataObj) then return dataObj end
     pcall(function()
-        if itemObj.BP_GetItemData then
+        if HasCallableMethod(itemObj, "BP_GetItemData") then
             local d = itemObj:BP_GetItemData()
             if IsValidUObj(d) then dataObj = d end
         end
@@ -215,6 +265,43 @@ local function InspectHeldWeaponData(heldData, handCategoryTagStr)
 
     local isWand = (lowerName:find("wand") ~= nil) or (catTagLower:find("wand") ~= nil)
     return isMagicWeapon, isWand, shortName
+end
+
+function EquipmentRunes.GetEquippedMagicWeaponObject(pawn, loadout)
+    if not IsValidUObj(pawn) then return nil end
+    local lo = IsValidUObj(loadout) and loadout or ResolveLoadoutComponent(pawn)
+    if not IsValidUObj(lo) or not lo.GetEquipmentFromSlot then return nil end
+
+    local rightEq, leftEq = nil, nil
+    pcall(function()
+        local eq = lo:GetEquipmentFromSlot(LOADOUT_SLOT_HELD_RIGHT)
+        if IsValidUObj(eq) then rightEq = eq end
+    end)
+    pcall(function()
+        local eq = lo:GetEquipmentFromSlot(LOADOUT_SLOT_HELD_LEFT)
+        if IsValidUObj(eq) then leftEq = eq end
+    end)
+
+    -- Prefer whichever held slot is a magic weapon (staff/wand); fall back to right hand
+    if rightEq then
+        local rName = SpellScanner.SafeGetName(rightEq):lower()
+        local rData = nil
+        pcall(function() rData = rightEq.ItemData end)
+        local rDataName = IsValidUObj(rData) and SpellScanner.SafeGetName(rData):lower() or ""
+        if rName:find("staff") or rName:find("wand") or rDataName:find("staff") or rDataName:find("wand") then
+            return rightEq
+        end
+    end
+    if leftEq then
+        local lName = SpellScanner.SafeGetName(leftEq):lower()
+        local lData = nil
+        pcall(function() lData = leftEq.ItemData end)
+        local lDataName = IsValidUObj(lData) and SpellScanner.SafeGetName(lData):lower() or ""
+        if lName:find("staff") or lName:find("wand") or lDataName:find("staff") or lDataName:find("wand") then
+            return leftEq
+        end
+    end
+    return rightEq or leftEq
 end
 
 function EquipmentRunes.GetEquippedMagicWeaponInfo(pawn, loadout)
@@ -682,16 +769,66 @@ function EquipmentRunes.ConsumeItemsFromInventory(pawn, itemData, count)
     return consumed or anyNativeRemoved
 end
 
+function EquipmentRunes.FormatRuneDisplayName(runeTypeOrItemName)
+    local s = tostring(runeTypeOrItemName or "")
+    s = s:gsub("^%s*(.-)%s*$", "%1")
+    if s == "" then return "Rune" end
+    -- Strip common item prefixes like Item_Rune_Air or Rune_Fire
+    local stripped = s:gsub("^[Ii]tem_[Rr]une_", ""):gsub("^[Rr]une_", "")
+    stripped = stripped:gsub("_+", " ")
+    stripped = stripped:gsub("^%s*(.-)%s*$", "%1")
+    if stripped == "" then return "Rune" end
+    local titled = stripped:gsub("(%a)([%w']*)", function(first, rest)
+        return first:upper() .. rest:lower()
+    end)
+    if not titled:lower():find("rune", 1, true) then
+        titled = titled .. " Rune"
+    end
+    return titled
+end
+
 function EquipmentRunes.ResolveSpellRuneCosts(state, entry)
     if not entry then return {} end
 
+    -- Priority 1: Explicit multi-rune list on custom spell (entry.runeCosts or entry.customDef.runeCosts)
+    local explicitList = entry.runeCosts or (entry.customDef and entry.customDef.runeCosts)
+    if type(explicitList) == "table" and #explicitList > 0 then
+        local resolved = {}
+        local triedDiscover = false
+        for _, rc in ipairs(explicitList) do
+            if type(rc) == "table" and rc.type and tostring(rc.type) ~= "" then
+                local key = tostring(rc.type):lower()
+                local cnt = math.max(1, math.floor(tonumber(rc.count) or 1))
+                local runeItem = state and state.RuneItemDataCache and state.RuneItemDataCache[key] or nil
+                if (not runeItem or not runeItem:IsValid()) and state and not triedDiscover then
+                    triedDiscover = true
+                    EquipmentRunes.DiscoverRuneItemAssets(state)
+                    runeItem = state.RuneItemDataCache and state.RuneItemDataCache[key] or nil
+                end
+                local validItem = (runeItem and runeItem:IsValid()) and runeItem or nil
+                table.insert(resolved, {
+                    itemData = validItem,
+                    itemName = validItem and SpellScanner.ExtractShortObjectName(SpellScanner.SafeGetName(validItem)) or key,
+                    runeType = key,
+                    displayName = EquipmentRunes.FormatRuneDisplayName(validItem and SpellScanner.ExtractShortObjectName(SpellScanner.SafeGetName(validItem)) or key),
+                    count = cnt
+                })
+            end
+        end
+        if #resolved > 0 then return resolved end
+    end
+
+    -- Priority 2: Pre-resolved costItems from native spells or registered custom spells
     if entry.costItems and #entry.costItems > 0 then
         local validCosts = {}
         for _, cost in ipairs(entry.costItems) do
             if cost.itemData and cost.itemData:IsValid() then
+                local iName = cost.itemName or SpellScanner.ExtractShortObjectName(SpellScanner.SafeGetName(cost.itemData))
                 table.insert(validCosts, {
                     itemData = cost.itemData,
-                    itemName = cost.itemName or SpellScanner.ExtractShortObjectName(SpellScanner.SafeGetName(cost.itemData)),
+                    itemName = iName,
+                    runeType = cost.runeType,
+                    displayName = EquipmentRunes.FormatRuneDisplayName(cost.runeType or iName),
                     count = math.max(1, math.floor(tonumber(cost.count) or 1))
                 })
             end
@@ -699,7 +836,7 @@ function EquipmentRunes.ResolveSpellRuneCosts(state, entry)
         if #validCosts > 0 then return validCosts end
     end
 
-    -- Lazy lookup for custom spell explicit runeCost / runeCount
+    -- Priority 3: Lazy lookup for single custom spell explicit runeCost / runeCount
     if entry.runeCost and entry.runeCost ~= "" then
         local key = tostring(entry.runeCost):lower()
         local runeItem = state and state.RuneItemDataCache and state.RuneItemDataCache[key] or nil
@@ -707,15 +844,16 @@ function EquipmentRunes.ResolveSpellRuneCosts(state, entry)
             EquipmentRunes.DiscoverRuneItemAssets(state)
             runeItem = state.RuneItemDataCache and state.RuneItemDataCache[key] or nil
         end
-        if runeItem and runeItem:IsValid() then
-            return {
-                {
-                    itemData = runeItem,
-                    itemName = SpellScanner.ExtractShortObjectName(SpellScanner.SafeGetName(runeItem)),
-                    count = math.max(1, math.floor(tonumber(entry.runeCount) or 1))
-                }
+        local validItem = (runeItem and runeItem:IsValid()) and runeItem or nil
+        return {
+            {
+                itemData = validItem,
+                itemName = validItem and SpellScanner.ExtractShortObjectName(SpellScanner.SafeGetName(validItem)) or key,
+                runeType = key,
+                displayName = EquipmentRunes.FormatRuneDisplayName(validItem and SpellScanner.ExtractShortObjectName(SpellScanner.SafeGetName(validItem)) or key),
+                count = math.max(1, math.floor(tonumber(entry.runeCount) or 1))
             }
-        end
+        }
     end
 
     local catLower = (entry.categoryTag or ""):lower():gsub("_wand$", ""):gsub("_hold$", "")
@@ -726,10 +864,13 @@ function EquipmentRunes.ResolveSpellRuneCosts(state, entry)
     end
 
     if runeItem and runeItem:IsValid() then
+        local iName = SpellScanner.ExtractShortObjectName(SpellScanner.SafeGetName(runeItem))
         return {
             {
                 itemData = runeItem,
-                itemName = SpellScanner.ExtractShortObjectName(SpellScanner.SafeGetName(runeItem)),
+                itemName = iName,
+                runeType = catLower,
+                displayName = EquipmentRunes.FormatRuneDisplayName(catLower ~= "" and catLower or iName),
                 count = 1
             }
         }
@@ -740,21 +881,68 @@ end
 
 function EquipmentRunes.HasSufficientRunesForSpellEntry(config, state, pawn, entry, debugLogFn)
     if not config or not config.ConsumeRunesOnSwappedCasts or not pawn or not pawn:IsValid() or not entry then
-        return true
+        return true, nil
     end
 
     local costs = EquipmentRunes.ResolveSpellRuneCosts(state, entry)
+    if #costs == 0 then
+        return true, nil
+    end
+
+    local requiredList = {}
+    local missingList = {}
+    local sufficient = true
+
     for _, cost in ipairs(costs) do
-        local avail = EquipmentRunes.GetItemCountFromInventory(pawn, cost.itemData)
+        local avail = nil
+        if cost.itemData and cost.itemData:IsValid() then
+            avail = EquipmentRunes.GetItemCountFromInventory(pawn, cost.itemData)
+        else
+            -- Explicit rune type could not be matched to any loaded rune asset -> player has 0
+            avail = 0
+        end
+
+        local itemEntry = {
+            itemData = cost.itemData,
+            itemName = cost.itemName,
+            runeType = cost.runeType,
+            displayName = cost.displayName or EquipmentRunes.FormatRuneDisplayName(cost.runeType or cost.itemName),
+            count = cost.count,
+            available = avail or 0
+        }
+        table.insert(requiredList, itemEntry)
+
         if avail ~= nil and avail < cost.count then
-            if debugLogFn then
-                debugLogFn(string.format("Insufficient runes for [%s]: need %s x%d, have %d",
-                    tostring(entry.shortName), tostring(cost.itemName), cost.count, avail))
-            end
-            return false
+            sufficient = false
+            table.insert(missingList, itemEntry)
         end
     end
-    return true
+
+    if not sufficient then
+        local reqParts = {}
+        for _, r in ipairs(requiredList) do
+            table.insert(reqParts, string.format("%dx %s", r.count, r.displayName))
+        end
+        local reqText = table.concat(reqParts, ", ")
+        if debugLogFn then
+            local firstMissing = missingList[1]
+            if firstMissing then
+                debugLogFn(string.format("Insufficient runes for [%s]: need %s x%d, have %d (requires: %s)",
+                    tostring(entry.shortName), tostring(firstMissing.itemName), firstMissing.count, firstMissing.available, reqText))
+            else
+                debugLogFn(string.format("Insufficient runes for [%s]: requires %s",
+                    tostring(entry.shortName), reqText))
+            end
+        end
+        return false, {
+            spellName = tostring(entry.shortName or "Spell"),
+            required = requiredList,
+            missing = missingList,
+            requiredText = reqText
+        }
+    end
+
+    return true, nil
 end
 
 function EquipmentRunes.ConsumeRunesForSpellEntry(config, state, pawn, entry, debugLogFn)
@@ -764,10 +952,12 @@ function EquipmentRunes.ConsumeRunesForSpellEntry(config, state, pawn, entry, de
 
     local costs = EquipmentRunes.ResolveSpellRuneCosts(state, entry)
     for _, cost in ipairs(costs) do
-        local ok = EquipmentRunes.ConsumeItemsFromInventory(pawn, cost.itemData, cost.count)
-        if debugLogFn then
-            debugLogFn(string.format("Rune/Cost consume [%s]: %s x%d -> %s",
-                tostring(entry.shortName), tostring(cost.itemName), cost.count, tostring(ok)))
+        if cost.itemData and cost.itemData:IsValid() then
+            local ok = EquipmentRunes.ConsumeItemsFromInventory(pawn, cost.itemData, cost.count)
+            if debugLogFn then
+                debugLogFn(string.format("Rune/Cost consume [%s]: %s x%d -> %s",
+                    tostring(entry.shortName), tostring(cost.itemName), cost.count, tostring(ok)))
+            end
         end
     end
     return true

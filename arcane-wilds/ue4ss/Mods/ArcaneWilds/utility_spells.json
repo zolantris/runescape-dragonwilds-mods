@@ -1,0 +1,32 @@
+{
+  "$schema": "./schemas/user_utility_spells.schema.json",
+  "schemaVersion": 1,
+  "format": "arcane-wilds.user_utility_spells",
+  "globalSpeed": 1.0,
+  "speeds": {
+    "USD_Rocksplosion": 3.0,
+    "USD_AxtralProjection": 3.0,
+    "USD_Splinter": 3.0,
+    "USD_AccessPersonalChest": 3.0,
+    "USD_EnchantWeapon_Water": 3.0,
+    "USD_EnchantWeapon_Fire": 3.0,
+    "USD_EnchantWeapon_Earth": 3.0,
+    "USD_EnchantWeapon_Air": 3.0,
+    "USD_FerociousFurnace": 3.0,
+    "USD_HomeTeleport": 3.0,
+    "USD_MagicalMending": 3.0,
+    "USD_SpeedupStation": 3.0,
+    "USD_PhaseDash": 3.0,
+    "USD_Windstep": 3.0,
+    "USD_Vengeance": 3.0,
+    "USD_TempestShield": 3.0
+  },
+  "effectSpeeds": {
+    "USD_AxtralProjection": 3.0,
+    "USD_Rocksplosion": 1.5,
+    "USD_Splinter": 3.0,
+    "USD_AccessPersonalChest": 3.0,
+    "USD_FerociousFurnace": 3.0,
+    "USD_HomeTeleport": 3.0
+  }
+}

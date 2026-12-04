@@ -4,12 +4,13 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Arcane Wilds — Spell &amp; Combo Creator</title>
+  <link rel="icon" type="image/png" href="arcane-wilds-icon.png" />
   <link rel="stylesheet" href="styles.css" />
 </head>
 <body>
   <header class="app-header">
     <div class="brand">
-      <div class="brand-icon" aria-hidden="true">✦</div>
+      <img src="arcane-wilds-icon.png" alt="Arcane Wilds" class="brand-icon" style="object-fit:cover;padding:0;" />
       <div>
         <h1>Arcane Wilds Studio</h1>
         <p class="subtitle">Custom Spell &amp; Combo Creator</p>
@@ -17,7 +18,10 @@
     </div>
 
     <nav class="tab-nav" role="tablist" aria-label="Editor sections">
-      <button id="tab-btn-combos" class="tab-btn active" role="tab" aria-selected="true" data-tab="combos">
+      <button id="tab-btn-config" class="tab-btn active" role="tab" aria-selected="true" data-tab="config">
+        Config <span id="badge-config-count" class="count-pill">0</span>
+      </button>
+      <button id="tab-btn-combos" class="tab-btn" role="tab" aria-selected="false" data-tab="combos">
         Combos <span id="badge-combos-count" class="count-pill">0</span>
       </button>
       <button id="tab-btn-spells" class="tab-btn" role="tab" aria-selected="false" data-tab="spells">
@@ -38,6 +42,12 @@
         <span>SFX: <strong id="stat-sfx">0</strong></span>
         <span>Anims: <strong id="stat-montages">0</strong></span>
       </div>
+      <button id="btn-header-import-bundle" class="btn btn-ghost btn-sm" title="Import a full Arcane Wilds config bundle (or any individual JSON)">
+        ↓ Import Bundle
+      </button>
+      <button id="btn-header-export-bundle" class="btn btn-secondary btn-sm" title="Export entire config (Config, Combos, Spells, Utility Spells, Quick-Cast) into one bundle JSON">
+        ↑ Export Full Bundle
+      </button>
       <button id="btn-refresh-catalog" class="btn btn-ghost btn-sm" title="Re-read detected_catalog.json from mod folder">
         ↻ Refresh Assets
       </button>
@@ -57,7 +67,7 @@
 
   <main class="app-main">
     <!-- COMBOS TAB -->
-    <section id="panel-combos" class="tab-panel active" role="tabpanel">
+    <section id="panel-combos" class="tab-panel" role="tabpanel">
       <div class="toolbar">
         <div class="toolbar-left">
           <h2>Spell Combos</h2>
@@ -71,10 +81,8 @@
           <button id="btn-add-combo" class="btn btn-primary">+ Add Combo</button>
           <button id="btn-combo-new-spell" class="btn btn-secondary">+ New Custom Spell</button>
           <button id="btn-import-combos" class="btn btn-secondary">Import JSON</button>
-          <div class="export-group">
-            <button id="btn-export-combos" class="btn btn-secondary" title="Export combo_rules.json and open Windows Explorer">Export &amp; Reveal</button>
-            <button id="btn-export-bundle-1" class="btn btn-ghost btn-sm" title="Export both Spells + Combos into one bundle JSON">Bundle</button>
-          </div>
+          <button id="btn-view-json-combos" class="btn btn-ghost" title="View &amp; copy raw combo_rules JSON">{ } View JSON</button>
+          <button id="btn-export-combos" class="btn btn-secondary" title="Export combo_rules.json and open Windows Explorer">Export &amp; Reveal</button>
           <button id="btn-save-combos" class="btn btn-success">Save Combos</button>
         </div>
       </div>
@@ -92,10 +100,8 @@
         <div class="toolbar-actions">
           <button id="btn-add-spell" class="btn btn-primary">+ New Spell</button>
           <button id="btn-import-spells" class="btn btn-secondary">Import JSON</button>
-          <div class="export-group">
-            <button id="btn-export-spells" class="btn btn-secondary" title="Export custom_spells.json and open Windows Explorer">Export &amp; Reveal</button>
-            <button id="btn-export-bundle-2" class="btn btn-ghost btn-sm" title="Export both Spells + Combos into one bundle JSON">Bundle</button>
-          </div>
+          <button id="btn-view-json-spells" class="btn btn-ghost" title="View &amp; copy raw custom_spells JSON">{ } View JSON</button>
+          <button id="btn-export-spells" class="btn btn-secondary" title="Export custom_spells.json and open Windows Explorer">Export &amp; Reveal</button>
           <button id="btn-save-spells" class="btn btn-success">Save Spells</button>
         </div>
       </div>
@@ -122,7 +128,10 @@
             <input id="util-global-speed" class="input" type="number" min="0.1" max="10" step="0.1" value="1.0" style="width:76px;" />
           </label>
           <button id="btn-reset-util" class="btn btn-ghost">Reset Speeds</button>
-          <button id="btn-save-util" class="btn btn-success">Save Utility Speeds</button>
+          <button id="btn-import-util" class="btn btn-secondary">Import JSON</button>
+          <button id="btn-view-json-util" class="btn btn-ghost" title="View &amp; copy raw user_utility_spells JSON">{ } View JSON</button>
+          <button id="btn-export-util" class="btn btn-secondary" title="Export user_utility_spells.json and open Windows Explorer">Export &amp; Reveal</button>
+          <button id="btn-save-util" class="btn btn-success">Save Utility Spells</button>
         </div>
       </div>
 
@@ -138,14 +147,35 @@
         </div>
         <div class="toolbar-actions">
           <button id="btn-add-qc" class="btn btn-primary">+ Add Binding</button>
+          <button id="btn-qc-presets" class="btn btn-secondary" title="Load built-in or saved hotkey presets (Merge or Replace with preview) or save your current bindings as a preset">Presets</button>
           <button id="btn-reset-qc" class="btn btn-ghost">Reset to Mod Defaults</button>
           <button id="btn-import-qc" class="btn btn-secondary">Import JSON</button>
+          <button id="btn-view-json-qc" class="btn btn-ghost" title="View &amp; copy raw user_quick_cast JSON">{ } View JSON</button>
           <button id="btn-export-qc" class="btn btn-secondary">Export &amp; Reveal</button>
           <button id="btn-save-qc" class="btn btn-success">Save Quick-Cast</button>
         </div>
       </div>
 
       <div id="qc-list" class="combos-list"></div>
+    </section>
+
+    <!-- MOD SETTINGS TAB (modmenu.json + config.txt) -->
+    <section id="panel-config" class="tab-panel active" role="tabpanel">
+      <div class="toolbar">
+        <div class="toolbar-left">
+          <h2>Mod Settings</h2>
+          <input id="config-search" type="search" class="input search-input" placeholder="Filter settings by name, key, or description…" />
+          <span id="config-mode-badge" class="status-pill status-schema">config.txt</span>
+        </div>
+        <div class="toolbar-actions">
+          <button id="btn-reload-config" class="btn btn-ghost" title="Re-read current values from config.txt">↻ Reload</button>
+          <button id="btn-reset-config" class="btn btn-ghost" title="Reset all settings to modmenu.json defaults">Reset to Defaults</button>
+          <button id="btn-view-json-config" class="btn btn-ghost" title="View &amp; copy raw config settings JSON">{ } View JSON</button>
+          <button id="btn-save-config" class="btn btn-success">Save Settings</button>
+        </div>
+      </div>
+
+      <div id="config-list" class="config-sections-list"></div>
     </section>
   </main>
 
@@ -158,6 +188,36 @@
       </div>
       <div id="io-modal-body" class="modal-body"></div>
       <div id="io-modal-footer" class="modal-footer"></div>
+    </div>
+  </div>
+
+  <!-- QUICK-CAST PRESETS MODAL -->
+  <div id="qc-preset-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="qc-preset-modal-title">
+    <div class="modal-card modal-card-wide">
+      <div class="modal-header">
+        <h3 id="qc-preset-modal-title">Quick-Cast Hotkey Presets</h3>
+        <button id="qc-preset-modal-close" class="btn btn-ghost btn-sm" aria-label="Close">✕</button>
+      </div>
+      <div id="qc-preset-modal-body" class="modal-body"></div>
+      <div id="qc-preset-modal-footer" class="modal-footer"></div>
+    </div>
+  </div>
+
+  <!-- VIEW / COPY JSON MODAL -->
+  <div id="json-view-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="json-view-title">
+    <div class="modal-card modal-card-wide">
+      <div class="modal-header">
+        <h3 id="json-view-title">View JSON</h3>
+        <button id="json-view-close" class="btn btn-ghost btn-sm" aria-label="Close">✕</button>
+      </div>
+      <div class="modal-body">
+        <textarea id="json-view-text" class="input" readonly spellcheck="false" style="width:100%;height:420px;font-family:monospace;font-size:12px;line-height:1.45;resize:vertical;"></textarea>
+      </div>
+      <div class="modal-footer">
+        <button id="json-view-download" class="btn btn-secondary">Download .json</button>
+        <button id="json-view-copy" class="btn btn-primary">Copy JSON</button>
+        <button id="json-view-done" class="btn btn-ghost">Close</button>
+      </div>
     </div>
   </div>
 

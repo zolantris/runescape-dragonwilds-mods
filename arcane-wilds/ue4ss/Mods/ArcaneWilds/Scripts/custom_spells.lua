@@ -11,7 +11,6 @@ local DirectionResolver = require("direction_resolver")
 local CustomSpells = {}
 local ObjectLookupCache = {}
 local AttackIdCounter = 1000
-local CachedDamageFuncLib = nil
 local CachedFloatiesSubsystem = nil
 local CachedBridgeCDO = nil
 local CheckedBridgeAsset = false
@@ -173,7 +172,6 @@ CustomSpells.FindAssetByKeyword = FindAssetByKeywordOnDemand
 function CustomSpells.ClearCache()
     LazyKeywordCache = {}
     ObjectLookupCache = {}
-    CachedDamageFuncLib = nil
     CachedFloatiesSubsystem = nil
     CachedBridgeCDO = nil
     CheckedBridgeAsset = false
@@ -245,17 +243,41 @@ local function NormalizeJsonSpellDef(nameStr, raw, includeDisabled)
     if raw.speed ~= nil then def.speed = tonumber(raw.speed) end
     if raw.clamp ~= nil then def.clamp = ParseBool(raw.clamp, false) end
 
-    if type(raw.runeCost) == "table" then
-        if raw.runeCost.type ~= nil and Trim(tostring(raw.runeCost.type)) ~= "" then
-            def.runeCost = Trim(tostring(raw.runeCost.type)):lower()
+    local function appendRuneCostEntry(list, item, defaultCount)
+        if type(item) == "table" then
+            if item.type ~= nil and Trim(tostring(item.type)) ~= "" then
+                local rType = Trim(tostring(item.type)):lower()
+                local rawCnt = item.count ~= nil and tonumber(item.count) or defaultCount
+                local rCount = (rawCnt ~= nil) and math.floor(rawCnt) or 1
+                table.insert(list, { type = rType, count = rCount })
+            end
+        elseif type(item) == "string" and Trim(item) ~= "" then
+            local rType = Trim(item):lower()
+            local rCount = (defaultCount ~= nil) and math.floor(defaultCount) or 1
+            table.insert(list, { type = rType, count = rCount })
         end
-        if raw.runeCost.count ~= nil then
-            def.runeCount = math.max(1, math.floor(tonumber(raw.runeCost.count) or 1))
-        end
-    elseif type(raw.runeCost) == "string" and Trim(raw.runeCost) ~= "" then
-        def.runeCost = Trim(raw.runeCost):lower()
     end
-    if raw.runeCount ~= nil then
+
+    local parsedRuneCosts = {}
+    local defaultRuneCount = raw.runeCount ~= nil and tonumber(raw.runeCount) or nil
+    local rawRuneSpec = raw.runeCost ~= nil and raw.runeCost or raw.runeCosts
+    if type(rawRuneSpec) == "table" then
+        if rawRuneSpec.type ~= nil then
+            appendRuneCostEntry(parsedRuneCosts, rawRuneSpec, defaultRuneCount)
+        elseif #rawRuneSpec > 0 then
+            for _, item in ipairs(rawRuneSpec) do
+                appendRuneCostEntry(parsedRuneCosts, item, 1)
+            end
+        end
+    elseif type(rawRuneSpec) == "string" and Trim(rawRuneSpec) ~= "" then
+        appendRuneCostEntry(parsedRuneCosts, rawRuneSpec, defaultRuneCount)
+    end
+
+    if #parsedRuneCosts > 0 then
+        def.runeCosts = parsedRuneCosts
+        def.runeCost = parsedRuneCosts[1].type
+        def.runeCount = math.max(1, parsedRuneCosts[1].count)
+    elseif raw.runeCount ~= nil then
         def.runeCount = math.max(1, math.floor(tonumber(raw.runeCount) or 1))
     end
 
@@ -344,6 +366,7 @@ local function NormalizeJsonSpellDef(nameStr, raw, includeDisabled)
     if raw.suppressDirectHealth ~= nil then def.suppressDirectHealth = ParseBool(raw.suppressDirectHealth, false) end
     if raw.damageGE ~= nil then def.damageGE = tostring(raw.damageGE) end
     if raw.damageClass ~= nil then def.damageClass = tostring(raw.damageClass):lower() end
+    if raw.damageType ~= nil then def.damageType = tostring(raw.damageType):lower() end
     if raw.damageForce ~= nil then def.damageForce = tonumber(raw.damageForce) end
     if raw.floatieOffsetZ ~= nil then def.floatieOffsetZ = tonumber(raw.floatieOffsetZ) end
     if raw.forceFloatie ~= nil then def.forceDamageFloatie = ParseBool(raw.forceFloatie, false) end
@@ -722,6 +745,15 @@ function CustomSpells.ValidateDefinitions(defs)
         if def.runeCount ~= nil and (type(def.runeCount) ~= "number" or def.runeCount < 1) then
             addErr(keyLower, "runeCost.count", "INVALID_RANGE", "Rune count must be at least 1.")
         end
+        if type(def.runeCosts) == "table" then
+            for idx, rc in ipairs(def.runeCosts) do
+                if type(rc) ~= "table" or not rc.type or rc.type == "" then
+                    addErr(keyLower, "runeCost[" .. tostring(idx) .. "].type", "MISSING_FIELD", "Rune type must be a non-empty string.")
+                elseif type(rc.count) ~= "number" or rc.count < 1 then
+                    addErr(keyLower, "runeCost[" .. tostring(idx) .. "].count", "INVALID_RANGE", "Rune count must be at least 1.")
+                end
+            end
+        end
         if def.requiredMagicLevel ~= nil and (type(def.requiredMagicLevel) ~= "number" or def.requiredMagicLevel < 0) then
             addErr(keyLower, "requiredMagicLevel", "INVALID_RANGE", "Required magic level cannot be negative.")
         end
@@ -913,11 +945,24 @@ function CustomSpells.BuildCustomRegistryEntries(defs, spellRegistry, spellChain
             local effectiveCategory = def.category or (baseEntry and baseEntry.categoryTag) or "Custom"
 
             local mergedCosts = {}
-            if def.runeCost and runeCache and runeCache[def.runeCost] then
+            if type(def.runeCosts) == "table" and #def.runeCosts > 0 then
+                for _, rc in ipairs(def.runeCosts) do
+                    local rObj = runeCache and runeCache[rc.type] or nil
+                    if rObj and rObj:IsValid() then
+                        table.insert(mergedCosts, {
+                            itemData = rObj,
+                            itemName = extractShortFn(safeGetNameFn(rObj)),
+                            runeType = rc.type,
+                            count = math.max(1, math.floor(tonumber(rc.count) or 1))
+                        })
+                    end
+                end
+            elseif def.runeCost and runeCache and runeCache[def.runeCost] then
                 local rObj = runeCache[def.runeCost]
                 table.insert(mergedCosts, {
                     itemData = rObj,
                     itemName = extractShortFn(safeGetNameFn(rObj)),
+                    runeType = def.runeCost,
                     count = def.runeCount or 1
                 })
             elseif baseEntry and baseEntry.costItems then
@@ -940,6 +985,7 @@ function CustomSpells.BuildCustomRegistryEntries(defs, spellRegistry, spellChain
                 costItems = mergedCosts,
                 runeCost = def.runeCost,
                 runeCount = def.runeCount,
+                runeCosts = def.runeCosts,
                 prevSpellObj = baseEntry and baseEntry.prevSpellObj or nil,
                 categoryTag = effectiveCategory,
                 stepIndex = baseEntry and baseEntry.stepIndex or 0,
@@ -1129,13 +1175,46 @@ local function MakeVectorTable(v, fallbackZ)
     return { X = 0.0, Y = 0.0, Z = fallbackZ or 0.0 }
 end
 
+local ELEMENTAL_DAMAGE_TYPE_MAP = {
+    air   = { key = "air",   tag = "Damage.Type.Air" },
+    wind  = { key = "air",   tag = "Damage.Type.Air" },
+    fire  = { key = "fire",  tag = "Damage.Type.Fire" },
+    water = { key = "water", tag = "Damage.Type.Water" },
+    ice   = { key = "water", tag = "Damage.Type.Water" },
+    earth = { key = "earth", tag = "Damage.Type.Earth" }
+}
+
+local function ResolveDamageType(entry)
+    local def = entry and entry.customDef or nil
+    local candidates = {
+        def and def.damageType or false,
+        def and def.damageClass or false,
+        entry and entry.categoryTag or false,
+        def and def.category or false
+    }
+    for i = 1, 4 do
+        local raw = candidates[i]
+        if raw and tostring(raw) ~= "" then
+            local low = Trim(tostring(raw)):lower():gsub("_wand$", ""):gsub("_hold$", "")
+            if low == "none" then
+                return nil, nil
+            end
+            local mapped = ELEMENTAL_DAMAGE_TYPE_MAP[low]
+            if mapped then
+                return mapped.key, mapped.tag
+            end
+        end
+    end
+    return nil, nil
+end
+
 local function ResolveDamageClassByte(entry)
     local raw = entry and entry.customDef and entry.customDef.damageClass or nil
     if raw then
         local l = tostring(raw):lower()
         if l == "none" or l == "0" then return 0 end
         if l == "melee" or l == "1" or l == "slash" or l == "crush" or l == "stab" then return 1 end
-        if l == "magical" or l == "magic" or l == "2" or l == "spell" then return 2 end
+        if l == "magical" or l == "magic" or l == "2" or l == "spell" or ELEMENTAL_DAMAGE_TYPE_MAP[l] then return 2 end
         if l == "ranged" or l == "range" or l == "3" then return 3 end
     end
     local sLow = tostring(entry and entry.shortName or ""):lower()
@@ -1143,21 +1222,6 @@ local function ResolveDamageClassByte(entry)
         return 1 -- EDamageClass::Melee
     end
     return 2 -- EDamageClass::Magical
-end
-
-local function GetDamageFunctionLibrary()
-    if IsValidUObject(CachedDamageFuncLib) then
-        return CachedDamageFuncLib
-    end
-    local lib = nil
-    pcall(function()
-        lib = StaticFindObject("/Script/Dominion.Default__DamageFunctionLibrary")
-    end)
-    if IsValidUObject(lib) then
-        CachedDamageFuncLib = lib
-        return lib
-    end
-    return nil
 end
 
 local function GetDamageFloatiesSubsystem()
@@ -1311,63 +1375,6 @@ local function ReadActorHealth(healthComp)
     return hp
 end
 
-local function GetWorldTimeSecondsSafe(actorObj)
-    local t = 0.0
-    pcall(function()
-        local gpStatics = StaticFindObject("/Script/Engine.Default__GameplayStatics")
-        if IsValidUObject(gpStatics) and HasUFunc(gpStatics, "GetTimeSeconds") and IsValidUObject(actorObj) then
-            t = tonumber(gpStatics:GetTimeSeconds(actorObj)) or 0.0
-        end
-    end)
-    return t
-end
-
-local function BuildFullDominionDamageEventTable(instigatorPawn, amtNum, dmgClassByte, instLoc, victimLoc, victimFwd, forceVal, attackId)
-    local instVec = MakeVectorTable(instLoc, 0.0)
-    local vicVec = MakeVectorTable(victimLoc, 0.0)
-    local fwdVec = MakeVectorTable(victimFwd, 0.0)
-    if fwdVec.X == 0.0 and fwdVec.Y == 0.0 and fwdVec.Z == 0.0 then
-        fwdVec.X = 1.0
-    end
-    return {
-        Amount = amtNum,
-        AmountAbsorbedByShield = 0.0,
-        DamageClass = dmgClassByte,
-        TypeDamagesArray = {
-            ArraySize = 1,
-            TypeDamages = {
-                {
-                    StatusEffect = 0, -- EStatusEffectType::None
-                    Types = { GameplayTags = {} },
-                    Amount = amtNum
-                }
-            }
-        },
-        TypeDamagesOutcome = { 0 }, -- ETypeDamageOutcome::Neutral
-        Instigator = instigatorPawn,
-        Source = instigatorPawn,
-        InstigatorLocation = instVec,
-        VictimForward = fwdVec,
-        VictimLocation = vicVec,
-        ModifierMessageTags = {},
-        Directionality = 5, -- EReactionDirectionality::Outwards
-        Force = forceVal,
-        AttackProperties = 0,
-        StaminaCostMultiplier = 0.0,
-        HitReaction = nil,
-        GEHandlesArray = {
-            ArraySize = 0,
-            Handles = {}
-        },
-        DamageProperties = 0,
-        AttackId = attackId,
-        bIsFatalHit = false,
-        Seed = 1,
-        CachedDamageShouldHitReact = true,
-        ID = attackId
-    }
-end
-
 local function MakeFStringArg(strVal)
     local s = tostring(strVal or "")
     local fstr = nil
@@ -1391,6 +1398,7 @@ local function ApplyDominionBlueprintDamage(targetActor, instigatorPawn, dmgAmou
 
     local amtNum = tonumber(dmgAmount) or 65.0
     local dmgClassByte = ResolveDamageClassByte(entry)
+    local dmgTypeKey, dmgTypeTag = ResolveDamageType(entry)
     local forceVal = tonumber(entry and entry.customDef and entry.customDef.damageForce) or 260.0
     local floatieOffsetZ = tonumber(entry and entry.customDef and entry.customDef.floatieOffsetZ) or 90.0
     local skipDirectHp = (entry and entry.customDef and entry.customDef.suppressDirectHealth == true)
@@ -1428,7 +1436,19 @@ local function ApplyDominionBlueprintDamage(targetActor, instigatorPawn, dmgAmou
 
     -- Tier 1: Cooked IoStore Blueprint bridge (only primitives/pointers cross Lua -> UE boundary)
     local bridgeCDO = GetDamageBridgeCDO(entry)
-    if HasUFunc(bridgeCDO, "ApplyArcaneWildsDamage") then
+    if dmgTypeTag and HasUFunc(bridgeCDO, "ApplyArcaneWildsTypedDamage") then
+        local okB, resB = pcall(function()
+            return bridgeCDO:ApplyArcaneWildsTypedDamage(
+                targetActor, instigatorPawn, amtNum, dmgClassByte, MakeFStringArg(dmgTypeTag), hitVec, instVec, forceVal, attackId)
+        end)
+        local dropped = DidHealthDrop()
+        table.insert(traceParts, string.format("BPBridgeTyped(%s,ok=%s,res=%s,dropped=%s)",
+            tostring(dmgTypeKey), tostring(okB), tostring(resB), tostring(dropped)))
+        if (okB and resB == true) or dropped then
+            damageApplied = true
+            usedNativePipeline = true
+        end
+    elseif HasUFunc(bridgeCDO, "ApplyArcaneWildsDamage") then
         local okB, resB = pcall(function()
             return bridgeCDO:ApplyArcaneWildsDamage(
                 targetActor, instigatorPawn, amtNum, dmgClassByte, hitVec, instVec, forceVal, attackId)
@@ -1493,9 +1513,11 @@ local function ApplyRolledImpactDamage(pawn, loc, minDmg, maxDmg, radius, entry,
     local lo, hi = ProgressionScaling.ScaleDamageRange(minDmg, maxDmg or minDmg, scaleMult)
     local rolledDmg = (hi > lo) and math.random(lo, hi) or lo
     if logFn and scaleBrk and scaleBrk.mode ~= "none" then
-        logFn(string.format("ImpactDamage [%s] scaled %d..%d -> %d..%d (%.2fx: staff=%.2fx[T%d] * skill=%.2fx * attr=%.2fx)",
+        logFn(string.format("ImpactDamage [%s] scaled %d..%d -> %d..%d (%.2fx: tier=T%d[%s] powerLv=%.1f tierMult=%.2fx weaponMult=%.2fx staff=%.2fx * skill=%.2fx * attr=%.2fx)",
             tostring(entry and entry.shortName), math.floor(tonumber(minDmg) or 0), math.floor(tonumber(maxDmg or minDmg) or 0),
-            lo, hi, scaleMult, scaleBrk.staffMult, scaleBrk.tier, scaleBrk.skillMult, scaleBrk.attrMult))
+            lo, hi, scaleMult, tonumber(scaleBrk.tier) or 0, tostring(scaleBrk.tierSource or "weapon"),
+            tonumber(scaleBrk.equipmentPowerLevel) or 0, tonumber(scaleBrk.tierMult) or 1.0,
+            tonumber(scaleBrk.weaponMult) or 1.0, scaleBrk.staffMult, scaleBrk.skillMult, scaleBrk.attrMult))
     end
     local rad = tonumber(radius) or 350.0
     local rSq = rad * rad
@@ -1669,8 +1691,6 @@ function CustomSpells.TickProjectileImpactAoE(state, pawn, combatMagic, config)
         if pawn and pawn:IsValid() then
             FireImpactAtLocation(pawn, p, targetLoc, config)
         end
-    elseif age >= 4.0 then
-        state.PendingImpactAoE = nil
     end
 end
 
@@ -2052,10 +2072,12 @@ local function ExecuteHitPulse(pawn, centerLoc, centerRot, hitParams, entry, saf
     local maxTargets = tonumber(p.maxTargets)
 
     if scaleBrk and scaleBrk.mode ~= "none" then
-        logHb(string.format("TimelineHit Scale [%s]: base=%d..%d -> scaled=%d..%d (%.2fx [%s]: weapon=%s T%d*%.2f, skill=%.2fx, attr=%.2fx)",
+        logHb(string.format("TimelineHit Scale [%s]: base=%d..%d -> scaled=%d..%d (%.2fx [%s]: weapon=%s tier=T%d[%s] powerLv=%.1f tierMult=%.2fx weaponMult=%.2fx, skill=%.2fx, attr=%.2fx)",
             tostring(entry and entry.shortName or "TimelineHit"), math.floor(minD), math.floor(maxD), lo, hi,
             scaleMult, tostring(scaleBrk.mode), tostring(scaleBrk.weaponName), tonumber(scaleBrk.tier) or 0,
-            tonumber(scaleBrk.weaponMult) or 1.0, tonumber(scaleBrk.skillMult) or 1.0, tonumber(scaleBrk.attrMult) or 1.0))
+            tostring(scaleBrk.tierSource or "weapon"), tonumber(scaleBrk.equipmentPowerLevel) or 0,
+            tonumber(scaleBrk.tierMult) or 1.0, tonumber(scaleBrk.weaponMult) or 1.0,
+            tonumber(scaleBrk.skillMult) or 1.0, tonumber(scaleBrk.attrMult) or 1.0))
     end
 
     -- Build a lightweight effective entry overlay so cue-level class/force/GE overrides apply cleanly
@@ -2064,10 +2086,12 @@ local function ExecuteHitPulse(pawn, centerLoc, centerRot, hitParams, entry, saf
         for k, v in pairs(entry.customDef) do effDef[k] = v end
     end
     if p.damageClass and p.damageClass ~= "" then effDef.damageClass = p.damageClass:lower() end
+    if p.damageType and p.damageType ~= "" then effDef.damageType = p.damageType:lower() end
     if p.force ~= nil then effDef.damageForce = tonumber(p.force) end
     if p.ge and p.ge ~= "" then effDef.damageGE = p.ge end
     local effEntry = {
         shortName = entry and entry.shortName or "TimelineHit",
+        categoryTag = entry and entry.categoryTag or nil,
         customDef = effDef
     }
 
@@ -2487,6 +2511,8 @@ function CustomSpells.ClearAllCrowdControl(debugLogFn)
 end
 
 CustomSpells.ApplyDominionBlueprintDamage = ApplyDominionBlueprintDamage
+CustomSpells.ResolveDamageClassByte = ResolveDamageClassByte
+CustomSpells.ResolveDamageType = ResolveDamageType
 CustomSpells.DisplayDamageFloatie = DisplayDamageFloatie
 CustomSpells.ExecuteHitPulse = ExecuteHitPulse
 CustomSpells.GetDamageBridgeCDO = GetDamageBridgeCDO

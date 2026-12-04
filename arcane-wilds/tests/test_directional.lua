@@ -85,20 +85,20 @@ T.Suite("DirectionResolver & Directional Spells", function()
         T.AssertEq(DirectionResolver.ResolveFromLocalAxes(0, 0, "forward"), "forward")
     end)
 
-    T.Test("ResolvePlayerDirection projects world input into rotated controller space and reads all input sources", function()
+    T.Test("ResolvePlayerDirection projects world input into pawn facing space and reads all input sources", function()
         Mock.Reset()
-        -- Facing +90 deg (East, +Y is forward, -X is right)
-        local pc = MakePCWithYaw(90)
-        local pawnFwd = MakePawnWithInput({ X = 0, Y = 1, Z = 0 }, 0, "pending")
+        -- Pawn facing +90 deg (East, +Y is forward, -X is right), camera facing 0 deg
+        local pc = MakePCWithYaw(0)
+        local pawnFwd = MakePawnWithInput({ X = 0, Y = 1, Z = 0 }, 90, "pending")
         T.AssertEq(DirectionResolver.ResolvePlayerDirection(pawnFwd, pc), "forward")
 
-        local pawnBack = MakePawnWithInput({ X = 0, Y = -1, Z = 0 }, 0, "last")
+        local pawnBack = MakePawnWithInput({ X = 0, Y = -1, Z = 0 }, 90, "last")
         T.AssertEq(DirectionResolver.ResolvePlayerDirection(pawnBack, pc), "back")
 
-        local pawnRight = MakePawnWithInput({ X = -2048, Y = 0, Z = 0 }, 0, "accel_fn")
+        local pawnRight = MakePawnWithInput({ X = -2048, Y = 0, Z = 0 }, 90, "accel_fn")
         T.AssertEq(DirectionResolver.ResolvePlayerDirection(pawnRight, pc), "right")
 
-        local pawnLeft = MakePawnWithInput({ X = 2048, Y = 0, Z = 0 }, 0, "accel_prop")
+        local pawnLeft = MakePawnWithInput({ X = 2048, Y = 0, Z = 0 }, 90, "accel_prop")
         T.AssertEq(DirectionResolver.ResolvePlayerDirection(pawnLeft, pc), "left")
 
         -- Neutral input -> default
@@ -107,9 +107,57 @@ T.Suite("DirectionResolver & Directional Spells", function()
         T.AssertEq(dirIdle, "back")
         T.AssertTrue(isDef)
 
-        -- Fallback to pawn rotation when PC is nil
+        -- Pawn rotation works when PC is nil
         local pawnActorRot = MakePawnWithInput({ X = -1, Y = 0, Z = 0 }, 180, "pending")
         T.AssertEq(DirectionResolver.ResolvePlayerDirection(pawnActorRot, nil), "forward")
+
+        -- Fallback to PC control rotation when pawn has no actor orientation methods
+        local pc90 = MakePCWithYaw(90)
+        local pawnNoRot = Mock.MakeUObject("DominionPlayerCharacter /Game/Test.PlayerPawnNoRot")
+        pawnNoRot.GetPendingMovementInputVector = function() return { X = 0, Y = 1, Z = 0 } end
+        T.AssertEq(DirectionResolver.ResolvePlayerDirection(pawnNoRot, pc90), "forward")
+    end)
+
+    T.Test("Regression: directional dodge/surge follows pawn facing instead of camera yaw", function()
+        Mock.Reset()
+        local AirMobility = require("air_mobility")
+        -- Camera facing +X (yaw 0)
+        local pc = MakePCWithYaw(0)
+
+        -- Case 1: Player facing toward camera (yaw 180, -X) and pressing S / stick down (-X).
+        -- Relative to player orientation this is "forward", so surge must launch in -X (not flip to +X).
+        local pawnFacingCamera = MakePawnWithInput({ X = -1, Y = 0, Z = 0 }, 180, "pending")
+        pawnFacingCamera.GetActorForwardVector = function() return { X = -1, Y = 0, Z = 0 } end
+        local mc1 = Mock.MakeUObject("CharacterMovementComponent /Game/Test.CharMove1")
+        mc1.MovementMode = 3
+        mc1.Velocity = { X = 0, Y = 0, Z = 0 }
+        mc1.SetMovementMode = function(self, mode) self.MovementMode = mode end
+        pawnFacingCamera.CharacterMovement = mc1
+
+        T.AssertEq(DirectionResolver.ResolvePlayerDirection(pawnFacingCamera, pc, "forward"), "forward")
+        local state1 = {}
+        local ok1 = AirMobility.ExecuteSurgeCue(1.0, { direction = "input", speed = 1200, dur = 0.25 }, state1, pc, pawnFacingCamera)
+        T.AssertTrue(ok1)
+        T.AssertNear(mc1.Velocity.X, -1200, 1.0)
+        T.AssertNear(mc1.Velocity.Y, 0, 1.0)
+
+        -- Case 2: Player facing right (yaw 90, +Y) and pressing W / stick up (+X).
+        -- Relative to player orientation (+Y), +X is 90 deg counter-clockwise -> "left",
+        -- and rotating (+Y) by "left" launches in +X (the direction the stick is held).
+        local pawnFacingRight = MakePawnWithInput({ X = 1, Y = 0, Z = 0 }, 90, "pending")
+        pawnFacingRight.GetActorForwardVector = function() return { X = 0, Y = 1, Z = 0 } end
+        local mc2 = Mock.MakeUObject("CharacterMovementComponent /Game/Test.CharMove2")
+        mc2.MovementMode = 3
+        mc2.Velocity = { X = 0, Y = 0, Z = 0 }
+        mc2.SetMovementMode = function(self, mode) self.MovementMode = mode end
+        pawnFacingRight.CharacterMovement = mc2
+
+        T.AssertEq(DirectionResolver.ResolvePlayerDirection(pawnFacingRight, pc, "forward"), "left")
+        local state2 = {}
+        local ok2 = AirMobility.ExecuteSurgeCue(2.0, { direction = "input", speed = 1200, dur = 0.25 }, state2, pc, pawnFacingRight)
+        T.AssertTrue(ok2)
+        T.AssertNear(mc2.Velocity.X, 1200, 1.0)
+        T.AssertNear(mc2.Velocity.Y, 0, 1.0)
     end)
 
     T.Test("NormalizeDirectionalMap and PickDirectionalValue handle aliases and fallbacks", function()
@@ -299,5 +347,25 @@ T.Suite("DirectionResolver & Directional Spells", function()
         -- Self-cycle returns false safely without infinite recursion
         local okCycle = CombatEngine.TriggerSpellEntryForPlayer({}, state, pawnFwd, spellRegistry["cyclespell"], nil, nil, false)
         T.AssertFalse(okCycle)
+    end)
+
+    T.Test("ResolvePlayerDirection falls back to GetActorRotation and pawn:GetController():GetControlRotation for basis yaw", function()
+        Mock.Reset()
+        -- 1. Fallback to pawn:GetActorRotation() (yaw=90 -> +Y is forward)
+        local pawnRot = Mock.MakeUObject("DominionPlayerCharacter /Game/PawnRot.PawnRot", {
+            GetActorRotation = function() return { Pitch = 0, Yaw = 90, Roll = 0 } end,
+            GetPendingMovementInputVector = function() return { X = 0, Y = 1, Z = 0 } end,
+        })
+        T.AssertEq(DirectionResolver.ResolvePlayerDirection(pawnRot, nil), "forward")
+
+        -- 2. Fallback to pawn:GetController():GetControlRotation() (yaw=90 -> +Y is forward)
+        local ctrl = Mock.MakeUObject("PlayerController /Game/Ctrl.Ctrl", {
+            GetControlRotation = function() return { Pitch = 0, Yaw = 90, Roll = 0 } end,
+        })
+        local pawnCtrl = Mock.MakeUObject("DominionPlayerCharacter /Game/PawnCtrl.PawnCtrl", {
+            GetController = function() return ctrl end,
+            GetPendingMovementInputVector = function() return { X = 0, Y = 1, Z = 0 } end,
+        })
+        T.AssertEq(DirectionResolver.ResolvePlayerDirection(pawnCtrl, nil), "forward")
     end)
 end)

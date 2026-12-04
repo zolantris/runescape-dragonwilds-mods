@@ -15,7 +15,7 @@ if not package.path:find(SCRIPTS_DIR, 1, true) then
     package.path = SCRIPTS_DIR .. "?.lua;" .. package.path
 end
 
-local Paths = {
+local Paths                = {
     CONFIG_PATH             = MOD_DIR .. "config.txt",
     COMBO_RULES_JSON_PATH   = MOD_DIR .. "combo_rules.json",
     COMBO_RULES_PATH        = MOD_DIR .. "combo_rules.txt",
@@ -24,6 +24,7 @@ local Paths = {
     CUSTOM_SPELLS_PATH      = MOD_DIR .. "custom_spells.txt",
     QUICK_CAST_JSON_PATH    = MOD_DIR .. "quick_cast.json",
     QUICK_CAST_PATH         = MOD_DIR .. "quick_cast.txt",
+    UTILITY_SPELLS_PATH     = MOD_DIR .. "utility_spells.json",
     DETECTED_PATH           = MOD_DIR .. "detected_spells.txt",
     DETECTED_VFX_PATH       = MOD_DIR .. "detected_vfx.txt",
     DETECTED_CATALOG_PATH   = MOD_DIR .. "detected_catalog.json",
@@ -31,26 +32,30 @@ local Paths = {
     SFX_NAMES_PATH          = MOD_DIR .. "sfx_names.txt"
 }
 
-local SpellScanner   = require("spell_scanner")
-local CustomSpells   = require("custom_spells")
-local TimelineRunner = require("timeline_runner")
-local ConfigManager  = require("config_manager")
-local EquipmentRunes = require("equipment_runes")
-local CombatEngine   = require("combat_engine")
-local ProgressionScaling = require("progression_scaling")
-local InputBlocker   = require("input_blocker")
-local AssetCatalog   = require("asset_catalog")
-local AirMobility    = require("air_mobility")
+local SpellScanner         = require("spell_scanner")
+local CustomSpells         = require("custom_spells")
+local UtilitySpells        = require("utility_spells")
+local TimelineRunner       = require("timeline_runner")
+local ConfigManager        = require("config_manager")
+local EquipmentRunes       = require("equipment_runes")
+local CombatEngine         = require("combat_engine")
+local ProgressionScaling   = require("progression_scaling")
+local InputBlocker         = require("input_blocker")
+local AssetCatalog         = require("asset_catalog")
+local AirMobility          = require("air_mobility")
+local SpellDamageScaler    = require("spell_damage_scaler")
+local StaminaCost          = require("stamina_cost")
 
-local UserPaths = ConfigManager.BuildUserPaths(ConfigManager.ResolveUserDir())
+local UserPaths            = ConfigManager.BuildUserPaths(ConfigManager.ResolveUserDir())
 Paths.USER_DIR             = UserPaths.USER_DIR
 Paths.USER_SPELLS_PATH     = UserPaths.USER_SPELLS_PATH
 Paths.USER_COMBOS_PATH     = UserPaths.USER_COMBOS_PATH
 Paths.USER_QUICK_CAST_PATH = UserPaths.USER_QUICK_CAST_PATH
+Paths.USER_CONFIG_PATH     = UserPaths.USER_CONFIG_PATH
 
-local Config = ConfigManager.CreateDefaultConfig()
+local Config               = ConfigManager.CreateDefaultConfig()
 
-local State = {
+local State                = {
     ModifierHeld = false,
     AnchorElement = nil,
     LastKnownEquippedElement = nil,
@@ -184,7 +189,8 @@ local function RunDebugInspection()
     if not Config.AllowDebugCommands then return end
     ConfigManager.LoadConfigFile(Paths, Config, State, Log, true)
     RefreshSpells()
-    Log("=== DEBUG DUMP (combo_rules.json, custom_spells.json & spell_names.txt reloaded; detected_spells.txt updated) ===")
+    Log(
+        "=== DEBUG DUMP (combo_rules.json, custom_spells.json & spell_names.txt reloaded; detected_spells.txt updated) ===")
     local pc, pawn, combatMagic, actionPerformer = GetPlayerPawnAndComponents()
     if pawn and pawn:IsValid() then
         EquipmentRunes.DetectEquippedCategory(pawn, combatMagic, State, DebugLog)
@@ -197,7 +203,8 @@ local function RunDebugInspection()
         .. " | LoadedRules=" .. tostring(#State.ParsedMacros))
     ProgressionScaling.LogDebugSummary(Config, State, pc, pawn, Log)
     Log("QuickCastInputBlocker: " .. InputBlocker.GetDebugStatus(State))
-    ConfigManager.LogParsedMacrosSpellMapping(Config, State, Log, "SHIFT+DebugHotkey: Combo Rules -> Direct Spell Asset Mapping")
+    ConfigManager.LogParsedMacrosSpellMapping(Config, State, Log,
+        "SHIFT+DebugHotkey: Combo Rules -> Direct Spell Asset Mapping")
     if pawn and pawn:IsValid() then
         local targets = { combatMagic, actionPerformer, pawn.InputBuffer }
         for _, obj in ipairs(targets) do
@@ -374,11 +381,14 @@ local function IsQuickCastModifierSatisfied(pc, modName)
     local down = false
     pcall(function()
         if m == "SHIFT" then
-            down = pc:IsInputKeyDown({ KeyName = FName("LeftShift") }) or pc:IsInputKeyDown({ KeyName = FName("RightShift") })
+            down = pc:IsInputKeyDown({ KeyName = FName("LeftShift") }) or
+                pc:IsInputKeyDown({ KeyName = FName("RightShift") })
         elseif m == "ALT" then
-            down = pc:IsInputKeyDown({ KeyName = FName("LeftAlt") }) or pc:IsInputKeyDown({ KeyName = FName("RightAlt") })
+            down = pc:IsInputKeyDown({ KeyName = FName("LeftAlt") }) or
+                pc:IsInputKeyDown({ KeyName = FName("RightAlt") })
         elseif m == "CTRL" or m == "CONTROL" then
-            down = pc:IsInputKeyDown({ KeyName = FName("LeftControl") }) or pc:IsInputKeyDown({ KeyName = FName("RightControl") })
+            down = pc:IsInputKeyDown({ KeyName = FName("LeftControl") }) or
+                pc:IsInputKeyDown({ KeyName = FName("RightControl") })
         elseif InputBlocker.GetSharedActionName(m) then
             for _, sk in ipairs(InputBlocker.ResolveSharedAction(State, m)) do
                 if pc:IsInputKeyDown({ KeyName = FName(sk) }) then
@@ -480,13 +490,15 @@ local function PollQuickCastHotkeys(now, pc, pawn, combatMagic)
                         ConfigManager.ResolveQuickCastEntry,
                         function(ruleText)
                             local rs = ruleText:match(";$") and ruleText or (ruleText .. ";")
-                            return RuleParser.ParseWeightedMacros(rs, State.NameMapByCat, State.GlobalNameMap, State.DiscoveredLookup)
+                            return RuleParser.ParseWeightedMacros(rs, State.NameMapByCat, State.GlobalNameMap,
+                                State.DiscoveredLookup)
                         end,
                         ConfigManager.ResolveStepEntry)
                     targetStr = effectiveTarget ~= "" and effectiveTarget or targetStr
                     if effectiveIsCombo then
                         local ruleStr = targetStr:match(";$") and targetStr or (targetStr .. ";")
-                        local parsed = RuleParser.ParseWeightedMacros(ruleStr, State.NameMapByCat, State.GlobalNameMap, State.DiscoveredLookup)
+                        local parsed = RuleParser.ParseWeightedMacros(ruleStr, State.NameMapByCat, State.GlobalNameMap,
+                            State.DiscoveredLookup)
                         if parsed and parsed[1] then
                             local st1 = parsed[1].stages[1]
                             local sd1 = st1 and st1.steps[1]
@@ -503,30 +515,58 @@ local function PollQuickCastHotkeys(now, pc, pawn, combatMagic)
                                     State._LastQuickCastTime = now
                                     ProgressionScaling.NotifySpellLocked(Config, pc, pawn, lockInfo, Log)
                                     firedAny = true
-                                else
+                                elseif not ent1 then
                                     State._LastQuickCastTime = now
-                                    State.ActiveMacro = parsed[1]
-                                    State.CastStartedWithMagicWeapon = (State.HasMagicWeaponEquipped == true)
-                                    State.StageIndex = 1
-                                    State.StepInStage = 1
-                                    State.StepInFlight = false
-                                    State.InFlightSpellObj = nil
-                                    State._LastTriggeredSpellPtr = nil
-                                    Log(string.format("QuickCast #%d [%s%s] -> Combo: %s", idx, prefix, tostring(triggeredKey), targetStr))
-                                    CombatEngine.ApplyStageSpeedAndPriming(Config, State, combatMagic, st1, 1, pawn, DebugLog)
-                                    if ent1 then
+                                    Log(string.format("QuickCast #%d [%s%s]: combo '%s' first spell not found in loaded/custom spells",
+                                        idx, prefix, tostring(triggeredKey), targetStr))
+                                    ProgressionScaling.NotifyQuickCastUnavailable(Config, pc, pawn, targetStr, Log)
+                                    firedAny = true
+                                else
+                                    local hasRunes, runeInfo = EquipmentRunes.HasSufficientRunesForSpellEntry(
+                                        Config, State, pawn, ent1, DebugLog)
+                                    local hasStamina, staminaInfo = true, nil
+                                    if hasRunes then
+                                        hasStamina, staminaInfo = StaminaCost.HasSufficientStaminaForSpellEntry(
+                                            pawn, ent1, DebugLog)
+                                    end
+                                    if not hasRunes then
+                                        State._LastQuickCastTime = now
+                                        ProgressionScaling.NotifyInsufficientRunes(Config, pc, pawn, ent1, runeInfo, Log)
+                                        firedAny = true
+                                    elseif not hasStamina then
+                                        State._LastQuickCastTime = now
+                                        ProgressionScaling.NotifyInsufficientStamina(Config, pc, pawn, ent1, staminaInfo, Log)
+                                        firedAny = true
+                                    else
+                                        State._LastQuickCastTime = now
+                                        State.ActiveMacro = parsed[1]
+                                        State.CastStartedWithMagicWeapon = (State.HasMagicWeaponEquipped == true)
+                                        State.StageIndex = 1
+                                        State.StepInStage = 1
+                                        State.StepInFlight = false
+                                        State.InFlightSpellObj = nil
+                                        State._LastTriggeredSpellPtr = nil
+                                        Log(string.format("QuickCast #%d [%s%s] -> Combo: %s", idx, prefix,
+                                            tostring(triggeredKey), targetStr))
+                                        CombatEngine.ApplyStageSpeedAndPriming(Config, State, combatMagic, st1, 1, pawn,
+                                            DebugLog)
                                         State.LastAutoAttackTime = now
                                         State.LastTriggeredSpellTime = now
                                         State.StepInFlight = true
                                         State.InFlightSpellObj = ent1.spellObj
                                         State.InFlightStartedTime = now
-                                        CombatEngine.TriggerSpellEntryForPlayer(Config, State, pawn, ent1, DebugLog, combatMagic, true)
+                                        CombatEngine.TriggerSpellEntryForPlayer(Config, State, pawn, ent1, DebugLog,
+                                            combatMagic, true)
+                                        firedAny = true
                                     end
-                                    firedAny = true
                                 end
                             end
                         else
-                            Log(string.format("QuickCast #%d [%s%s]: combo '%s' failed to parse", idx, prefix, tostring(triggeredKey), targetStr))
+                            State._LastQuickCastTime = now
+                            Log(string.format("QuickCast #%d [%s%s]: combo '%s' failed to parse", idx, prefix,
+                                tostring(triggeredKey), targetStr))
+                            ProgressionScaling.NotifyQuickCastUnavailable(Config, pc, pawn, targetStr, Log)
+                            firedAny = true
                         end
                     else
                         local entry = ResolveQuickCastEntry(targetStr)
@@ -534,30 +574,56 @@ local function PollQuickCastHotkeys(now, pc, pawn, combatMagic)
                             local blockedByInFlight, blockReason = CombatEngine.ShouldBlockForInFlightCast(
                                 Config, State, pawn, combatMagic, entry)
                             if blockedByInFlight then
-                                DebugLog(string.format("QuickCast #%d [%s%s] -> %s skipped (%s, PreventAbilityCanceling=true)",
-                                    idx, prefix, tostring(triggeredKey), tostring(entry.shortName or targetStr), tostring(blockReason)))
+                                DebugLog(string.format(
+                                    "QuickCast #%d [%s%s] -> %s skipped (%s, PreventAbilityCanceling=true)",
+                                    idx, prefix, tostring(triggeredKey), tostring(entry.shortName or targetStr),
+                                    tostring(blockReason)))
                             else
-                                local spellUnlocked, lockInfo = ProgressionScaling.CheckSpellUnlocked(Config, pc, pawn, entry)
+                                local spellUnlocked, lockInfo = ProgressionScaling.CheckSpellUnlocked(Config, pc, pawn,
+                                    entry)
                                 if not spellUnlocked then
                                     State._LastQuickCastTime = now
                                     ProgressionScaling.NotifySpellLocked(Config, pc, pawn, lockInfo, Log)
                                     firedAny = true
                                 else
-                                    State._LastQuickCastTime = now
-                                    State.LastAutoAttackTime = now
-                                    State.LastTriggeredSpellTime = now
-                                    State._LastTriggeredSpellPtr = nil
-                                    State.ActiveMacro = nil
-                                    State.PendingAnchorReturn = false
-                                    State.StepInFlight = false
-                                    State.InFlightSpellObj = nil
-                                    Log(string.format("QuickCast #%d [%s%s] -> %s", idx, prefix, tostring(triggeredKey), tostring(entry.shortName or targetStr)))
-                                    CombatEngine.TriggerSpellEntryForPlayer(Config, State, pawn, entry, DebugLog, combatMagic, true)
-                                    firedAny = true
+                                    local hasRunes, runeInfo = EquipmentRunes.HasSufficientRunesForSpellEntry(
+                                        Config, State, pawn, entry, DebugLog)
+                                    local hasStamina, staminaInfo = true, nil
+                                    if hasRunes then
+                                        hasStamina, staminaInfo = StaminaCost.HasSufficientStaminaForSpellEntry(
+                                            pawn, entry, DebugLog)
+                                    end
+                                    if not hasRunes then
+                                        State._LastQuickCastTime = now
+                                        ProgressionScaling.NotifyInsufficientRunes(Config, pc, pawn, entry, runeInfo, Log)
+                                        firedAny = true
+                                    elseif not hasStamina then
+                                        State._LastQuickCastTime = now
+                                        ProgressionScaling.NotifyInsufficientStamina(Config, pc, pawn, entry, staminaInfo, Log)
+                                        firedAny = true
+                                    else
+                                        State._LastQuickCastTime = now
+                                        State.LastAutoAttackTime = now
+                                        State.LastTriggeredSpellTime = now
+                                        State._LastTriggeredSpellPtr = nil
+                                        State.ActiveMacro = nil
+                                        State.PendingAnchorReturn = false
+                                        State.StepInFlight = false
+                                        State.InFlightSpellObj = nil
+                                        Log(string.format("QuickCast #%d [%s%s] -> %s", idx, prefix, tostring(triggeredKey),
+                                            tostring(entry.shortName or targetStr)))
+                                        CombatEngine.TriggerSpellEntryForPlayer(Config, State, pawn, entry, DebugLog,
+                                            combatMagic, true)
+                                        firedAny = true
+                                    end
                                 end
                             end
                         else
-                            Log(string.format("QuickCast #%d [%s%s]: spell '%s' not found in loaded/custom spells", idx, prefix, tostring(triggeredKey), targetStr))
+                            State._LastQuickCastTime = now
+                            Log(string.format("QuickCast #%d [%s%s]: spell '%s' not found in loaded/custom spells", idx,
+                                prefix, tostring(triggeredKey), targetStr))
+                            ProgressionScaling.NotifyQuickCastUnavailable(Config, pc, pawn, targetStr, Log)
+                            firedAny = true
                         end
                     end
                 end
@@ -585,7 +651,8 @@ local function PollHotkeyListener(pc)
             Config.DebugHotkey = kName
             State.BoundDebugKey = nil
             ConfigManager.SaveConfigFile(Paths, Config)
-            Log("Captured new DebugHotkey via input listener: [" .. kName .. "] (saved to config.txt; press SHIFT + " .. kName .. " for debug dump)")
+            Log("Captured new DebugHotkey via input listener: [" ..
+                kName .. "] (saved to config.txt; press SHIFT + " .. kName .. " for debug dump)")
             return
         end
     end
@@ -595,7 +662,8 @@ local function StartHotkeyListener()
     if State.ListeningForDebugHotkey then return end
     State.ListeningForDebugHotkey = true
     State.ListenerStartedAt = os.clock()
-    Log("Hotkey listener ACTIVE: press any bindable key (e.g. F9, F10, BackSlash, Insert, NumPadOne) to bind DebugHotkey...")
+    Log(
+        "Hotkey listener ACTIVE: press any bindable key (e.g. F9, F10, BackSlash, Insert, NumPadOne) to bind DebugHotkey...")
 end
 
 local function BindDebugHotkey()
@@ -635,7 +703,8 @@ local function BindDebugHotkey()
             end)
         end)
     end
-    Log("Debug dump hotkey bound to: SHIFT + " .. tostring(normalized) .. " (set DebugHotkey=LISTEN in config.txt to rebind interactively)")
+    Log("Debug dump hotkey bound to: SHIFT + " ..
+        tostring(normalized) .. " (set DebugHotkey=LISTEN in config.txt to rebind interactively)")
 end
 
 local function LaunchWebEditor()
@@ -694,7 +763,8 @@ end
 
 local function TickAnchorReturn(now, pc, pawn, combatMagic)
     local anchor = EquipmentRunes.DetectEquippedCategory(pawn, combatMagic, State, DebugLog)
-    local wantsComboContinue = State.ModifierHeld and ((Config.TriggerComboOnModifierHold == true) or CombatEngine.IsPrimaryAttackDown(pc))
+    local wantsComboContinue = State.ModifierHeld and
+        ((Config.TriggerComboOnModifierHold == true) or CombatEngine.IsPrimaryAttackDown(pc))
     if not anchor or not wantsComboContinue then
         State.PendingAnchorReturn = false
         if not State.ActiveMacro then
@@ -747,7 +817,8 @@ local function TickAnchorReturn(now, pc, pawn, combatMagic)
                 DebugLog("Anchor return cast finished -> Re-rolling combo strictly from [" .. tostring(anchor) .. "]")
                 CombatEngine.RollAndEngageMacroForAnchor(Config, State, pawn, combatMagic, anchor, Log, DebugLog)
             else
-                DebugLog("Anchor return cast finished (Attack/Modifier released) -> Staying cleanly on [" .. tostring(anchor) .. "]")
+                DebugLog("Anchor return cast finished (Attack/Modifier released) -> Staying cleanly on [" ..
+                    tostring(anchor) .. "]")
             end
         end
     end
@@ -781,12 +852,13 @@ local function TickActiveMacro(now, pawn, combatMagic)
 
     -- If this step's montage is already running from a previous combo (or just finished within AnimRepeatPadSec),
     -- pad the wait time before applying fast rate / triggering so the first hit stays fast and repeat hits pad cleanly.
-    -- Never pad while the current step is already in flight (that would freeze PlayRate application and step advancement).
+    -- Never pad while the current step is already in flight or while the player is actively holding primary attack
+    -- (padding during hold-attack lets vanilla LMB hijack the cast with Fire_01 / starter spell).
     -- Skip repeat padding for explicit parallel-overlap custom timelines (e.g. rapid-fire StormOfArmadyl).
     local isParallelCustom = expectedEntry and expectedEntry.isCustomSpell and expectedEntry.hasTimeline
         and expectedEntry.timeline and ((expectedEntry.timeline.overlapPolicy or "replace"):lower() == "parallel")
     local padWindow = math.max(0.0, tonumber(Config.AnimRepeatPadSec) or 0.45)
-    if not State.StepInFlight and expectedEntry and expectedEntry.montageObj and padWindow > 0 and not isParallelCustom then
+    if not State.StepInFlight and not State.PrimaryAttackHeld and expectedEntry and expectedEntry.montageObj and padWindow > 0 and not isParallelCustom then
         local sameMontRunning = (curMont and curMont == expectedEntry.montageObj)
         local recentSameMont = (State.LastActiveMontageObj == expectedEntry.montageObj)
             and ((now - (State.LastActiveMontageSeenAt or now)) < padWindow)
@@ -818,7 +890,8 @@ local function TickActiveMacro(now, pawn, combatMagic)
         end
     end
 
-    if curActorData and expectedEntry and expectedEntry.spellObj and curActorData == expectedEntry.spellObj then
+    if curActor and curActor ~= State._LastCompletedSpellActor
+        and curActorData and expectedEntry and expectedEntry.spellObj and curActorData == expectedEntry.spellObj then
         if not State.StepInFlight or State.InFlightSpellObj ~= curActorData then
             State.StepInFlight = true
             State.InFlightSpellObj = curActorData
@@ -841,7 +914,8 @@ local function TickActiveMacro(now, pawn, combatMagic)
             if expectedEntry and expectedEntry.hasTimeline then
                 local estDur = expectedEntry.timeline and expectedEntry.timeline.estimatedDuration or 1.0
                 stepSafetyCap = math.max(4.5, estDur + 2.5)
-                suppressStepReady = (elapsed >= 0.12) and (not TimelineRunner.IsSpellTimelineBusy(State, expectedEntry, now))
+                suppressStepReady = (elapsed >= 0.12) and
+                    (not TimelineRunner.IsSpellTimelineBusy(State, expectedEntry, now))
             else
                 suppressStepReady = (elapsed >= 0.65)
             end
@@ -850,7 +924,7 @@ local function TickActiveMacro(now, pawn, combatMagic)
         local minStepElapsed = math.max(0.05, 0.20 / speedScale)
         local recoveryCancelElapsed = math.max(0.08, 0.28 / speedScale)
         local normalStepReady = (curActor == nil and ((not stillPlayingMontage and elapsed >= minStepElapsed) or (elapsed >= recoveryCancelElapsed)))
-            or (curActorData ~= nil and curActorData ~= State.InFlightSpellObj)
+            or (elapsed >= minStepElapsed and curActorData ~= nil and curActorData ~= State.InFlightSpellObj)
         local castCompleted = suppressStepReady or (not isSuppressStep and (normalStepReady or specialCastReady))
         local safetyTimeout = elapsed >= stepSafetyCap
         if castCompleted or safetyTimeout then
@@ -861,19 +935,21 @@ local function TickActiveMacro(now, pawn, combatMagic)
                     DebugLog(string.format("Pausing %.2fs after special sequence before next step/cycle", pauseSec))
                 end
             end
+            State._LastCompletedSpellActor = curActor
             State.StepInFlight = false
             State.InFlightSpellObj = nil
             State._AppliedPadForCurrentStep = false
-        CombatEngine.AdvanceLockedMacro(Config, State, pawn, combatMagic, DebugLog)
+            CombatEngine.AdvanceLockedMacro(Config, State, pawn, combatMagic, DebugLog)
         end
     else
         local curChained = nil
         pcall(function() curChained = combatMagic.LastChainedSpell end)
         if curChained and curChained:IsValid() and curChained ~= State.LastObservedChainedSpell then
             State.LastObservedChainedSpell = curChained
-            if not curActor then
+            local matchesExpected = expectedEntry and expectedEntry.spellObj and curChained == expectedEntry.spellObj
+            if not curActor and matchesExpected then
                 State._AppliedPadForCurrentStep = false
-        CombatEngine.AdvanceLockedMacro(Config, State, pawn, combatMagic, DebugLog)
+                CombatEngine.AdvanceLockedMacro(Config, State, pawn, combatMagic, DebugLog)
             end
         end
     end
@@ -882,7 +958,8 @@ end
 local function TickAutoAttack(now, pc, pawn, combatMagic)
     local atkDown = CombatEngine.IsPrimaryAttackDown(pc)
     State.PrimaryAttackHeld = atkDown
-    local modAutoTrigger = (Config.TriggerComboOnModifierHold == true) and State.ModifierHeld and (State.ActiveMacro ~= nil)
+    local modAutoTrigger = (Config.TriggerComboOnModifierHold == true) and State.ModifierHeld and
+        (State.ActiveMacro ~= nil)
     local modAtkTrigger = State.ModifierHeld and atkDown
     local holdAtkTrigger = Config.EnableAutoAttackHold and atkDown and (State.ModifierHeld or Config.AutoAttackAllCombos)
     if not modAutoTrigger and not modAtkTrigger and not holdAtkTrigger then
@@ -910,7 +987,9 @@ local function TickAutoAttack(now, pc, pawn, combatMagic)
     if combatMagic and combatMagic:IsValid() then
         pcall(function()
             local actor = combatMagic.CurrentSpellActor
-            if actor and actor:IsValid() then isBusy = true end
+            if actor and actor:IsValid() then
+                isBusy = true
+            end
         end)
     end
 
@@ -929,6 +1008,12 @@ local function TickAutoAttack(now, pc, pawn, combatMagic)
             or (now - (State.LastTriggeredSpellTime or 0)) < minTriggerGap then
             return
         end
+        if not isBusy then
+            local hasTag, canQuery = CombatEngine.HasStuckCastingTag(combatMagic)
+            if canQuery and hasTag then
+                CombatEngine.ClearStuckCastingLockout(combatMagic, pawn, DebugLog, "combo-step-transition", true)
+            end
+        end
         if CombatEngine.TriggerSpellEntryForPlayer(Config, State, pawn, entry, DebugLog, combatMagic) then
             State.LastAutoAttackTime = now
             State.LastTriggeredSpellTime = now
@@ -942,17 +1027,43 @@ local function TickAutoAttack(now, pc, pawn, combatMagic)
         end
         local anchor = EquipmentRunes.DetectEquippedCategory(pawn, combatMagic, State, DebugLog)
         if not anchor then return end
-        local _, mappedSpell = CombatEngine.ResolveClosestElementSpellAndCategory(State, anchor, State.LastKnownWeaponSuffix)
-        local chain = anchor and State.SpellChains[anchor:lower()]
-        local starterName = (mappedSpell) or (chain and chain.stepNames and chain.stepNames[0])
-        local starterEntry = starterName and State.SpellRegistry[starterName:lower()]
-        if starterEntry and starterEntry.spellObj and starterEntry.spellObj:IsValid() then
-            if CombatEngine.TriggerSpellEntryForPlayer(Config, State, pawn, starterEntry, DebugLog, combatMagic) then
+        local anchorKey = anchor:lower()
+        local _, mappedSpell = CombatEngine.ResolveClosestElementSpellAndCategory(State, anchor,
+            State.LastKnownWeaponSuffix)
+        local chain = State.SpellChains and State.SpellChains[anchorKey]
+        local stepList = {}
+        if chain and chain.stepNames then
+            for idx = 0, 3 do
+                local sName = chain.stepNames[idx]
+                if sName and sName ~= "" then
+                    stepList[#stepList + 1] = sName
+                end
+            end
+        end
+        local chosenName = nil
+        if #stepList > 0 then
+            if State._HoldAttackChainAnchor ~= anchorKey or (now - (State._HoldAttackLastTime or 0)) > 2.0 then
+                State._HoldAttackChainAnchor = anchorKey
+                State._HoldAttackChainStep = 1
+            end
+            local stepIdx = State._HoldAttackChainStep or 1
+            if stepIdx < 1 or stepIdx > #stepList then stepIdx = 1 end
+            chosenName = stepList[stepIdx]
+        else
+            chosenName = mappedSpell
+        end
+        local chosenEntry = chosenName and State.SpellRegistry[chosenName:lower()]
+        if chosenEntry and chosenEntry.spellObj and chosenEntry.spellObj:IsValid() then
+            if CombatEngine.TriggerSpellEntryForPlayer(Config, State, pawn, chosenEntry, DebugLog, combatMagic) then
                 State.PendingAnchorReturn = false
                 State.LastAutoAttackTime = now
                 State.LastTriggeredSpellTime = now
+                State._HoldAttackLastTime = now
+                if #stepList > 0 then
+                    State._HoldAttackChainStep = ((State._HoldAttackChainStep or 1) % #stepList) + 1
+                end
                 State.StepInFlight = true
-                State.InFlightSpellObj = starterEntry.spellObj
+                State.InFlightSpellObj = chosenEntry.spellObj
                 State.InFlightStartedTime = now
             end
         end
@@ -1070,8 +1181,20 @@ local function RunMainGameThreadTick()
 
     -- Safety guard: auto-recover if the player unequips their magic weapon or if a cast times out
     CombatEngine.EnforceCastingLockoutGuard(Config, State, pawn, combatMagic, now, Log, DebugLog)
-    CombatEngine.ApplyUtilitySpellSpeedForAllPlayers(Config, State, pawn, now)
-    AirMobility.Tick(now, Config, State, pc, pawn, DebugLog)
+    UtilitySpells.ApplySpeedForAllPlayers(Config, State, pawn, now)
+    if State._LastAirMobilityPawn ~= pawn then
+        State._LastAirMobilityPawn = pawn
+        State._AirMobilityWarmupUntil = now + 2.0
+    end
+    if now >= (State._AirMobilityWarmupUntil or 0) then
+        AirMobility.Tick(now, Config, State, pc, pawn, DebugLog, function(spellName)
+            local entry = State.SpellRegistry and State.SpellRegistry[tostring(spellName):lower()]
+            if not entry then return false end
+            return CombatEngine.TriggerSpellEntryForPlayer(Config, State, pawn, entry, DebugLog, combatMagic) == true
+        end, function()
+            CustomSpells.StopForcedMontage(State, pawn)
+        end)
+    end
 
     local modDown = CombatEngine.IsModifierDown(Config, pc)
     State.PrimaryAttackHeld = CombatEngine.IsPrimaryAttackDown(pc)
@@ -1079,9 +1202,9 @@ local function RunMainGameThreadTick()
         State.ModifierHeld = true
         State._AppliedPadForCurrentStep = false
         SyncQuickCastInputSuppression(pc)
-        if Config.TriggerComboOnModifierHold == true and not CombatEngine.ShouldBlockForInFlightCast(Config, State, pawn, combatMagic, nil) then
+        if not CombatEngine.ShouldBlockForInFlightCast(Config, State, pawn, combatMagic, nil) then
             CombatEngine.EngageModifierAndRollMacro(Config, State, pawn, combatMagic, Log, DebugLog)
-            if State.ActiveMacro and pawn and pawn:IsValid() then
+            if Config.TriggerComboOnModifierHold == true and State.ActiveMacro and pawn and pawn:IsValid() then
                 local st1 = State.ActiveMacro.stages[1]
                 local sd1 = st1 and (st1.steps[1])
                 local ent1 = sd1 and ConfigManager.ResolveStepEntry(State, st1, sd1)
@@ -1115,7 +1238,7 @@ local function RunMainGameThreadTick()
         State.InFlightSpellObj = nil
         State.SpecialPostPauseUntil = 0
         State.AnimPadUntil = 0
-        if State.LastForcedMontageObj ~= nil and not TimelineRunner.IsSpellTimelineBusy(State, nil, now) then
+        if State.LastForcedMontageObj ~= nil and not State._HoldSurgeActive and not TimelineRunner.IsSpellTimelineBusy(State, nil, now) then
             CustomSpells.StopForcedMontage(State, pawn)
         end
     end
@@ -1140,6 +1263,20 @@ local function RunMainGameThreadTick()
     if not quickCastFired then
         TickAutoAttack(now, pc, pawn, combatMagic)
     end
+
+    if combatMagic and combatMagic:IsValid() then
+        State._LocalCombatMagic = combatMagic
+        if not State._SpellDamageScalerHookInstalled then
+            SpellDamageScaler.InstallHooks(State, DebugLog)
+            UtilitySpells.InstallHooks(State, DebugLog)
+        end
+        if not State._VanillaCastDamageHookInstalled then
+            CombatEngine.InstallVanillaCastDamageGuardHook(State, DebugLog)
+        end
+    end
+    SpellDamageScaler.ProcessPending(State, now, DebugLog)
+    CombatEngine.TickSpellDamageRestoreGuard(State, combatMagic, now, TimelineRunner.IsSpellTimelineBusy(State, nil, now),
+        DebugLog)
 end
 
 -- Persistent module-level GameThread callback (never creates per-tick closures that UE4SS Lua registry can GC!)
@@ -1172,13 +1309,23 @@ LoopAsync(25, function()
     return false
 end)
 
+local function OnDeferredSpellRefreshGameThread()
+    pcall(RefreshSpells)
+end
+
+local function OnDeferredSpellRefreshDelay()
+    State._PendingSpellScan = false
+    if type(ExecuteInGameThread) == "function" then
+        pcall(function() ExecuteInGameThread(OnDeferredSpellRefreshGameThread) end)
+    else
+        OnDeferredSpellRefreshGameThread()
+    end
+end
+
 NotifyOnNewObject("/Script/Dominion.DominionSpellData", function()
     if State._PendingSpellScan then return end
     State._PendingSpellScan = true
-    ExecuteWithDelay(400, function()
-        State._PendingSpellScan = false
-        ExecuteInGameThread(function() RefreshSpells() end)
-    end)
+    ExecuteWithDelay(400, OnDeferredSpellRefreshDelay)
 end)
 
 ConfigManager.LoadConfigFile(Paths, Config, State, Log, true)

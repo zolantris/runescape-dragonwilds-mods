@@ -16,7 +16,9 @@ function Get-AiDefaultRoutingTiers {
 
     if ($Profile -eq 'Analysis') {
         return @(
-            @{ Name = 'High'; MinFreeVramGb = 12.0; UseGpu = $true; Model = 'qwen3-coder:30b'; NumCtx = 65536 }
+            # qwen3-coder:30b takes too long for this.
+            # @{ Name = 'High'; MinFreeVramGb = 12.0; UseGpu = $true; Model = 'qwen3-coder:30b'; NumCtx = 65536 }
+            @{ Name = 'High'; MinFreeVramGb = 12.0; UseGpu = $true; Model = 'qwen2.5-coder:14b'; NumCtx = 65536 }
             @{ Name = 'Medium'; MinFreeVramGb = 8.0; UseGpu = $true; Model = 'qwen2.5-coder:14b'; NumCtx = 32768 }
             @{ Name = 'Compact'; MinFreeVramGb = 5.0; UseGpu = $true; Model = 'qwen2.5-coder:7b'; NumCtx = 32768 }
             @{ Name = 'Fallback'; MinFreeVramGb = 0.0; UseGpu = $false; Model = 'qwen2.5-coder:14b'; NumCtx = 32768 }
@@ -24,7 +26,8 @@ function Get-AiDefaultRoutingTiers {
     }
 
     return @(
-        @{ Name = 'High'; MinFreeVramGb = 12.0; UseGpu = $true; Model = 'qwen3-coder:30b'; NumCtx = 32768 }
+        # qwen3-coder:30b takes too long for this.
+        @{ Name = 'High'; MinFreeVramGb = 12.0; UseGpu = $true; Model = 'qwen2.5-coder:14b'; NumCtx = 32768 }
         @{ Name = 'Medium'; MinFreeVramGb = 5.5; UseGpu = $true; Model = 'qwen2.5-coder:7b'; NumCtx = 32768 }
         @{ Name = 'Compact'; MinFreeVramGb = 2.5; UseGpu = $true; Model = 'qwen2.5-coder:3b'; NumCtx = 16384 }
         @{ Name = 'Fallback'; MinFreeVramGb = 0.0; UseGpu = $false; Model = 'qwen2.5-coder:7b'; NumCtx = 16384 }

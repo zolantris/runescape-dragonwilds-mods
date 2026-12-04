@@ -854,10 +854,16 @@ T.Suite("Main Combat Ticks (Modifier, AnchorReturn, ActiveMacro, AutoAttack)", f
             T.AssertFalse(env.State.StepInFlight)
             T.AssertTrue((env.calls.AdvanceLockedMacro or 0) >= 3)
 
-            -- LastChainedSpell advancement when not StepInFlight and not curActor
+            -- Mismatched LastChainedSpell must NOT skip the current expected step
             entry.suppressBaseSpell = false
             combatMagic.CurrentSpellActor = nil
             combatMagic.LastChainedSpell = Mock.MakeUObject("DominionSpellData /Game/Spells/Air_02")
+            env.now = env.now + 0.1
+            env.loopCb()
+            T.AssertEq(env.calls.AdvanceLockedMacro or 0, 3)
+
+            -- Matching LastChainedSpell advances when not StepInFlight and not curActor
+            combatMagic.LastChainedSpell = spellObj
             env.now = env.now + 0.1
             env.loopCb()
             T.AssertTrue((env.calls.AdvanceLockedMacro or 0) >= 4)
@@ -955,6 +961,52 @@ T.Suite("Main Combat Ticks (Modifier, AnchorReturn, ActiveMacro, AutoAttack)", f
             env.loopCb()
             T.AssertFalse(env.State.StepInFlight)
             T.AssertTrue((env.calls.AdvanceLockedMacro or 0) >= 1)
+        end)
+    end)
+
+    T.Test("regression: holding modifier primes macro immediately when TriggerComboOnModifierHold=false and clears lingering CastingTag on step transition", function()
+        WithMainHarness(function(env)
+            local _, _, combatMagic = MakePlayerWorld()
+            local fire1 = Mock.MakeUObject("DominionSpellData /Game/Spells/DA_Spell_Primary_Fire_01")
+            local fire2 = Mock.MakeUObject("DominionSpellData /Game/Spells/DA_Spell_Primary_Fire_02")
+            local clearedTag = false
+            local tagsComp = Mock.MakeUObject("GameplayTagsComponent /Game/Tags", {
+                GetTagCount = function() return clearedTag and 0 or 1 end,
+                ClearLocalTag = function() clearedTag = true end,
+            })
+            combatMagic.CastingTag = { TagName = "Casting" }
+            combatMagic.GameplayTagsComponent = tagsComp
+            combatMagic.CurrentSpellActor = nil
+
+            env.State.SpellRegistry = {
+                da_spell_primary_fire_01 = { shortName = "DA_Spell_Primary_Fire_01", spellObj = fire1, categoryTag = "Fire" },
+                da_spell_primary_fire_02 = { shortName = "DA_Spell_Primary_Fire_02", spellObj = fire2, prevSpellObj = fire1, categoryTag = "Fire" },
+            }
+            env.rolledMacro = {
+                stages = {
+                    { category = "fire", steps = { { assetName = "DA_Spell_Primary_Fire_02" } } },
+                },
+            }
+            env.Config.TriggerComboOnModifierHold = false
+            env.State.LastScanTime = env.now
+
+            -- Holding modifier (Block) immediately rolls/primes macro without auto-firing until LMB is pressed
+            env.modifierDown = true
+            env.attackDown = false
+            env.now = env.now + 0.5
+            env.loopCb()
+            T.AssertTrue(env.State.ModifierHeld)
+            T.AssertTrue((env.calls.EngageModifierAndRollMacro or 0) >= 1)
+            T.AssertNotNil(env.State.ActiveMacro)
+            T.AssertFalse(env.State.StepInFlight)
+
+            -- Pressing LMB while holding modifier clears lingering CastingTag (tag-only) and fires Fire_02 cleanly
+            env.attackDown = true
+            env.now = env.now + 0.5
+            env.loopCb()
+            T.AssertTrue(clearedTag)
+            T.AssertTrue(env.State.StepInFlight)
+            T.AssertEq(env.State.InFlightSpellObj, fire2)
         end)
     end)
 end)

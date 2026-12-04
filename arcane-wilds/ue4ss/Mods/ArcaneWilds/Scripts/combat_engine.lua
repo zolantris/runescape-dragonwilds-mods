@@ -7,8 +7,11 @@ local CustomSpells = require("custom_spells")
 local TimelineRunner = require("timeline_runner")
 local ConfigManager = require("config_manager")
 local EquipmentRunes = require("equipment_runes")
+local StaminaCost = require("stamina_cost")
 local ProgressionScaling = require("progression_scaling")
 local DirectionResolver = require("direction_resolver")
+local SpellDamageScaler = require("spell_damage_scaler")
+local UtilitySpells = require("utility_spells")
 
 local CombatEngine = {}
 
@@ -49,6 +52,47 @@ function CombatEngine.IsPlayerDead(pawn)
     return dead
 end
 
+-- Returns (hasTag, canQuery) for combatMagic.CastingTag on GameplayTagsComponent.
+-- canQuery is true when the component exposes a tag-presence or tag-count query method.
+function CombatEngine.HasStuckCastingTag(combatMagic)
+    if not combatMagic or not combatMagic:IsValid() then
+        return false, false
+    end
+    local hasTag, canQuery = false, false
+    pcall(function()
+        local castingTag = combatMagic.CastingTag
+        local tagsComp = combatMagic.GameplayTagsComponent
+        if castingTag == nil or not tagsComp or not tagsComp:IsValid() then
+            return
+        end
+        if tagsComp.GetTagCount then
+            local ok, cnt = pcall(function() return tonumber(tagsComp:GetTagCount(castingTag)) end)
+            if ok and cnt ~= nil then
+                canQuery = true
+                hasTag = cnt > 0
+                return
+            end
+        end
+        if tagsComp.HasTag then
+            local ok, present = pcall(function() return tagsComp:HasTag(castingTag) end)
+            if ok and type(present) == "boolean" then
+                canQuery = true
+                hasTag = present
+                return
+            end
+        end
+        if tagsComp.HasMatchingGameplayTag then
+            local ok, present = pcall(function() return tagsComp:HasMatchingGameplayTag(castingTag) end)
+            if ok and type(present) == "boolean" then
+                canQuery = true
+                hasTag = present
+                return
+            end
+        end
+    end)
+    return hasTag, canQuery
+end
+
 -- Clear any stuck Dragonwilds spell-casting lockouts (CurrentSpellActor / CastingTag)
 -- so PlayerActionPerformer::ActionBlockingQueries never permanently locks out Block, Attack, or tools (e.g. shovel).
 -- When tagOnly is true, only removes CastingTag without calling Server_CancelSpell (safe while using non-magic tools).
@@ -70,24 +114,38 @@ function CombatEngine.ClearStuckCastingLockout(combatMagic, pawn, debugLogFn, re
         local castingTag = combatMagic.CastingTag
         if castingTag ~= nil then
             local bpLib = StaticFindObject("/Script/Dominion.Default__DominionRuntimeBlueprintLibrary")
-            if bpLib and bpLib:IsValid() and bpLib.RemoveTagFromPlayerCharacter then
-                pcall(function()
-                    bpLib:RemoveTagFromPlayerCharacter(pawn, castingTag)
-                    clearedAny = true
-                end)
-            end
             local tagsComp = combatMagic.GameplayTagsComponent
-            if tagsComp and tagsComp:IsValid() then
-                if tagsComp.ClearLocalTag then
+            local maxPasses = 16
+            for pass = 1, maxPasses do
+                local stillPresent, canQuery = CombatEngine.HasStuckCastingTag(combatMagic)
+                if pass > 1 and (not canQuery or not stillPresent) then
+                    break
+                end
+                local removedThisPass = false
+                if bpLib and bpLib:IsValid() and bpLib.RemoveTagFromPlayerCharacter then
                     pcall(function()
-                        tagsComp:ClearLocalTag(castingTag)
+                        bpLib:RemoveTagFromPlayerCharacter(pawn, castingTag)
                         clearedAny = true
+                        removedThisPass = true
                     end)
-                elseif tagsComp.RemoveLocalTag then
-                    pcall(function()
-                        tagsComp:RemoveLocalTag(castingTag)
-                        clearedAny = true
-                    end)
+                end
+                if tagsComp and tagsComp:IsValid() then
+                    if tagsComp.ClearLocalTag then
+                        pcall(function()
+                            tagsComp:ClearLocalTag(castingTag)
+                            clearedAny = true
+                            removedThisPass = true
+                        end)
+                    elseif tagsComp.RemoveLocalTag then
+                        pcall(function()
+                            tagsComp:RemoveLocalTag(castingTag)
+                            clearedAny = true
+                            removedThisPass = true
+                        end)
+                    end
+                end
+                if not canQuery or not removedThisPass then
+                    break
                 end
             end
         end
@@ -485,6 +543,19 @@ function CombatEngine.EnforceCastingLockoutGuard(config, state, pawn, combatMagi
         state._PendingPostUnequipTagSweepAt = nil
     end
 
+    -- Ongoing safety sweep: if holding a non-magic weapon (e.g. melee) with no active spell actor
+    -- or mod cast state, drain any lingering CastingTag so primary/secondary melee attacks never lock out.
+    if not hasMagicWeapon and not hasModCastState and curActor == nil then
+        local hasStuckTag, canQuery = CombatEngine.HasStuckCastingTag(combatMagic)
+        if canQuery and hasStuckTag then
+            CombatEngine.ClearStuckCastingLockout(combatMagic, pawn, debugLogFn, "stuck-casting-tag-non-magic", true)
+            if logFn then
+                logFn("Casting lockout guard triggered (stuck-casting-tag-non-magic) -> cleared lingering CastingTag")
+            end
+            return true, "stuck-casting-tag-non-magic"
+        end
+    end
+
     -- 2. Timeout guard: clear any stuck in-flight mod state or stuck CurrentSpellActor
     local stepTimedOut = (state.StepInFlight == true)
         and ((tonumber(state.InFlightStartedTime) or 0) > 0)
@@ -802,6 +873,36 @@ local function CanTriggerSpecialWithGuards(config, pawn, combatMagic, entry, deb
     return true
 end
 
+function CombatEngine.AttachSpellCastingEquipment(pawn, combatMagic, debugLogFn)
+    if not pawn or not pawn:IsValid() or not combatMagic or not combatMagic:IsValid() then
+        return false, "invalid-args"
+    end
+    local actor = nil
+    pcall(function() actor = combatMagic.CurrentSpellActor end)
+    if not actor or not actor:IsValid() then
+        return false, "no-spell-actor"
+    end
+    local existing = nil
+    pcall(function() existing = actor.SpellCastingEquipment end)
+    if existing and existing:IsValid() then
+        return false, "already-set"
+    end
+    local equipObj = EquipmentRunes.GetEquippedMagicWeaponObject(pawn)
+    if not equipObj or not equipObj:IsValid() then
+        return false, "no-equipment"
+    end
+    local ok = pcall(function()
+        actor.SpellCastingEquipment = equipObj
+    end)
+    if ok then
+        if debugLogFn then
+            debugLogFn("Attached SpellCastingEquipment to CurrentSpellActor: " .. SpellScanner.SafeGetName(equipObj))
+        end
+        return true, equipObj
+    end
+    return false, "assign-failed"
+end
+
 local function TryTriggerSpecialAbility(pawn, spellObj, debugLogFn)
     if not pawn or not pawn:IsValid() or not spellObj or not spellObj:IsValid() then
         return false
@@ -820,251 +921,143 @@ local function TryTriggerSpecialAbility(pawn, spellObj, debugLogFn)
     return triggered
 end
 
-function CombatEngine.TriggerUtilitySpellForPlayer(pawn, entry, debugLogFn, config)
-    if not pawn or not pawn:IsValid() or not entry or not entry.isUtilitySpell then
-        return false
+local function SpellActorKey(actor)
+    if not actor then return nil end
+    local okA, addr = pcall(function() return actor.GetAddress and actor:GetAddress() or nil end)
+    if okA and addr ~= nil and addr ~= 0 then
+        return tostring(addr)
     end
-    if not entry.spellObj or not entry.spellObj:IsValid() then
-        return false
-    end
-    -- Unlock movement on PlayerUtilityMagicComponent when enabled
-    local utilComp = nil
-    pcall(function() utilComp = pawn.BP_Components_PlayerUtilityMagic end)
-    if not utilComp or not utilComp:IsValid() then
-        pcall(function()
-            if pawn.GetPlayerUtilityMagicComponent then
-                utilComp = pawn:GetPlayerUtilityMagicComponent()
-            end
-        end)
-    end
-    if not utilComp or not utilComp:IsValid() then
-        pcall(function() utilComp = pawn.PlayerUtilityMagicComponent end)
-    end
-    if utilComp and utilComp:IsValid() and (not config or config.UnlockUtilitySpells ~= false) then
-        pcall(function() utilComp.bShouldBlockMovement = false end)
-        pcall(function() utilComp.MaxMovementSpeedDuringMontage = (config and tonumber(config.MaxMoveSpeed)) or 600.0 end)
-    end
+    return tostring(actor)
+end
 
-    -- Resolve local PlayerController & SpellcastingComponent
-    local pc = nil
-    pcall(function()
-        if pawn.Controller and pawn.Controller:IsValid() then pc = pawn.Controller end
-    end)
-    if not pc then
-        pcall(function()
-            local found = FindFirstOf("DominionPlayerController")
-            if found and found:IsValid() then pc = found end
-        end)
+function CombatEngine.RecordModSpellActor(state, combatMagic, now)
+    if not state then return end
+    state._LastModScaledCastTime = tonumber(now) or os.clock()
+    if not combatMagic or not combatMagic:IsValid() then return end
+    local actor = nil
+    pcall(function() actor = combatMagic.CurrentSpellActor end)
+    if not actor or not actor:IsValid() then return end
+    local key = SpellActorKey(actor)
+    if not key then return end
+    state._ModSpellActors = state._ModSpellActors or {}
+    state._ModSpellActors[key] = state._LastModScaledCastTime
+    -- Keep table tiny by pruning entries older than 30s
+    local cutoff = state._LastModScaledCastTime - 30.0
+    for k, ts in pairs(state._ModSpellActors) do
+        if ts < cutoff then state._ModSpellActors[k] = nil end
     end
-    local scComp = nil
-    if pc and pc:IsValid() then
-        pcall(function() scComp = pc.BP_Components_Spellcasting end)
-        if not scComp or not scComp:IsValid() then
-            pcall(function()
-                if pc.GetSpellcastingComponent then scComp = pc:GetSpellcastingComponent() end
-            end)
-        end
-        if not scComp or not scComp:IsValid() then
-            pcall(function() scComp = pc.SpellcastingComponent end)
-        end
+end
+
+function CombatEngine.IsModSpellActor(state, actor)
+    if not state or not state._ModSpellActors or not actor then return false end
+    local key = SpellActorKey(actor)
+    return key ~= nil and state._ModSpellActors[key] ~= nil
+end
+
+function CombatEngine.BeginModSpellTrigger(state, now)
+    if not state then return end
+    local t = tonumber(now) or os.clock()
+    if (t - (state._PendingModMulticastAt or 0)) > 0.25 then
+        state._PendingModMulticastCount = 0
     end
+    state._PendingModMulticastCount = (state._PendingModMulticastCount or 0) + 1
+    state._PendingModMulticastAt = t
+end
 
-    -- Primary path: select the spell's slice on WBP_Spellcasting_MainPanel_C.SpellRadialWidget
-    -- (identical to picking it from the Q wheel: handles instant casts, placement UI, runes, cooldowns, networking).
-    if scComp and scComp:IsValid() and scComp.SelectedSpells then
-        local targetFull = SpellScanner.SafeGetName(entry.spellObj)
-        local slotIdx = nil
-        pcall(function()
-            scComp.SelectedSpells:ForEach(function(i, elem)
-                if slotIdx ~= nil then return end
-                local s = nil
-                pcall(function() s = elem:get() end)
-                if s and s:IsValid() then
-                    if s == entry.spellObj or (targetFull ~= "" and SpellScanner.SafeGetName(s) == targetFull) then
-                        slotIdx = i - 1
-                    end
-                end
-            end)
-        end)
-
-        if slotIdx ~= nil then
-            local radial = nil
-            pcall(function()
-                local panel = FindFirstOf("WBP_Spellcasting_MainPanel_C")
-                if panel and panel:IsValid() then radial = panel.SpellRadialWidget end
-            end)
-            if radial and radial:IsValid() and radial.OnSpellRadialChanged and radial.HighlightSlice and radial.SelectSlice then
-                local page = math.floor(slotIdx / 12)
-                local slice = slotIdx % 12
-                local ok = pcall(function()
-                    radial:OnSpellRadialChanged(page)
-                    radial:HighlightSlice(slice)
-                    radial:SelectSlice()
+-- Hook UPlayerMagicComponent::Multicast_SendPayloadForSpellCasting so ANY vanilla cast
+-- (basic, secondary, or special) immediately restores USpellModule_Damage.DamageAmount
+-- back to vanilla baseline before vanilla scaling can double-multiply on top of ArcaneWilds.
+-- Note: Multicast_SendPayloadForSpellCasting is a NetMulticast RPC delivered ~4-10ms AFTER
+-- TriggerModularAbilityForPlayer returns, so we match it against _PendingModMulticastCount.
+function CombatEngine.InstallVanillaCastDamageGuardHook(state, debugLogFn)
+    if not state or state._VanillaCastDamageHookInstalled then return false end
+    if type(RegisterHook) ~= "function" then return false end
+    local fnPath = "/Script/Dominion.PlayerMagicComponent:Multicast_SendPayloadForSpellCasting"
+    local okReg, errReg = pcall(function()
+        RegisterHook(fnPath, function(selfObj)
+            -- In multiplayer co-op, Multicast_SendPayloadForSpellCasting fires for EVERY player's
+            -- UPlayerMagicComponent. Ignore remote players so they never interfere with the local player.
+            local localCM = state._LocalCombatMagic
+            if localCM and selfObj then
+                local okMatch, isLocal = pcall(function()
+                    local a = selfObj.get and selfObj:get() or selfObj
+                    return SpellActorKey(a) == SpellActorKey(localCM)
                 end)
-                if ok then
-                    if debugLogFn then
-                        debugLogFn(string.format("Triggered utility spell [%s] via SpellRadialWidget (page=%d, slice=%d)",
-                            tostring(entry.shortName), page, slice))
-                    end
-                    return true
+                if okMatch and not isLocal then
+                    return
                 end
             end
-        elseif debugLogFn then
-            debugLogFn("Utility spell [" .. tostring(entry.shortName) .. "] is not in SpellcastingComponent.SelectedSpells (not unlocked/slotted on wheel)")
+            local now = os.clock()
+            local pending = tonumber(state._PendingModMulticastCount) or 0
+            local lastAt = tonumber(state._PendingModMulticastAt) or 0
+            if pending > 0 and (now - lastAt) <= 0.25 then
+                state._PendingModMulticastCount = pending - 1
+                return
+            end
+            state._PendingModMulticastCount = 0
+            if SpellScanner.HasModifiedSpellDamage and SpellScanner.HasModifiedSpellDamage() then
+                local restored = SpellScanner.RestoreAllSpellDamage()
+                if debugLogFn and restored > 0 then
+                    debugLogFn(string.format("Vanilla cast detected -> restored %d scaled spell damage module(s)", restored))
+                end
+            end
+        end)
+    end)
+    if okReg then
+        state._VanillaCastDamageHookInstalled = true
+        if debugLogFn then
+            debugLogFn("Installed vanilla cast damage guard hook on " .. fnPath)
         end
+        return true
+    end
+    if debugLogFn then
+        debugLogFn("Vanilla cast damage guard hook unavailable (" .. tostring(errReg) .. "); relying on tick actor guard")
     end
     return false
 end
 
--- Utility spell animation speedup: while a utility spell is actively casting on
--- PlayerUtilityMagicComponent, scale its active montage play rate [0.1, 10.0].
--- Priority: per-spell override (> 0) > user_utility_speeds.json globalSpeed > config.UtilitySpellSpeedMultiplier.
-function CombatEngine.ApplyUtilitySpellSpeedIfActive(config, state, pawn)
-    if not config or not pawn or not pawn:IsValid() then return false end
-
-    local utilComp = nil
-    pcall(function() utilComp = pawn.BP_Components_PlayerUtilityMagic end)
-    if not utilComp or not utilComp:IsValid() then
+-- Belt-and-suspenders tick guard: restores USpellModule_Damage.DamageAmount immediately if
+-- a non-mod CurrentSpellActor appears, or after a 2.5s projectile-flight grace window when idle.
+function CombatEngine.TickSpellDamageRestoreGuard(state, combatMagic, now, timelineBusy, debugLogFn)
+    if not (SpellScanner.HasModifiedSpellDamage and SpellScanner.HasModifiedSpellDamage()) then
+        return false, nil
+    end
+    local curActor = nil
+    if combatMagic and combatMagic:IsValid() then
         pcall(function()
-            if pawn.GetPlayerUtilityMagicComponent then utilComp = pawn:GetPlayerUtilityMagicComponent() end
+            local sa = combatMagic.CurrentSpellActor
+            if sa and sa:IsValid() then curActor = sa end
         end)
     end
-    if not utilComp or not utilComp:IsValid() then
-        pcall(function() utilComp = pawn.PlayerUtilityMagicComponent end)
-    end
-    if not utilComp or not utilComp:IsValid() then return false end
-
-    local isUtilityActive = false
-    local activeSpellShort = nil
-    pcall(function()
-        local prep = utilComp.SpellBeingPreparedOrCast
-        local data = prep and prep.SpellBeingPreparedOrCastData
-        if data and data:IsValid() then
-            isUtilityActive = true
-            activeSpellShort = SpellScanner.ExtractShortObjectName(SpellScanner.SafeGetName(data)):lower()
-        end
-    end)
-    if not isUtilityActive then
-        pcall(function()
-            local curActor = utilComp.CurrentSpellActor
-            if curActor and curActor:IsValid() then isUtilityActive = true end
-        end)
-    end
-    if not isUtilityActive then return false end
-
-    local rawMult = nil
-    if activeSpellShort and activeSpellShort ~= "" and state and type(state.UtilitySpellSpeeds) == "table" then
-        local perSpell = tonumber(state.UtilitySpellSpeeds[activeSpellShort])
-        if perSpell and perSpell > 0 then rawMult = perSpell end
-    end
-    if not rawMult and state and tonumber(state.UtilityGlobalSpeed) and tonumber(state.UtilityGlobalSpeed) > 0 then
-        rawMult = tonumber(state.UtilityGlobalSpeed)
-    end
-    if not rawMult then
-        rawMult = tonumber(config.UtilitySpellSpeedMultiplier)
-    end
-    if not rawMult or math.abs(rawMult - 1.0) < 0.001 then return false end
-    local mult = math.max(0.1, math.min(10.0, rawMult))
-
-    if config.UnlockUtilitySpells ~= false then
-        pcall(function() utilComp.bShouldBlockMovement = false end)
-        pcall(function() utilComp.MaxMovementSpeedDuringMontage = tonumber(config.MaxMoveSpeed) or 600.0 end)
-    end
-
-    local applied = false
-    pcall(function()
-        local mesh = pawn.Mesh
-        if mesh and mesh:IsValid() and mesh.GetAnimInstance then
-            local animInst = mesh:GetAnimInstance()
-            if animInst and animInst:IsValid() and animInst.GetCurrentActiveMontage and animInst.Montage_SetPlayRate then
-                local activeMont = animInst:GetCurrentActiveMontage()
-                if activeMont and activeMont:IsValid() then
-                    pcall(function()
-                        if tonumber(activeMont.RateScale) ~= 1.0 then activeMont.RateScale = 1.0 end
-                    end)
-                    animInst:Montage_SetPlayRate(activeMont, mult)
-                    applied = true
-                end
+    if curActor and not CombatEngine.IsModSpellActor(state, curActor) then
+        -- TriggerModularAbilityForPlayer spawns CurrentSpellActor ~16ms asynchronously;
+        -- if this actor appeared within 150ms of our own BeginModSpellTrigger, register it as a mod actor.
+        local nowNum = tonumber(now) or os.clock()
+        local lastTrigAt = (state and tonumber(state._PendingModMulticastAt)) or 0
+        if (nowNum - lastTrigAt) <= 0.15 then
+            CombatEngine.RecordModSpellActor(state, combatMagic, nowNum)
+        else
+            local restored = SpellScanner.RestoreAllSpellDamage()
+            if debugLogFn and restored > 0 then
+                debugLogFn(string.format("Non-mod CurrentSpellActor detected -> restored %d scaled spell damage module(s)", restored))
             end
-        end
-    end)
-    return applied
-end
-
-local function IsDefaultPlayerCDO(obj)
-    local ok, fullName = pcall(function() return obj:GetFullName() end)
-    if not ok or not fullName then return false end
-    return tostring(fullName):find("Default__", 1, true) ~= nil
-end
-
-local function GetPawnIdentity(obj)
-    local okAddr, addr = pcall(function() return obj:GetAddress() end)
-    if okAddr and addr ~= nil then return addr end
-    local okName, name = pcall(function() return obj:GetFullName() end)
-    if okName and name ~= nil then return tostring(name) end
-    return tostring(obj)
-end
-
--- Apply utility spell animation speedup across all active DominionPlayerCharacter pawns
--- (local player + remote players / server-side player pawns on listen servers), using the
--- replicated PlayerUtilityMagicComponent.SpellBeingPreparedOrCast state.
-function CombatEngine.ApplyUtilitySpellSpeedForAllPlayers(config, state, localPawn, now)
-    if not config then return 0 end
-
-    local appliedCount = 0
-    local seen = {}
-
-    local function tryApply(p)
-        if not p then return end
-        local okV, valid = pcall(function() return p:IsValid() end)
-        if not okV or not valid then return end
-        if IsDefaultPlayerCDO(p) then return end
-        local id = GetPawnIdentity(p)
-        if seen[id] then return end
-        seen[id] = true
-        if CombatEngine.ApplyUtilitySpellSpeedIfActive(config, state, p) then
-            appliedCount = appliedCount + 1
+            return true, "vanilla-actor"
         end
     end
-
-    tryApply(localPawn)
-
-    local pawns = nil
-    local needScan = (state == nil)
-        or (type(state._CachedPlayerPawns) ~= "table")
-        or (now == nil)
-        or ((now - (state._LastPlayerPawnScanTime or -999)) >= 1.5)
-
-    if needScan then
-        pawns = {}
-        if type(FindAllOf) == "function" then
-            local ok, all = pcall(FindAllOf, "DominionPlayerCharacter")
-            if ok and type(all) == "table" then
-                for _, p in ipairs(all) do
-                    local okV, valid = pcall(function() return p and p:IsValid() end)
-                    if okV and valid and not IsDefaultPlayerCDO(p) then
-                        pawns[#pawns + 1] = p
-                    end
-                end
-            end
+    local modCastBusy = (state and state.ActiveMacro ~= nil)
+        or (state and state.StepInFlight == true)
+        or (state and state.ModCastInFlightSpellObj ~= nil)
+        or (timelineBusy == true)
+        or (curActor ~= nil)
+    if not modCastBusy then
+        local lastScaledAt = (state and tonumber(state._LastModScaledCastTime)) or 0
+        if (tonumber(now) or os.clock()) - lastScaledAt >= 2.5 then
+            SpellScanner.RestoreAllSpellDamage()
+            return true, "idle-grace"
         end
-        if state then
-            state._CachedPlayerPawns = pawns
-            state._LastPlayerPawnScanTime = now or 0
-        end
-    else
-        pawns = state._CachedPlayerPawns
     end
-
-    for _, p in ipairs(pawns) do
-        tryApply(p)
-    end
-
-    return appliedCount
+    return false, nil
 end
-
--- Kept as alias for backwards compatibility
-CombatEngine.PrepareUtilitySpellForPlayer = CombatEngine.TriggerUtilitySpellForPlayer
 
 function CombatEngine.TriggerSpellEntryForPlayer(config, state, pawn, entry, debugLogFn, combatMagic, notifyIfLocked)
     if not pawn or not pawn:IsValid() or not entry then
@@ -1133,7 +1126,15 @@ function CombatEngine.TriggerSpellEntryForPlayer(config, state, pawn, entry, deb
         return false
     end
 
-    if not EquipmentRunes.HasSufficientRunesForSpellEntry(config, state, pawn, entry, debugLogFn) then
+    local hasRunes, runeInfo = EquipmentRunes.HasSufficientRunesForSpellEntry(config, state, pawn, entry, debugLogFn)
+    if not hasRunes then
+        ProgressionScaling.NotifyInsufficientRunes(config, nil, pawn, entry, runeInfo, debugLogFn)
+        return false
+    end
+
+    local hasStamina, staminaInfo = StaminaCost.HasSufficientStaminaForSpellEntry(pawn, entry, debugLogFn)
+    if not hasStamina then
+        ProgressionScaling.NotifyInsufficientStamina(config, nil, pawn, entry, staminaInfo, debugLogFn)
         return false
     end
 
@@ -1153,8 +1154,14 @@ function CombatEngine.TriggerSpellEntryForPlayer(config, state, pawn, entry, deb
         if not (entry.isSmash and config and config.KeepGroundSmashAnchored == true) then
             SpellScanner.UnlockSpellMovement(entry.spellObj, config and config.MaxMoveSpeed or 600.0)
         end
+        -- Native USpellModule_DamageRuntime already applies Magic skill + elemental/attribute multipliers,
+        -- so scale per-actor USpellModule_Damage only by "staff" (weapon/gear power) with zero shared-asset mutation.
+        local dmgMult, dmgBrk = ProgressionScaling.ComputeDamageMultiplier(config, nil, pawn, entry, { dmgScale = "staff" })
+        SpellDamageScaler.QueueModCast(state, pawn, entry.spellObj, dmgMult, dmgBrk, now, debugLogFn)
+        CombatEngine.BeginModSpellTrigger(state, now)
         local okSpec = TryTriggerSpecialAbility(pawn, entry.spellObj, debugLogFn)
         if okSpec then
+            CombatEngine.RecordModSpellActor(state, combatMagic, now)
             state.ModCastInFlightSpellObj = entry.spellObj
             state.ModCastInFlightStartedTime = now
             state.CastStartedWeaponName = state.LastKnownWeaponName
@@ -1184,10 +1191,15 @@ function CombatEngine.TriggerSpellEntryForPlayer(config, state, pawn, entry, deb
         local function fireAbility()
             pcall(function()
                 if pawn and pawn:IsValid() and entry.spellObj and entry.spellObj:IsValid() then
-                    if entry.isUtilitySpell and CombatEngine.TriggerUtilitySpellForPlayer(pawn, entry, debugLogFn, config) then
+                    if entry.isUtilitySpell and UtilitySpells.TriggerForPlayer(pawn, entry, debugLogFn, config) then
                         return
                     end
                     if bpLib and bpLib:IsValid() then
+                        if not entry.isUtilitySpell then
+                            local dmgMult, dmgBrk = ProgressionScaling.ComputeDamageMultiplier(config, nil, pawn, entry, { dmgScale = "staff" })
+                            SpellDamageScaler.QueueModCast(state, pawn, entry.spellObj, dmgMult, dmgBrk, now, debugLogFn)
+                        end
+                        CombatEngine.BeginModSpellTrigger(state, now)
                         bpLib:TriggerModularAbilityForPlayer(pawn, entry.spellObj)
                     end
                 end
@@ -1195,6 +1207,9 @@ function CombatEngine.TriggerSpellEntryForPlayer(config, state, pawn, entry, deb
         end
         -- Already running on the serialized Game Thread via main.lua
         fireAbility()
+        if not entry.isUtilitySpell then
+            CombatEngine.RecordModSpellActor(state, combatMagic, now)
+        end
         state.ModCastInFlightSpellObj = entry.spellObj
         state.ModCastInFlightStartedTime = now
         state.CastStartedWeaponName = state.LastKnownWeaponName
@@ -1262,7 +1277,6 @@ function CombatEngine.IsModifierKeyPhysicallyDown(config, pc)
         if mk == "RMB" or mk == "BLOCK" or mk == "RIGHTMOUSE" then
             down = pc:IsInputKeyDown({ KeyName = FName("RightMouseButton") })
                 or pc:IsInputKeyDown({ KeyName = FName("Gamepad_LeftTrigger") })
-                or pc:IsInputKeyDown({ KeyName = FName("Gamepad_LeftShoulder") })
         elseif mk == "SHIFT" then
             down = pc:IsInputKeyDown({ KeyName = FName("LeftShift") }) or pc:IsInputKeyDown({ KeyName = FName("RightShift") })
         elseif mk == "ALT" then
@@ -1541,7 +1555,7 @@ function CombatEngine.AdvanceLockedMacro(config, state, pawn, combatMagic, debug
         state.ActiveMacro = nil
         state.StageIndex = 1
         state.StepInStage = 1
-        state.PendingAnchorReturn = shouldContinue and true or false
+        state.PendingAnchorReturn = false
         state.StepInFlight = false
         state.InFlightSpellObj = nil
         state.LastObservedChainedSpell = nil
@@ -1552,7 +1566,12 @@ function CombatEngine.AdvanceLockedMacro(config, state, pawn, combatMagic, debug
         end
 
         CombatEngine.SetAllComboMontageRates(config, state, 1.0)
-        debugLogFn("Macro finished -> Reset cleanly to [" .. tostring(lockedAnchor or "None") .. "]")
+        if shouldContinue then
+            debugLogFn("Macro finished -> Re-rolling next combo for [" .. tostring(lockedAnchor) .. "]")
+            CombatEngine.RollAndEngageMacroForAnchor(config, state, pawn, combatMagic, lockedAnchor, debugLogFn, debugLogFn)
+        else
+            debugLogFn("Macro finished -> Reset cleanly to [" .. tostring(lockedAnchor or "None") .. "]")
+        end
     end
 end
 

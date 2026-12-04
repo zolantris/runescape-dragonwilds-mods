@@ -96,6 +96,8 @@ require("test_timeline_and_spells_coverage")
 require("test_main_coverage")
 require("test_casting_lockout_guard")
 require("test_quick_cast_upgrades")
+require("test_spell_damage_scaler")
+require("test_multi_runes_and_damage_types")
 
 local coverageOk = true
 if collector then

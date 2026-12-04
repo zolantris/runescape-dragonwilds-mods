@@ -71,8 +71,8 @@
     },
     "StormOfArmadyl": {
       "enabled": true,
-      "displayName": "Storm of Armadyl",
-      "description": "Fires an Air Bolt and erupts a windstorm AoE on impact.",
+      "displayName": "Storm of Armadyl (Custom)",
+      "description": "Fires an Air Bolt and erupts a windstorm AoE on impact. Replicating the Storm of Armadyl effect from Runescape.",
       "requiredMagicLevel": 77,
       "scaleWithStaff": true,
       "damageScaling": "full",
@@ -82,7 +82,7 @@
       "clamp": true,
       "runeCost": {
         "type": "air",
-        "count": 2
+        "count": 10
       },
       "timelineDuration": "auto",
       "stepAdvanceAt": 0.9,
@@ -99,7 +99,13 @@
           "at": "@0.00",
           "asset": "DA_Spell_Primary_Air_01",
           "trackImpact": true,
-          "impactTimeout": 1.8
+          "impactTimeout": 5.0
+        },
+        {
+          // requires additional stamina
+          "type": "stamina",
+          "at": "@0.00",
+          "cost": 12
         },
         {
           "type": "hit",
@@ -107,14 +113,15 @@
           "target": "impact",
           "radius": 350,
           "damage": [
-            75,
-            140
+            25,
+            35
           ],
           "class": "Magical",
           "force": 260,
           "pushback": 750,
           "launchZ": 260,
-          "stun": 0.6
+          "stun": 0.6,
+          "requireImpact": true
         },
         {
           "type": "vfx",
@@ -126,7 +133,8 @@
             0.15,
             0.15
           ],
-          "duration": 0.5
+          "duration": 0.5,
+          "requireImpact": true
         }
       ]
     },
@@ -206,10 +214,10 @@
         }
       ]
     },
-    "TidalSurgeCombo": {
+    "WaterfallTsunami": {
       "enabled": true,
-      "displayName": "Tidal Surge Combo",
-      "description": "Water combo packaged as a single custom spell: chains Water Bolt -> Water Wave -> Tsunami using spell cues.",
+      "displayName": "Waterfall Tsunami",
+      "description": "Water combo packaged as a single custom spell: runs Waterfall (DA_Spell_Primary_Water_03) + Tsunami (DA_Spell_Primary_Water_04) using spell cues.",
       "baseSpell": null,
       "category": "Water",
       "speed": 1.6,
@@ -219,26 +227,20 @@
         "count": 2
       },
       "timelineDuration": "auto",
-      "stepAdvanceAt": 1.35,
+      "stepAdvanceAt": 0.95,
       "cancelOnRelease": false,
       "overlapPolicy": "replace",
       "cues": [
         {
           "type": "spell",
-          "id": "water_1",
+          "id": "waterfall",
           "at": "@0.00",
-          "asset": "DA_Spell_Primary_Water_01"
-        },
-        {
-          "type": "spell",
-          "id": "water_2",
-          "at": "@0.45",
           "asset": "DA_Spell_Primary_Water_03"
         },
         {
           "type": "spell",
-          "id": "water_3",
-          "at": "@0.95",
+          "id": "tsunami",
+          "at": "@0.45",
           "asset": "DA_Spell_Primary_Water_04"
         }
       ]
@@ -285,106 +287,6 @@
         }
       ]
     },
-    "SaradominTempest": {
-      "enabled": false,
-      "displayName": "Saradomin Tempest",
-      "description": "Disabled example template demonstrating simultaneous layered + synchronous chained multi-montage timelines.",
-      "baseSpell": null,
-      "category": "Air",
-      "runeCost": {
-        "type": "air",
-        "count": 2
-      },
-      "timelineDuration": "auto",
-      "stepAdvanceAt": 1.15,
-      "cancelOnRelease": false,
-      "overlapPolicy": "replace",
-      "cues": [
-        {
-          "type": "anim",
-          "id": "slash1",
-          "at": "@0.00",
-          "asset": "AM_PlayerM_Attack_2H_Greatsword_Secondary",
-          "rate": 1.35,
-          "start": 0.05,
-          "duration": 0.55,
-          "slot": "FullBody"
-        },
-        {
-          "type": "anim",
-          "at": "&",
-          "asset": "AM_Spell_Primary_Air_01",
-          "rate": 1.5,
-          "slot": "LeftArm",
-          "blendIn": 0.1,
-          "blendOut": 0.15
-        },
-        {
-          "type": "vfx",
-          "at": "&",
-          "asset": "lightning",
-          "target": "weapon_right",
-          "duration": 1.1
-        },
-        {
-          "type": "hit",
-          "at": "&slash1+0.30",
-          "radius": 400,
-          "damage": [
-            85,
-            165
-          ],
-          "class": "Magical",
-          "force": 260
-        },
-        {
-          "type": "anim",
-          "id": "slam",
-          "at": ">slash1-0.10",
-          "asset": "AM_Spell_Primary_Air_04",
-          "rate": 1.6,
-          "slot": "FullBody",
-          "blendIn": 0.12
-        },
-        {
-          "type": "spell",
-          "at": "&+0.20",
-          "asset": "DA_ZamorakStaff_Special"
-        },
-        {
-          "type": "vfx",
-          "at": "&+0.20",
-          "asset": "lightning",
-          "target": "forward:250",
-          "pattern": {
-            "kind": "ring",
-            "count": 4,
-            "radius": 180
-          },
-          "scale": 1.4,
-          "duration": 1.0
-        },
-        {
-          "type": "hit",
-          "at": "&+0.25",
-          "radius": 450,
-          "damage": [
-            120,
-            220
-          ],
-          "class": "Magical",
-          "force": 380,
-          "ge": "GE_AddBurning"
-        },
-        {
-          "type": "targetAnim",
-          "at": "&",
-          "asset": "AM_AI_HitReact_Heavy",
-          "radius": 450,
-          "rate": 1.0
-        }
-      ]
-    },
     "SurgeDirectional": {
       "enabled": true,
       "displayName": "Surge Directional",
@@ -411,7 +313,80 @@
           "type": "stamina",
           "at": "@0.00",
           "cost": 12
+        }
+      ]
+    },
+    "AirSurgeDirectional": {
+      "enabled": true,
+      "displayName": "Air Surge Directional",
+      "description": "Mid-air directional surge dodge with zero-gravity hover, directional dodge animation, and stamina cost. Fully customizable in Spell Studio.",
+      "baseSpell": null,
+      "category": "Custom",
+      "speed": 1.0,
+      "timelineDuration": "auto",
+      "overlapPolicy": "replace",
+      "cues": [
+        {
+          "type": "surge",
+          "at": "@0.00",
+          "direction": "input",
+          "speed": 1400,
+          "liftZ": 0,
+          "duration": 0.25,
+          "gravityScale": 0.0,
+          "airOnly": true
         },
+        {
+          "type": "anim",
+          "at": "@0.00",
+          "directional": {
+            "forward": "AM_PlayerM_Dodge_Surge_Fwd",
+            "back": "AM_PlayerM_Dodge_Surge_Bck",
+            "right": "AM_PlayerM_Dodge_Surge_Rt",
+            "left": "AM_PlayerM_Dodge_Surge_Lf",
+            "default": "forward"
+          },
+          "rate": 1.0
+        },
+        {
+          "type": "stamina",
+          "at": "@0.00",
+          "cost": 12
+        }
+      ]
+    },
+    "AirSurgeHold": {
+      "enabled": true,
+      "displayName": "Air Surge Hold (Glide Dash)",
+      "description": "Continuous mid-air surge spell for holding Dodge. Uses AM_PlayerM_AirDash (no root motion, so zero camera/player jolt) + smooth surge velocity and stamina drain.",
+      "baseSpell": null,
+      "category": "Custom",
+      "speed": 1.0,
+      "timelineDuration": "auto",
+      "overlapPolicy": "replace",
+      "cues": [
+        {
+          "type": "surge",
+          "at": "@0.00",
+          "direction": "forward",
+          "speed": 1800,
+          "liftZ": 0,
+          "duration": 0.35,
+          "gravityScale": 0.0,
+          "loopInterval": 0.35,
+          "airOnly": true
+        },
+        {
+          "type": "anim",
+          "at": "@0.00",
+          "asset": "AM_PlayerM_AirDash",
+          "rate": 1.0
+        },
+        {
+          "type": "stamina",
+          "at": "@0.00",
+          "cost": 6
+        }
       ]
     },
     "DemoDoubleFireImpactEffect": {
@@ -483,9 +458,9 @@
         }
       ]
     },
-    "RocksplosionBurst": {
+    "DebugRocksplosionBurst": {
       "enabled": true,
-      "displayName": "Rocksplosion Burst",
+      "displayName": "Debug Rocksplosion Burst",
       "description": "Fast 1-button Rocksplosion custom spell using the Rocksplosion montage, charge VFX, stamina cost, per-weapon cue speed, and forward AoE hit.",
       "category": "Earth",
       "baseSpell": null,

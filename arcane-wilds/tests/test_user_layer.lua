@@ -443,4 +443,57 @@ T.Suite("Persistent User Layer vs Immutable Mod Defaults", function()
         CleanupTempDir(dir)
         if not ok then error(testErr) end
     end)
+
+    T.Test("regression: persistent user_config.txt survives mod config.txt redeploy and syncs bi-directionally", function()
+        Mock.Reset()
+        local dir, sep = MakeTempDir()
+        local ok, testErr = pcall(function()
+            local userPaths = ConfigManager.BuildUserPaths(dir)
+            T.AssertContains(userPaths.USER_CONFIG_PATH, "user_config.txt")
+
+            local paths = {
+                CONFIG_PATH = dir .. sep .. "config.txt",
+                USER_CONFIG_PATH = userPaths.USER_CONFIG_PATH,
+                COMBO_RULES_JSON_PATH = dir .. sep .. "combo_rules.json",
+                SPELL_NAMES_PATH = dir .. sep .. "spell_names.txt",
+                CUSTOM_SPELLS_JSON_PATH = dir .. sep .. "custom_spells.json",
+                QUICK_CAST_PATH = dir .. sep .. "quick_cast.txt",
+            }
+
+            -- 1. Simulate mod redeploy overwriting config.txt with defaults while user_config.txt has custom AirSurgeHoldSpell
+            WriteText(paths.CONFIG_PATH, "AirSurgeHoldSpell=AirSurgeHold\nMaxMoveSpeed=600.0\n")
+            WriteText(paths.USER_CONFIG_PATH, "AirSurgeHoldSpell=MyAirSurgehold\nMaxMoveSpeed=850.0\n")
+
+            local cfg = ConfigManager.CreateDefaultConfig()
+            local st = MakeBaseState()
+            ConfigManager.LoadConfigFile(paths, cfg, st, function() end, true)
+            T.AssertEq(cfg.AirSurgeHoldSpell, "MyAirSurgehold")
+            T.AssertNear(cfg.MaxMoveSpeed, 850.0, 0.01)
+
+            -- Mod folder config.txt should also be synced back so Mod Menu shows preserved values
+            local f = io.open(paths.CONFIG_PATH, "r")
+            local modAfter = f:read("*a")
+            f:close()
+            T.AssertContains(modAfter, "AirSurgeHoldSpell=MyAirSurgehold")
+
+            -- 2. Live edit in Mod Menu (mod config.txt changes) -> applied AND persisted to user_config.txt
+            WriteText(paths.CONFIG_PATH, "AirSurgeHoldSpell=ModMenuEditedSpell\nMaxMoveSpeed=900.0\n")
+            ConfigManager.LoadConfigFile(paths, cfg, st, function() end, false)
+            T.AssertEq(cfg.AirSurgeHoldSpell, "ModMenuEditedSpell")
+            T.AssertNear(cfg.MaxMoveSpeed, 900.0, 0.01)
+
+            local uf = io.open(paths.USER_CONFIG_PATH, "r")
+            local userAfter = uf:read("*a")
+            uf:close()
+            T.AssertContains(userAfter, "AirSurgeHoldSpell=ModMenuEditedSpell")
+
+            -- 3. Live edit in Studio (user_config.txt changes) -> applied AND synced to mod config.txt
+            WriteText(paths.USER_CONFIG_PATH, "AirSurgeHoldSpell=StudioUpdatedSpell\nMaxMoveSpeed=775.0\n")
+            ConfigManager.LoadConfigFile(paths, cfg, st, function() end, false)
+            T.AssertEq(cfg.AirSurgeHoldSpell, "StudioUpdatedSpell")
+            T.AssertNear(cfg.MaxMoveSpeed, 775.0, 0.01)
+        end)
+        CleanupTempDir(dir)
+        if not ok then error(testErr) end
+    end)
 end)

@@ -181,13 +181,13 @@
       ]
     },
     {
-      "name": "Water Opener -> Tidal Surge Combo",
-      "description": "Chains into the multi-spell TidalSurgeCombo custom spell",
+      "name": "Water Opener -> Waterfall Tsunami",
+      "description": "Chains into the multi-spell WaterfallTsunami custom spell (Waterfall + Tsunami)",
       "enabled": true,
       "weight": 4,
       "stages": [
         { "category": "Water", "spells": ["bolt_1"], "speed": 2.2 },
-        { "spell": "TidalSurgeCombo", "speed": 1.6 }
+        { "spell": "WaterfallTsunami", "speed": 1.6 }
       ]
     },
     {
