@@ -245,6 +245,9 @@ if (-not [string]::IsNullOrWhiteSpace($Version)) {
     )
 }
 
+# Strip developer-only "Development, Building & Testing" section (not relevant on Nexus Mods)
+$rawMd = [regex]::Replace($rawMd, '(?s)\r?\n(?:---\r?\n+)?##\s+Development(?:,\s*Building(?:\s*&\s*Testing)?)?\b.*?(?=\r?\n##\s+|\z)', '')
+
 # Optionally strip Changelog section
 if (-not $IncludeChangelog) {
     $rawMd = [regex]::Replace($rawMd, '(?s)\r?\n##\s+Changelog\b.*$', '')
