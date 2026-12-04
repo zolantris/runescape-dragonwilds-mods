@@ -995,9 +995,11 @@ T.Suite("equipment_runes coverage", function()
                 combatMagic
             )
             T.AssertTrue(okCast)
+            -- AttachSpellCastingEquipment attaches staff when called directly, then preserves already-set equipment
+            local okAttach = CombatEngine.AttachSpellCastingEquipment(pawn, combatMagic, function(m) table.insert(logs, m) end)
+            T.AssertTrue(okAttach)
             T.AssertEq(spellActor.SpellCastingEquipment, staffEquip)
 
-            -- Calling AttachSpellCastingEquipment again preserves already-set equipment
             local okAgain, reason = CombatEngine.AttachSpellCastingEquipment(pawn, combatMagic)
             T.AssertFalse(okAgain)
             T.AssertEq(reason, "already-set")
@@ -1664,16 +1666,17 @@ T.Suite("combat_engine coverage", function()
         T.AssertNil(state.ActiveMacro)
     end)
 
-    T.Test("WandDamageMultiplier defaults to 0.75 vs Staff 1.0 and supports per-spell overrides", function()
+    T.Test("WandDamageMultiplier defaults to 1.0 parity with Staff, Splitbark uses exact 5.4x, and supports per-spell overrides", function()
         Mock.Reset()
         ProgressionScaling.ClearCache()
 
         WithUserdataMocks(function()
-            local function makeWeaponPawn(weaponPath, tier)
+            local function makeWeaponPawn(weaponPath, tier, dmgMult, powerLevel)
                 local heldData = MakeUObj(weaponPath, {
                     AmmoType = 5,
                     Tier = tier,
-                    DamageMultiplier = 1.0,
+                    PowerLevel = powerLevel or 0,
+                    DamageMultiplier = dmgMult or 1.0,
                     AdditionalDamageMultiplier = 0.0
                 })
                 local eqComp = MakeUObj("PlayerEquipmentComponent /Game/Eq.Eq", {
@@ -1691,14 +1694,26 @@ T.Suite("combat_engine coverage", function()
             local staffMult, staffBd = ProgressionScaling.ComputeDamageMultiplier({}, nil, staffPawn, entryDefault)
             local wandMult, wandBd   = ProgressionScaling.ComputeDamageMultiplier({}, nil, wandPawn, entryDefault)
 
-            -- T3 staff = 1.0 + (3-1)*0.30 = 1.60; T3 wand = 1.60 * 0.75 = 1.20
+            -- Staff and Wand default to equal 1.0 base parity (no artificial wand delta)
             T.AssertNear(staffMult, 1.60, 0.001)
-            T.AssertNear(wandMult, 1.20, 0.001)
+            T.AssertNear(wandMult, 1.60, 0.001)
             T.AssertFalse(staffBd.isWand)
             T.AssertTrue(wandBd.isWand)
-            T.AssertNear(wandBd.weaponTypeMult, 0.75, 0.001)
+            T.AssertNear(wandBd.weaponTypeMult, 1.0, 0.001)
 
-            -- Global config.WandDamageMultiplier override
+            -- Regression: native Splitbark staff (Tier=0, PowerLevel=5, DamageMultiplier=5.4) yields exact 5.4x (no 0.875 dilution)
+            local splitbarkPawn = makeWeaponPawn("HeldEquipmentData /Game/ITEM_Staff_Splitbark.ITEM_Staff_Splitbark", 0, 5.4, 5)
+            local splitbarkMult, splitbarkBd = ProgressionScaling.ComputeDamageMultiplier({}, nil, splitbarkPawn, { customDef = { damageScaling = "staff" } })
+            T.AssertNear(splitbarkMult, 5.4, 0.001)
+            T.AssertNear(splitbarkBd.tierMult, 1.0, 0.001)
+            T.AssertNear(splitbarkBd.weaponMult, 5.4, 0.001)
+
+            -- Regression: Tier 9 weapon (11.3x) is not clipped by the old 10.0x cap
+            local t9Pawn = makeWeaponPawn("HeldEquipmentData /Game/ITEM_Staff_T9.ITEM_Staff_T9", 0, 11.3, 9)
+            local t9Mult = ProgressionScaling.ComputeDamageMultiplier({}, nil, t9Pawn, { customDef = { damageScaling = "staff" } })
+            T.AssertNear(t9Mult, 11.3, 0.001)
+
+            -- Global config.WandDamageMultiplier override still works if configured
             local wandCustomGlobal = ProgressionScaling.ComputeDamageMultiplier({ WandDamageMultiplier = 0.60 }, nil, wandPawn, entryDefault)
             T.AssertNear(wandCustomGlobal, 1.60 * 0.60, 0.001)
 
@@ -1864,12 +1879,19 @@ T.Suite("combat_engine coverage", function()
                     spellObj = spellObj
                 }
 
-                -- 1. Mod cast scales DamageAmount to 16.0; async NetMulticast arriving AFTER trigger returns consumes pending token and keeps 16.0
+                -- 1. Mod cast queues per-actor scaling (1.6x) WITHOUT mutating the shared static dmgMod (stays 10.0!)
                 local ok = CombatEngine.TriggerSpellEntryForPlayer(cfg, state, pawn, entry, nil, combatMagic)
                 T.AssertTrue(ok)
+                T.AssertNear(dmgMod.DamageAmount, 10.0, 0.001)
+                T.AssertNotNil(state._PendingModDamageCasts)
+                T.AssertEq(#state._PendingModDamageCasts, 1)
+                T.AssertNear(state._PendingModDamageCasts[1].mult, 1.6, 0.001)
+                T.AssertTrue(CombatEngine.IsModSpellActor(state, modActor))
+
+                -- Verify legacy restore guard still protects if SpellScanner.ApplySpellDamageMultiplier is ever used
+                SpellScanner.ApplySpellDamageMultiplier(spellObj, 1.6, nil, nil)
                 hookCb(combatMagic) -- async NetMulticast for our own mod cast
                 T.AssertNear(dmgMod.DamageAmount, 16.0, 0.001)
-                T.AssertTrue(CombatEngine.IsModSpellActor(state, modActor))
 
                 -- 1b. Remote player's Multicast_SendPayloadForSpellCasting is ignored (never interferes with local player)
                 hookCb(remoteCombatMagic)

@@ -41,7 +41,7 @@ local ProgressionScaling   = require("progression_scaling")
 local InputBlocker         = require("input_blocker")
 local AssetCatalog         = require("asset_catalog")
 local AirMobility          = require("air_mobility")
-local WeaponProxyProbe     = require("weapon_proxy_probe")
+local SpellDamageScaler    = require("spell_damage_scaler")
 
 local UserPaths            = ConfigManager.BuildUserPaths(ConfigManager.ResolveUserDir())
 Paths.USER_DIR             = UserPaths.USER_DIR
@@ -648,17 +648,6 @@ local function BindDebugHotkey()
         local boundKey = normalized
         local keyEnum = Key[normalized] or Key[upper] or Key.BackSlash or Key.OEM_5
         pcall(function()
-            RegisterKeyBind(keyEnum, { ModifierKey.CONTROL, ModifierKey.SHIFT }, function()
-                if State.BoundDebugKey ~= boundKey then return end
-                if Config.AllowDebugCommands then
-                    ExecuteInGameThread(function()
-                        local pc, pawn = GetPlayerPawnAndComponents()
-                        WeaponProxyProbe.Toggle(State, pc, pawn, Log)
-                    end)
-                end
-            end)
-        end)
-        pcall(function()
             RegisterKeyBind(keyEnum, { ModifierKey.SHIFT }, function()
                 if State.BoundDebugKey ~= boundKey then return end
                 if Config.AllowDebugCommands then
@@ -668,7 +657,7 @@ local function BindDebugHotkey()
         end)
     end
     Log("Debug dump hotkey bound to: SHIFT + " ..
-        tostring(normalized) .. " (WeaponProxyProbe: CTRL + SHIFT + " .. tostring(normalized) .. "; set DebugHotkey=LISTEN in config.txt to rebind)")
+        tostring(normalized) .. " (set DebugHotkey=LISTEN in config.txt to rebind interactively)")
 end
 
 local function LaunchWebEditor()
@@ -951,9 +940,6 @@ local function TickAutoAttack(now, pc, pawn, combatMagic)
             local actor = combatMagic.CurrentSpellActor
             if actor and actor:IsValid() then
                 isBusy = true
-                if State.ModCastInFlightSpellObj and not State._WeaponProxyProbeActive then
-                    CombatEngine.AttachSpellCastingEquipment(pawn, combatMagic, DebugLog)
-                end
             end
         end)
     end
@@ -1225,15 +1211,16 @@ local function RunMainGameThreadTick()
 
     if combatMagic and combatMagic:IsValid() then
         State._LocalCombatMagic = combatMagic
+        if not State._SpellDamageScalerHookInstalled then
+            SpellDamageScaler.InstallHooks(State, DebugLog)
+        end
         if not State._VanillaCastDamageHookInstalled then
             CombatEngine.InstallVanillaCastDamageGuardHook(State, DebugLog)
         end
     end
+    SpellDamageScaler.ProcessPending(State, now, DebugLog)
     CombatEngine.TickSpellDamageRestoreGuard(State, combatMagic, now, TimelineRunner.IsSpellTimelineBusy(State, nil, now),
         DebugLog)
-    if State._WeaponProxyProbeActive then
-        WeaponProxyProbe.Tick(State, pc, pawn, combatMagic, now, Log)
-    end
 end
 
 -- Persistent module-level GameThread callback (never creates per-tick closures that UE4SS Lua registry can GC!)

@@ -167,18 +167,31 @@ local function ResolveLoadoutComponent(pawn)
     return nil
 end
 
+local function HasCallableMethod(obj, methodName)
+    if not IsValidUObj(obj) or not methodName then return false end
+    local ok, fn = pcall(function() return obj[methodName] end)
+    if not ok or fn == nil then return false end
+    local t = type(fn)
+    if t == "function" then return true end
+    if t == "userdata" then
+        local okV, valid = pcall(function() return fn:IsValid() end)
+        return okV and valid == true
+    end
+    return false
+end
+
 local function ExtractItemDataFromItem(itemObj)
     if not IsValidUObj(itemObj) then return nil end
     local dataObj = nil
     pcall(function()
-        if itemObj.BP_GetMagicAmmoData then
+        if HasCallableMethod(itemObj, "BP_GetMagicAmmoData") then
             local d = itemObj:BP_GetMagicAmmoData()
             if IsValidUObj(d) then dataObj = d end
         end
     end)
     if IsValidUObj(dataObj) then return dataObj end
     pcall(function()
-        if itemObj.BP_GetItemData then
+        if HasCallableMethod(itemObj, "BP_GetItemData") then
             local d = itemObj:BP_GetItemData()
             if IsValidUObj(d) then dataObj = d end
         end

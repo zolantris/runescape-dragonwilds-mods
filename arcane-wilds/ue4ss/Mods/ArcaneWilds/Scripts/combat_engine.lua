@@ -9,6 +9,7 @@ local ConfigManager = require("config_manager")
 local EquipmentRunes = require("equipment_runes")
 local ProgressionScaling = require("progression_scaling")
 local DirectionResolver = require("direction_resolver")
+local SpellDamageScaler = require("spell_damage_scaler")
 
 local CombatEngine = {}
 
@@ -1390,18 +1391,13 @@ function CombatEngine.TriggerSpellEntryForPlayer(config, state, pawn, entry, deb
             SpellScanner.UnlockSpellMovement(entry.spellObj, config and config.MaxMoveSpeed or 600.0)
         end
         -- Native USpellModule_DamageRuntime already applies Magic skill + elemental/attribute multipliers,
-        -- so scale native SpellData only by "staff" (weapon/gear power) to avoid double-counting skill & attr.
-        if not (state and state._WeaponProxyProbeActive) then
-            local dmgMult, dmgBrk = ProgressionScaling.ComputeDamageMultiplier(config, nil, pawn, entry, { dmgScale = "staff" })
-            SpellScanner.ApplySpellDamageMultiplier(entry.spellObj, dmgMult, debugLogFn, dmgBrk)
-        end
+        -- so scale per-actor USpellModule_Damage only by "staff" (weapon/gear power) with zero shared-asset mutation.
+        local dmgMult, dmgBrk = ProgressionScaling.ComputeDamageMultiplier(config, nil, pawn, entry, { dmgScale = "staff" })
+        SpellDamageScaler.QueueModCast(state, pawn, entry.spellObj, dmgMult, dmgBrk, now, debugLogFn)
         CombatEngine.BeginModSpellTrigger(state, now)
         local okSpec = TryTriggerSpecialAbility(pawn, entry.spellObj, debugLogFn)
         if okSpec then
             CombatEngine.RecordModSpellActor(state, combatMagic, now)
-            if not (state and state._WeaponProxyProbeActive) then
-                CombatEngine.AttachSpellCastingEquipment(pawn, combatMagic, debugLogFn)
-            end
             state.ModCastInFlightSpellObj = entry.spellObj
             state.ModCastInFlightStartedTime = now
             state.CastStartedWeaponName = state.LastKnownWeaponName
@@ -1435,9 +1431,9 @@ function CombatEngine.TriggerSpellEntryForPlayer(config, state, pawn, entry, deb
                         return
                     end
                     if bpLib and bpLib:IsValid() then
-                        if not entry.isUtilitySpell and not (state and state._WeaponProxyProbeActive) then
+                        if not entry.isUtilitySpell then
                             local dmgMult, dmgBrk = ProgressionScaling.ComputeDamageMultiplier(config, nil, pawn, entry, { dmgScale = "staff" })
-                            SpellScanner.ApplySpellDamageMultiplier(entry.spellObj, dmgMult, debugLogFn, dmgBrk)
+                            SpellDamageScaler.QueueModCast(state, pawn, entry.spellObj, dmgMult, dmgBrk, now, debugLogFn)
                         end
                         CombatEngine.BeginModSpellTrigger(state, now)
                         bpLib:TriggerModularAbilityForPlayer(pawn, entry.spellObj)
@@ -1449,9 +1445,6 @@ function CombatEngine.TriggerSpellEntryForPlayer(config, state, pawn, entry, deb
         fireAbility()
         if not entry.isUtilitySpell then
             CombatEngine.RecordModSpellActor(state, combatMagic, now)
-        end
-        if not (state and state._WeaponProxyProbeActive) then
-            CombatEngine.AttachSpellCastingEquipment(pawn, combatMagic, debugLogFn)
         end
         state.ModCastInFlightSpellObj = entry.spellObj
         state.ModCastInFlightStartedTime = now

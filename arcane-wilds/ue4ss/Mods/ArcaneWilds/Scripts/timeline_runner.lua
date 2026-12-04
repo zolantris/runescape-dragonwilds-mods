@@ -2091,11 +2091,11 @@ local function ExecuteCueOnGameThread(tlInst, cue, cueState, config, state, pawn
                     local bpLib = StaticFindObject("/Script/Dominion.Default__DominionRuntimeBlueprintLibrary")
                     if IsValidUObject(bpLib) and HasUFunc(bpLib, "TriggerModularAbilityForPlayer") then
                         local okPS, PS = pcall(require, "progression_scaling")
-                        local okSS, SS = pcall(require, "spell_scanner")
-                        if okPS and PS and PS.ComputeDamageMultiplier and okSS and SS and SS.ApplySpellDamageMultiplier then
+                        local okSDS, SDS = pcall(require, "spell_damage_scaler")
+                        if okPS and PS and PS.ComputeDamageMultiplier and okSDS and SDS and SDS.QueueModCast then
                             local nativeScaleParams = (p and p.dmgScale == "none") and p or { dmgScale = "staff" }
                             local dmgMult, dmgBrk = PS.ComputeDamageMultiplier(tlInst.config, nil, pawn, reg or tlInst.entry, nativeScaleParams)
-                            SS.ApplySpellDamageMultiplier(spObj, dmgMult, debugLogFn, dmgBrk)
+                            SDS.QueueModCast(state, pawn, spObj, dmgMult, dmgBrk, os.clock(), debugLogFn)
                         end
                         local okCE, ce = pcall(require, "combat_engine")
                         if okCE and ce and ce.BeginModSpellTrigger then
@@ -2264,11 +2264,11 @@ local function ExecuteCueOnGameThread(tlInst, cue, cueState, config, state, pawn
                 local bpLib = StaticFindObject("/Script/Dominion.Default__DominionRuntimeBlueprintLibrary")
                 if IsValidUObject(bpLib) and HasUFunc(bpLib, "TriggerModularAbilityForPlayer") then
                     local okPS, PS = pcall(require, "progression_scaling")
-                    local okSS, SS = pcall(require, "spell_scanner")
-                    if not targetEntry.isUtilitySpell and okPS and PS and PS.ComputeDamageMultiplier and okSS and SS and SS.ApplySpellDamageMultiplier then
+                    local okSDS, SDS = pcall(require, "spell_damage_scaler")
+                    if not targetEntry.isUtilitySpell and okPS and PS and PS.ComputeDamageMultiplier and okSDS and SDS and SDS.QueueModCast then
                         local nativeScaleParams = (p and p.dmgScale == "none") and p or { dmgScale = "staff" }
                         local dmgMult, dmgBrk = PS.ComputeDamageMultiplier(tlInst.config, nil, pawn, targetEntry, nativeScaleParams)
-                        SS.ApplySpellDamageMultiplier(targetEntry.spellObj, dmgMult, debugLogFn, dmgBrk)
+                        SDS.QueueModCast(state, pawn, targetEntry.spellObj, dmgMult, dmgBrk, os.clock(), debugLogFn)
                     end
                     local okCE, ce = pcall(require, "combat_engine")
                     if okCE and ce and ce.BeginModSpellTrigger then

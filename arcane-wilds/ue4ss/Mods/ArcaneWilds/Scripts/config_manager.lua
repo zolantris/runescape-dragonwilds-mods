@@ -269,7 +269,7 @@ function ConfigManager.CreateDefaultConfig()
         StaffTierStep = 0.30,
         StaffMasterworkBonus = 0.15,
         NoStaffDamageMultiplier = 0.50,
-        WandDamageMultiplier = 0.75,
+        WandDamageMultiplier = 1.0,
         EnforceSpellLevelRequirements = true,
         DefaultCustomSpellRequiredMagicLevel = 0,
         NotifyOnLockedSpellCast = true,

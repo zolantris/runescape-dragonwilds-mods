@@ -1017,21 +1017,28 @@ function ProgressionScaling.ComputeDamageMultiplier(config, pc, pawn, entry, hit
             if staffStats.isMasterwork then
                 tierMult = tierMult + masterworkBonus
             end
-        elseif staffStats.basePowerLevel and staffStats.basePowerLevel > 0 then
-            -- Fallback if an item defines BasePowerLevel without Tier
-            tierMult = math.max(0.50, 0.75 + (staffStats.basePowerLevel * 0.025))
+        elseif staffStats.basePowerLevel and staffStats.basePowerLevel > 0 and rawWeaponMult <= 1.01 then
+            -- Fallback only if an item defines BasePowerLevel without Tier AND without a baked DamageMultiplier
+            -- (Native staves/wands like Splitbark have Tier=0, PowerLevel=5, DamageMultiplier=5.4 already baked!)
+            local powerMult = ProgressionScaling.ComputePowerLevelMultiplier(staffStats.basePowerLevel)
+            tierMult = powerMult or math.max(0.50, 0.75 + (staffStats.basePowerLevel * 0.025))
+            if staffStats.isMasterwork then
+                tierMult = tierMult + masterworkBonus
+            end
+        elseif staffStats.isMasterwork then
+            tierMult = 1.0 + masterworkBonus
         end
         breakdown.tierMult = tierMult
 
         local staffBonus = ResolveStaffSpecificBonus(def and def.staffBonus, staffStats.weaponName)
         breakdown.staffBonus = staffBonus
 
-        -- Weapon-type balance multiplier: wands default to config.WandDamageMultiplier (0.75) so fast wands don't hit as hard as staves
+        -- Weapon-type balance multiplier: wands & staves default to 1.0 (equal base damage; speed & spell kit differentiate them)
         local weaponTypeMult = 1.0
         if staffStats.isWand then
             weaponTypeMult = tonumber(def and def.wandDamageMultiplier)
                 or tonumber(config and config.WandDamageMultiplier)
-                or 0.75
+                or 1.0
         elseif staffStats.hasMagicWeapon then
             weaponTypeMult = tonumber(def and def.staffDamageMultiplier) or 1.0
         end
@@ -1138,7 +1145,7 @@ function ProgressionScaling.ComputeDamageMultiplier(config, pc, pawn, entry, hit
 
     local finalMult = breakdown.staffMult * breakdown.skillMult * breakdown.attrMult
     local minCap = tonumber(config and config.MinScaledDamageMultiplier) or 0.25
-    local maxCap = tonumber(config and config.MaxScaledDamageMultiplier) or 10.0
+    local maxCap = tonumber(config and config.MaxScaledDamageMultiplier) or 15.0
     finalMult = math.max(minCap, math.min(maxCap, finalMult))
     breakdown.finalMult = finalMult
 
