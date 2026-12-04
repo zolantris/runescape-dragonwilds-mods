@@ -179,6 +179,21 @@ See [`scripts/README.md`](../scripts/README.md) and [`unreal-engine/README.md`](
 ## Changelog
 
 <!-- CHANGELOG:START -->
+### v1.3.0
+_Changes since [ArcaneWilds-v1.2.0](https://github.com/zolantris/runescape-dragonwilds-mods/releases/tag/ArcaneWilds-v1.2.0)_
+
+
+- **2026-12-04** - feat(arcane-wilds): add view json button and enhance combo stage management ([bb4c6f6](https://github.com/zolantris/runescape-dragonwilds-mods/commit/bb4c6f63051455cc241750b2070be125eea026a4))
+- **2026-12-01** - feat(arcane-wilds): add air mobility with multi-jump and forward air surge ([83efb31](https://github.com/zolantris/runescape-dragonwilds-mods/commit/83efb3128b94f06de99137857ad84cb2adb56f33))
+- **2026-12-01** - feat(arcane-wilds): refine quick-cast bindings, combo rules, and casting logic ([4b6cc5d](https://github.com/zolantris/runescape-dragonwilds-mods/commit/4b6cc5d5673d77229981778c795daa9b5d09571a))
+- **2026-12-01** - refactor(arcane-wilds): refactor quick-cast defaults and add upgrade system tests ([5ad8e84](https://github.com/zolantris/runescape-dragonwilds-mods/commit/5ad8e84271df4d92125956745d58472d33820891))
+- **2026-12-01** - docs(arcane-wilds): document v1.3.0 features, utility speed scaling, and bump version ([d714095](https://github.com/zolantris/runescape-dragonwilds-mods/commit/d714095068cd447d8d76d7de9378e395f999e689))
+- **2026-12-01** - feat(arcane-wilds): add Utility Spells tab, cue impact panel, and game-PID server watcher to Studio ([945567d](https://github.com/zolantris/runescape-dragonwilds-mods/commit/945567d7058a29c75cd226b30874aac469edcd07))
+- **2026-12-01** - fix(arcane-wilds): harden input blocker, casting lockout guard, and quick-cast modifiers ([00e82f6](https://github.com/zolantris/runescape-dragonwilds-mods/commit/00e82f686ac48f0e73e0e5bdd2a9f2db8d3bdb24))
+- **2026-12-01** - feat(arcane-wilds): add utility spell speed scaling, wand balancing, and loadout+inventory rune split ([1a1f4d8](https://github.com/zolantris/runescape-dragonwilds-mods/commit/1a1f4d841919d53c3c331fd30cd3744536af0db4))
+- **2026-12-01** - feat(arcane-wilds): add directional routing, custom_spell/stamina cues, and multi-ID impact timelines ([8089663](https://github.com/zolantris/runescape-dragonwilds-mods/commit/8089663b23605dee2ba2a3c99f873a5d09fb3319))
+- **2026-11-28** - chore(arcane-wilds): update arcane-wilds version to 1.2.0 ([75708bb](https://github.com/zolantris/runescape-dragonwilds-mods/commit/75708bb82f36c9b1bbeafd468467890fc35fcd0a))
+
 ### v1.1.0
 _Changes since [ArcaneWilds-v1.0.0](https://github.com/zolantris/runescape-dragonwilds-mods/releases/tag/ArcaneWilds-v1.0.0)_
 
