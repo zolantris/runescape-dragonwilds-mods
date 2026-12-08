@@ -278,7 +278,7 @@ function SpellDamageScaler.OnNewSpellDamageModule(state, modObj, now, debugLogFn
         if type(ExecuteInGameThread) == "function" then
             pcall(function()
                 ExecuteInGameThread(function()
-                    SpellDamageScaler.ProcessPending(state, os.clock(), debugLogFn)
+                    pcall(SpellDamageScaler.ProcessPending, state, os.clock(), debugLogFn)
                 end)
             end)
         end
@@ -324,7 +324,13 @@ function SpellDamageScaler.InstallHooks(state, debugLogFn)
     for _, clsPath in ipairs(DAMAGE_MODULE_CLASS_PATHS) do
         local ok = pcall(function()
             NotifyOnNewObject(clsPath, function(modObj)
-                SpellDamageScaler.OnNewSpellDamageModule(state, modObj, os.clock(), debugLogFn)
+                if type(ExecuteInGameThread) == "function" then
+                    pcall(ExecuteInGameThread, function()
+                        pcall(SpellDamageScaler.OnNewSpellDamageModule, state, modObj, os.clock(), debugLogFn)
+                    end)
+                else
+                    pcall(SpellDamageScaler.OnNewSpellDamageModule, state, modObj, os.clock(), debugLogFn)
+                end
             end)
         end)
         if ok then

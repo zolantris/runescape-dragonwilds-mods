@@ -815,6 +815,71 @@ export class SpellsTab {
     });
     coreGrid.appendChild(clampWrap);
 
+    const isContinuous = def.continuous === true;
+    const holdIvWrap = makeNumberField("Hold Repeat Interval (sec)", def.holdInterval ?? 0.35, 0.08, 0.05, (v) => {
+      if (v === null || v <= 0) delete def.holdInterval;
+      else def.holdInterval = Math.max(0.08, Math.min(10, v));
+      this.onDirty();
+    }, false, 10);
+    holdIvWrap.style.display = isContinuous ? "" : "none";
+
+    const contWrap = makeCheckboxField("Continuous / Hold-to-Channel", isContinuous, (checked) => {
+      if (checked) {
+        def.continuous = true;
+        if (def.holdInterval === undefined || def.holdInterval === null || def.holdInterval <= 0) {
+          def.holdInterval = 0.35;
+          const inp = holdIvWrap.querySelector("input");
+          if (inp) inp.value = "0.35";
+        }
+        holdIvWrap.style.display = "";
+      } else {
+        delete def.continuous;
+        delete def.holdInterval;
+        holdIvWrap.style.display = "none";
+      }
+      this.onDirty();
+    });
+    contWrap.title = "When enabled, holding the Quick-Cast or Dodge key continuously repeats this spell every Hold Repeat Interval until released.";
+    coreGrid.appendChild(contWrap);
+    coreGrid.appendChild(holdIvWrap);
+
+    const costSkills = [
+      { value: "", label: "None (Flat Cost)" },
+      { value: "Agility", label: "Agility" },
+      { value: "Magic", label: "Magic" },
+      { value: "Attack", label: "Attack" },
+      { value: "Strength", label: "Strength" },
+      { value: "Defence", label: "Defence" },
+      { value: "Ranged", label: "Ranged" },
+      { value: "Runecrafting", label: "Runecrafting" },
+    ];
+    const hasCostSkill = !!(def.costScalingSkill && def.costScalingSkill !== "none");
+    const refundPctWrap = makeNumberField("Max Stamina Refund % (at Lv 99)", def.costMaxRefundPct ?? 50, 0, 5, (v) => {
+      if (v === null || v <= 0) delete def.costMaxRefundPct;
+      else def.costMaxRefundPct = Math.max(0, Math.min(95, v));
+      this.onDirty();
+    }, false, 95);
+    refundPctWrap.style.display = hasCostSkill ? "" : "none";
+
+    const costSkillWrap = makeSelectField("Stamina Cost Scaling Skill", def.costScalingSkill || "", costSkills, (v) => {
+      if (!v) {
+        delete def.costScalingSkill;
+        delete def.costMaxRefundPct;
+        refundPctWrap.style.display = "none";
+      } else {
+        def.costScalingSkill = v;
+        if (def.costMaxRefundPct === undefined || def.costMaxRefundPct === null || def.costMaxRefundPct <= 0) {
+          def.costMaxRefundPct = 50;
+          const inp = refundPctWrap.querySelector("input");
+          if (inp) inp.value = "50";
+        }
+        refundPctWrap.style.display = "";
+      }
+      this.onDirty();
+    });
+    coreGrid.appendChild(costSkillWrap);
+    coreGrid.appendChild(refundPctWrap);
+
     coreCard.appendChild(coreGrid);
 
     const descField = document.createElement("div");
@@ -948,6 +1013,12 @@ export class SpellsTab {
       else def.stepAdvanceAt = v;
       this.onDirty();
     }, true));
+
+    progGrid.appendChild(makeNumberField("Hold Repeat Interval (sec)", def.holdInterval ?? "", 0, 0.05, (v) => {
+      if (v === null || v <= 0) delete def.holdInterval;
+      else def.holdInterval = v;
+      this.onDirty();
+    }, true, 10));
 
     progGrid.appendChild(makeNumberField("Auto-Target Range (cm)", def.autoTarget?.range ?? "", 100, 100, (v) => {
       if (v === null) {
@@ -1376,6 +1447,12 @@ export class SpellsTab {
     }
     grid.appendChild(cueIdField);
 
+    grid.appendChild(makeCheckboxField("Instant (Once on Hold)", cue.instant === true, (v) => {
+      if (v) cue.instant = true;
+      else delete cue.instant;
+      this.onDirty();
+    }));
+
     // Asset dropdown tailored to cue.type!
     const t = cue.type;
     if (t === "vfx" || t === "chainstrike") {
@@ -1433,6 +1510,32 @@ export class SpellsTab {
           cue.directional.default = v;
           this.onDirty();
         }));
+        const loopVal = cue.loop === true ? 0 : (cue.loop ?? 1);
+        grid.appendChild(makeNumberField("Loop Count (0 = infinite)", loopVal, 0, 1, (v) => {
+          if (v === null || v === 1) delete cue.loop;
+          else cue.loop = Math.max(0, Math.floor(v));
+          this.onDirty();
+        }, true, 999));
+        grid.appendChild(makeCheckboxField("Loop Until Hold Release", cue.loopUntilRelease === true, (v) => {
+          if (v) cue.loopUntilRelease = true;
+          else delete cue.loopUntilRelease;
+          this.onDirty();
+        }));
+        grid.appendChild(makeCheckboxField("Stop On Hold Release", cue.stopOnRelease === true, (v) => {
+          if (v) cue.stopOnRelease = true;
+          else delete cue.stopOnRelease;
+          this.onDirty();
+        }));
+        grid.appendChild(makeNumberField("Max Loop Guard (default 60)", cue.maxLoops ?? "", 1, 1, (v) => {
+          if (v === null || v === 60) delete cue.maxLoops;
+          else cue.maxLoops = Math.max(1, Math.min(300, Math.floor(v)));
+          this.onDirty();
+        }, true, 300));
+        grid.appendChild(makeCheckboxField("Disable Root Motion", cue.disableRootMotion === true, (v) => {
+          if (v) cue.disableRootMotion = true;
+          else delete cue.disableRootMotion;
+          this.onDirty();
+        }));
       }
     } else if (t === "actor" || t === "decal" || t === "shake") {
       grid.appendChild(makeTextField("Asset Path / Name", cue.asset || "", (v) => {
@@ -1462,6 +1565,44 @@ export class SpellsTab {
         else cue.scale = parsed;
         this.onDirty();
       }));
+      grid.appendChild(makeTextField("Offset X,Y,Z (e.g. -150,0,50)", formatVecOrNum(cue.offset), (v) => {
+        const parsed = parseVec3(v);
+        if (parsed === undefined) delete cue.offset;
+        else cue.offset = parsed;
+        this.onDirty();
+      }));
+      grid.appendChild(makeTextField("Rotation P,Y,R (e.g. 0,180,0)", formatVecOrNum(cue.rot), (v) => {
+        const parsed = parseVec3(v);
+        if (parsed === undefined) delete cue.rot;
+        else cue.rot = parsed;
+        this.onDirty();
+      }));
+      const vfxLoopVal = cue.loop === true ? 0 : (cue.loop ?? 1);
+      grid.appendChild(makeNumberField("Loop Count (0 = until release)", vfxLoopVal, 0, 1, (v) => {
+        if (v === null || v === 1) delete cue.loop;
+        else cue.loop = Math.max(0, Math.floor(v));
+        this.onDirty();
+      }, true, 300));
+      grid.appendChild(makeNumberField("Loop Interval (sec, optional)", cue.loopInterval ?? "", 0, 0.05, (v) => {
+        if (v === null || v <= 0) delete cue.loopInterval;
+        else cue.loopInterval = v;
+        this.onDirty();
+      }, true, 5.0));
+      grid.appendChild(makeCheckboxField("Loop Until Hold Release", cue.loopUntilRelease === true, (v) => {
+        if (v) cue.loopUntilRelease = true;
+        else delete cue.loopUntilRelease;
+        this.onDirty();
+      }));
+      grid.appendChild(makeCheckboxField("Stop On Hold Release", cue.stopOnRelease === true, (v) => {
+        if (v) cue.stopOnRelease = true;
+        else delete cue.stopOnRelease;
+        this.onDirty();
+      }));
+      grid.appendChild(makeNumberField("Max Loop Guard (default 60)", cue.maxLoops ?? "", 1, 1, (v) => {
+        if (v === null || v === 60) delete cue.maxLoops;
+        else cue.maxLoops = Math.max(1, Math.min(300, Math.floor(v)));
+        this.onDirty();
+      }, true, 300));
     }
 
     if (t === "sfx") {
@@ -1473,6 +1614,32 @@ export class SpellsTab {
         cue.pitch = v;
         this.onDirty();
       }));
+      const sfxLoopVal = cue.loop === true ? 0 : (cue.loop ?? 1);
+      grid.appendChild(makeNumberField("Loop Count (0 = until release)", sfxLoopVal, 0, 1, (v) => {
+        if (v === null || v === 1) delete cue.loop;
+        else cue.loop = Math.max(0, Math.floor(v));
+        this.onDirty();
+      }, true, 300));
+      grid.appendChild(makeNumberField("Loop Interval (sec, optional)", cue.loopInterval ?? "", 0, 0.05, (v) => {
+        if (v === null || v <= 0) delete cue.loopInterval;
+        else cue.loopInterval = v;
+        this.onDirty();
+      }, true, 5.0));
+      grid.appendChild(makeCheckboxField("Loop Until Hold Release", cue.loopUntilRelease === true, (v) => {
+        if (v) cue.loopUntilRelease = true;
+        else delete cue.loopUntilRelease;
+        this.onDirty();
+      }));
+      grid.appendChild(makeCheckboxField("Stop On Hold Release", cue.stopOnRelease === true, (v) => {
+        if (v) cue.stopOnRelease = true;
+        else delete cue.stopOnRelease;
+        this.onDirty();
+      }));
+      grid.appendChild(makeNumberField("Max Loop Guard (default 60)", cue.maxLoops ?? "", 1, 1, (v) => {
+        if (v === null || v === 60) delete cue.maxLoops;
+        else cue.maxLoops = Math.max(1, Math.min(300, Math.floor(v)));
+        this.onDirty();
+      }, true, 300));
     }
 
     if (t === "stamina") {
@@ -1481,21 +1648,69 @@ export class SpellsTab {
         delete cue.staminaCost;
         this.onDirty();
       }));
+      grid.appendChild(makeCheckboxField("Scale Cost with Spell Skill", cue.scaleCost !== false, (checked) => {
+        if (checked) delete cue.scaleCost;
+        else cue.scaleCost = false;
+        this.onDirty();
+      }));
     }
 
     if (t === "surge") {
       grid.appendChild(makeSelectField("Direction", cue.direction ?? "input", [
-        "input", "forward", "back", "left", "right",
+        "input", "camera", "forward", "back", "left", "right", "hover", "none", "xyz",
       ], (v) => {
         cue.direction = v;
+        if (v !== "xyz") delete cue.velocity;
+        if (v !== "camera" && v !== "aim") {
+          delete cue.minPitch;
+          delete cue.maxPitch;
+        }
+        this.onDirty();
+        this.render();
+      }));
+      if (cue.direction === "camera" || cue.direction === "aim") {
+        grid.appendChild(makeNumberField("Min Pitch (deg, down limit)", cue.minPitch ?? -45, -89, 5, (v) => {
+          if (v === null || v === -45) delete cue.minPitch;
+          else cue.minPitch = Math.max(-89, Math.min(89, v));
+          this.onDirty();
+        }, true, 89));
+        grid.appendChild(makeNumberField("Max Pitch (deg, up limit)", cue.maxPitch ?? 45, -89, 5, (v) => {
+          if (v === null || v === 45) delete cue.maxPitch;
+          else cue.maxPitch = Math.max(-89, Math.min(89, v));
+          this.onDirty();
+        }, true, 89));
+      }
+      grid.appendChild(makeSelectField("Movement Mode", cue.mode ?? "continuous", [
+        "continuous", "burst", "instant",
+      ], (v) => {
+        if (v === "continuous") delete cue.mode;
+        else cue.mode = v;
         this.onDirty();
       }));
-      grid.appendChild(makeNumberField("Distance (cm, optional)", cue.distance ?? "", 50, 50, (v) => {
+      if (cue.direction === "xyz") {
+        const velStr = typeof cue.velocity === "string"
+          ? cue.velocity
+          : (Array.isArray(cue.velocity)
+            ? cue.velocity.join(",")
+            : (cue.velocity && typeof cue.velocity === "object"
+              ? `${cue.velocity.x ?? 0},${cue.velocity.y ?? 0},${cue.velocity.z ?? 0}`
+              : "0,0,0"));
+        grid.appendChild(makeTextField("Velocity (Forward, Right, Up cm/s)", velStr, (v) => {
+          const parts = v.split(",").map((s) => Number(s.trim()));
+          if (parts.length === 3 && parts.every((n) => Number.isFinite(n))) {
+            cue.velocity = { x: parts[0], y: parts[1], z: parts[2] };
+          } else if (v.trim() === "") {
+            delete cue.velocity;
+          }
+          this.onDirty();
+        }));
+      }
+      grid.appendChild(makeNumberField("Distance (cm, optional)", cue.distance ?? "", 0, 50, (v) => {
         if (v === null || v === 0) delete cue.distance;
         else cue.distance = v;
         this.onDirty();
       }, true, 3000));
-      grid.appendChild(makeNumberField("Speed (cm/s)", cue.speed ?? 1400, 100, 50, (v) => {
+      grid.appendChild(makeNumberField("Speed (cm/s, 0=hover)", cue.speed ?? 1400, 0, 50, (v) => {
         cue.speed = v;
         this.onDirty();
       }, false, 6000));
@@ -1506,7 +1721,7 @@ export class SpellsTab {
       grid.appendChild(makeNumberField("Hover Duration (sec)", cue.duration ?? 0.25, 0, 0.05, (v) => {
         cue.duration = v;
         this.onDirty();
-      }, false, 2.0));
+      }, false, 5.0));
       grid.appendChild(makeNumberField("Gravity Scale", cue.gravityScale ?? 0.0, 0, 0.1, (v) => {
         cue.gravityScale = v;
         this.onDirty();
@@ -1518,6 +1733,21 @@ export class SpellsTab {
       }, true, 5.0));
       grid.appendChild(makeCheckboxField("Air Only", cue.airOnly === true, (v) => {
         cue.airOnly = v;
+        this.onDirty();
+      }));
+      grid.appendChild(makeCheckboxField("Preserve Momentum", cue.preserveMomentum === true, (v) => {
+        if (v) cue.preserveMomentum = true;
+        else delete cue.preserveMomentum;
+        this.onDirty();
+      }));
+      grid.appendChild(makeCheckboxField("Use Windstep Glide Rig", cue.useWindstepGlide === true, (v) => {
+        if (v) cue.useWindstepGlide = true;
+        else delete cue.useWindstepGlide;
+        this.onDirty();
+      }));
+      grid.appendChild(this.makeAssetField("Glide Anim (optional)", cue.glideAnim || "", () => this.catalogStore.getMontageOptions(), (v) => {
+        if (!v || v.trim() === "") delete cue.glideAnim;
+        else cue.glideAnim = v.trim();
         this.onDirty();
       }));
     }
@@ -1749,6 +1979,14 @@ function parseVecOrNum(str) {
   return Number.isNaN(n) ? undefined : n;
 }
 
+function parseVec3(str) {
+  const s = (str || "").trim();
+  if (!s) return undefined;
+  const parts = s.split(",").map((x) => parseFloat(x.trim()));
+  if (parts.length === 0 || parts.some((n) => Number.isNaN(n))) return undefined;
+  return [parts[0] || 0, parts[1] || 0, parts[2] || 0];
+}
+
 function makeSectionCard(title) {
   const card = document.createElement("div");
   card.className = "section-card";
@@ -1942,9 +2180,11 @@ function makeSelectField(label, value, options, onChange) {
   sel.className = "select";
   options.forEach((o) => {
     const opt = document.createElement("option");
-    opt.value = o;
-    opt.textContent = o === "" ? "(Default / None)" : o;
-    if (o === value) opt.selected = true;
+    const optVal = typeof o === "object" && o !== null ? o.value : o;
+    const optLabel = typeof o === "object" && o !== null ? o.label : (o === "" ? "(Default / None)" : o);
+    opt.value = optVal;
+    opt.textContent = optLabel;
+    if (optVal === value) opt.selected = true;
     sel.appendChild(opt);
   });
   sel.addEventListener("change", () => onChange(sel.value));

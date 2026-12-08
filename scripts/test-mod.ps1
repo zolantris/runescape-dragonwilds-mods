@@ -4,7 +4,7 @@ param(
     [string]$LuaExe = "",
     [switch]$NoCoverage,
     [switch]$CoverageDetails,
-    [double]$MinCoverage = -1,
+    [double]$MinCoverage = 90,
     [string]$LcovPath = "",
     [string]$CoverageMarkdownPath = ""
 )

@@ -1013,18 +1013,151 @@ function ProgressionScaling.ComputePowerLevelMultiplier(powerLevel)
     return loVal + (hiVal - loVal) * frac
 end
 
-function ProgressionScaling.GetPlayerEquipmentPowerLevel(pc, pawn)
-    local ctrl = ResolvePlayerController(pc, pawn)
-    if not IsValidUObj(ctrl) then return 0 end
+-- ELoadoutSlot wearable indices (UHTHeaderDump/Dominion/Public/ELoadoutSlot.h)
+local WEARABLE_LOADOUT_SLOTS = { 0, 1, 2, 3, 4, 11 } -- Head, Body, Legs, Cape, Trinket, Trinket2
+local WEARABLE_EQUIP_COMP_PROPS = {
+    "CurrentHeadWearable",
+    "CurrentBodyWearable",
+    "CurrentLegsWearable",
+    "CurrentCapeWearable"
+}
+
+local function ReadItemPowerLevel(itemOrData)
+    if not IsValidUObj(itemOrData) then return 0 end
     local pl = 0
+    -- Direct IPowerLevelInterface::GetPowerLevel on UItem/UEquipment
     pcall(function()
-        local bpLib = StaticFindObject("/Script/Dominion.Default__DominionRuntimeBlueprintLibrary")
-        if IsValidUObj(bpLib) and HasUFunc(bpLib, "GetCurrentEquipmentPowerLevel") then
-            local v = tonumber(bpLib:GetCurrentEquipmentPowerLevel(ctrl))
-            if v and v > 0 then pl = v end
+        if HasUFunc(itemOrData, "GetPowerLevel") then
+            local v = tonumber(itemOrData:GetPowerLevel())
+            if v and v > pl then pl = v end
         end
     end)
+    -- Extract UItemData if this is a UItem instance
+    local dataObj = itemOrData
+    pcall(function()
+        if HasUFunc(itemOrData, "BP_GetItemData") then
+            local d = itemOrData:BP_GetItemData()
+            if IsValidUObj(d) then dataObj = d end
+        elseif IsValidUObj(itemOrData.ItemData) then
+            dataObj = itemOrData.ItemData
+        end
+    end)
+    if IsValidUObj(dataObj) then
+        pcall(function()
+            if HasUFunc(dataObj, "GetBasePowerLevel") then
+                local v = tonumber(dataObj:GetBasePowerLevel())
+                if v and v > pl then pl = v end
+            end
+        end)
+        pcall(function()
+            local v = tonumber(dataObj.PowerLevel)
+            if v and v > pl then pl = v end
+        end)
+        if pl <= 0 then
+            pcall(function()
+                if HasUFunc(dataObj, "GetTier") then
+                    local v = tonumber(dataObj:GetTier())
+                    if v and v > pl then pl = v end
+                else
+                    local v = tonumber(dataObj.Tier)
+                    if v and v > pl then pl = v end
+                end
+            end)
+        end
+    end
     return pl
+end
+
+function ProgressionScaling.GetEquippedArmorPowerLevel(pc, pawn)
+    local ctrl = ResolvePlayerController(pc, pawn)
+    local sumPl, count = 0.0, 0
+
+    -- Tier 1: ULoadoutComponent wearable slots (Head, Body, Legs, Cape, Trinket, Trinket2)
+    if IsValidUObj(ctrl) then
+        local loadout = nil
+        pcall(function()
+            if HasUFunc(ctrl, "GetLoadout") then
+                loadout = ctrl:GetLoadout()
+            else
+                loadout = ctrl.LoadoutComponent
+            end
+        end)
+        if IsValidUObj(loadout) and HasUFunc(loadout, "GetEquipmentFromSlot") then
+            for _, slotIdx in ipairs(WEARABLE_LOADOUT_SLOTS) do
+                local eq = nil
+                pcall(function() eq = loadout:GetEquipmentFromSlot(slotIdx) end)
+                if IsValidUObj(eq) then
+                    local pl = ReadItemPowerLevel(eq)
+                    if pl > 0 then
+                        sumPl = sumPl + pl
+                        count = count + 1
+                    end
+                end
+            end
+        end
+    end
+
+    -- Tier 2: UPlayerEquipmentComponent replicated Current*Wearable data assets
+    if count == 0 and IsValidUObj(pawn) then
+        local equipComp = nil
+        pcall(function()
+            if HasUFunc(pawn, "GetPlayerEquipmentComponent") then
+                equipComp = pawn:GetPlayerEquipmentComponent()
+            else
+                equipComp = pawn.PlayerEquipmentComponent
+            end
+        end)
+        if IsValidUObj(equipComp) then
+            for _, prop in ipairs(WEARABLE_EQUIP_COMP_PROPS) do
+                local wearableData = nil
+                pcall(function() wearableData = equipComp[prop] end)
+                if IsValidUObj(wearableData) then
+                    local pl = ReadItemPowerLevel(wearableData)
+                    if pl > 0 then
+                        sumPl = sumPl + pl
+                        count = count + 1
+                    end
+                end
+            end
+        end
+    end
+
+    if count > 0 then
+        return sumPl / count
+    end
+    return 0
+end
+
+function ProgressionScaling.GetPlayerEquipmentPowerLevel(pc, pawn)
+    local ctrl = ResolvePlayerController(pc, pawn)
+    local bestPl = 0
+
+    -- 1. Direct worn armor average power level (never dragged down by empty hands or non-magic tools!)
+    local armorPl = ProgressionScaling.GetEquippedArmorPowerLevel(ctrl, pawn)
+    if armorPl and armorPl > bestPl then
+        bestPl = armorPl
+    end
+
+    -- 2. ULoadoutComponent::GetPowerLevel()
+    if IsValidUObj(ctrl) then
+        pcall(function()
+            local loadout = HasUFunc(ctrl, "GetLoadout") and ctrl:GetLoadout() or ctrl.LoadoutComponent
+            if IsValidUObj(loadout) and HasUFunc(loadout, "GetPowerLevel") then
+                local v = tonumber(loadout:GetPowerLevel())
+                if v and v > bestPl then bestPl = v end
+            end
+        end)
+
+        -- 3. UDominionRuntimeBlueprintLibrary::GetCurrentEquipmentPowerLevel(ctrl)
+        pcall(function()
+            local bpLib = StaticFindObject("/Script/Dominion.Default__DominionRuntimeBlueprintLibrary")
+            if IsValidUObj(bpLib) and HasUFunc(bpLib, "GetCurrentEquipmentPowerLevel") then
+                local v = tonumber(bpLib:GetCurrentEquipmentPowerLevel(ctrl))
+                if v and v > bestPl then bestPl = v end
+            end
+        end)
+    end
+    return bestPl
 end
 
 function ProgressionScaling.ComputeDamageMultiplier(config, pc, pawn, entry, hitParams)
@@ -1100,22 +1233,26 @@ function ProgressionScaling.ComputeDamageMultiplier(config, pc, pawn, entry, hit
             or 0.30
         local masterworkBonus = tonumber(config and config.StaffMasterworkBonus) or 0.15
 
-        -- Effective weapon multiplier from UHeldEquipmentData
-        local rawWeaponMult = math.max(0.25,
-            (staffStats.damageMultiplier or 1.0) + (staffStats.additionalDamageMultiplier or 0.0))
+        -- Effective weapon multiplier from UHeldEquipmentData (ONLY when holding a magic staff/wand;
+        -- never read a sword/tool/unarmed DamageMultiplier like 0.25 into spell scaling!)
+        local rawWeaponMult = 1.0
+        if staffStats.hasMagicWeapon then
+            rawWeaponMult = math.max(0.25,
+                (staffStats.damageMultiplier or 1.0) + (staffStats.additionalDamageMultiplier or 0.0))
+        end
         breakdown.weaponMult = rawWeaponMult
 
-        -- Effective tier scaling (1.0x at baselineTier, +tierStep per tier above; scales by gear power level if unarmed/quick-casting)
+        -- Effective tier scaling (1.0x at baselineTier, +tierStep per tier above; scales by worn armor/gear power level when not holding a staff/wand)
         local effTier = staffStats.tier
         local tierMult = 1.0
-        if not staffStats.hasMagicWeapon and (not def or (def.damageClass or "magical") == "magical") then
+        if not staffStats.hasMagicWeapon then
             local powerMult = ProgressionScaling.ComputePowerLevelMultiplier(equipPowerLevel)
             if powerMult then
                 tierMult = powerMult
                 breakdown.tier = math.floor(equipPowerLevel + 0.5)
                 breakdown.tierSource = "equipmentPowerLevel"
             else
-                -- Truly unarmed with no readable gear power level: apply reduced unarmed factor
+                -- Truly unarmed with no worn armor or readable gear power level: apply reduced unarmed factor
                 tierMult = tonumber(config and config.NoStaffDamageMultiplier) or 0.50
                 breakdown.tierSource = "unarmedFallback"
             end

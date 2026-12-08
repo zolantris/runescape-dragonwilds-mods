@@ -520,7 +520,73 @@ export class QuickCastTab {
         });
         upgradesWrap.appendChild(addUpgradeBtn);
 
-        targetWrap.append(targetCombo, upgradesWrap, conflictBadge);
+        const holdSplitWrap = document.createElement("div");
+        holdSplitWrap.className = "qc-hold-split-wrap";
+        holdSplitWrap.style.marginTop = "4px";
+        holdSplitWrap.style.display = "flex";
+        holdSplitWrap.style.alignItems = "center";
+        holdSplitWrap.style.gap = "6px";
+        holdSplitWrap.style.flexWrap = "wrap";
+
+        const holdLabel = document.createElement("span");
+        holdLabel.style.fontSize = "11px";
+        holdLabel.style.opacity = "0.75";
+        holdLabel.textContent = "Hold:";
+        holdLabel.title = "Optional Hold/Channel spell: tap (< threshold) fires the main spell on release; hold (>= threshold) fires this spell instead.";
+
+        const holdThrInput = document.createElement("input");
+        holdThrInput.type = "number";
+        holdThrInput.min = "50";
+        holdThrInput.max = "1000";
+        holdThrInput.step = "10";
+        holdThrInput.value = String(b.holdThresholdMs ?? 150);
+        holdThrInput.title = "Hold threshold in milliseconds (default 150ms)";
+        holdThrInput.style.width = "64px";
+        holdThrInput.style.display = b.holdTarget ? "" : "none";
+        holdThrInput.addEventListener("input", () => {
+          const n = parseInt(holdThrInput.value, 10);
+          if (!Number.isNaN(n) && n >= 50) {
+            qc.bindings[idx].holdThresholdMs = Math.max(50, Math.min(1000, n));
+          } else {
+            delete qc.bindings[idx].holdThresholdMs;
+          }
+          this.onDirty();
+        });
+
+        const holdMsUnit = document.createElement("span");
+        holdMsUnit.style.fontSize = "11px";
+        holdMsUnit.style.opacity = "0.7";
+        holdMsUnit.textContent = "ms";
+        holdMsUnit.style.display = b.holdTarget ? "" : "none";
+
+        const holdCombo = createCombobox({
+          value: b.holdTarget || "",
+          placeholder: "Optional Hold / Channel spell…",
+          getOptions: () => this.catalogStore.getComboSpellOptions(""),
+          onChange: (val) => {
+            const trimmed = (val || "").trim();
+            if (trimmed) {
+              qc.bindings[idx].holdTarget = trimmed;
+              if (qc.bindings[idx].holdThresholdMs == null) {
+                qc.bindings[idx].holdThresholdMs = 150;
+                holdThrInput.value = "150";
+              }
+              holdThrInput.style.display = "";
+              holdMsUnit.style.display = "";
+            } else {
+              delete qc.bindings[idx].holdTarget;
+              delete qc.bindings[idx].holdThresholdMs;
+              holdThrInput.style.display = "none";
+              holdMsUnit.style.display = "none";
+            }
+            this.onDirty();
+          },
+        });
+        holdCombo.style.flex = "1";
+        holdCombo.style.minWidth = "140px";
+        holdSplitWrap.append(holdLabel, holdCombo, holdThrInput, holdMsUnit);
+
+        targetWrap.append(targetCombo, holdSplitWrap, upgradesWrap, conflictBadge);
 
         const actionsCol = document.createElement("div");
         actionsCol.className = "qc-row-actions";

@@ -515,7 +515,7 @@ T.Suite("Main Tick Lifecycle & Hotkeys", function()
             T.AssertEq(env.Config.DebugHotkey, "F10")
 
             -- Next config poll binds F10 and registers keybind
-            env.now = env.now + 1.0
+            env.now = env.now + 2.0
             env.loopCb()
             T.AssertEq(env.State.BoundDebugKey, "F10")
 
@@ -541,7 +541,7 @@ T.Suite("Main Tick Lifecycle & Hotkeys", function()
 
             -- Debounce within 3s: invoking editor keybind does not re-execute
             env.Config.WebEditorHotkey = "a"
-            env.now = env.now + 0.5
+            env.now = env.now + 1.6
             env.loopCb()
             local editorBind = env.keyBinds[#env.keyBinds]
             editorBind.fn()
@@ -1007,6 +1007,141 @@ T.Suite("Main Combat Ticks (Modifier, AnchorReturn, ActiveMacro, AutoAttack)", f
             T.AssertTrue(clearedTag)
             T.AssertTrue(env.State.StepInFlight)
             T.AssertEq(env.State.InFlightSpellObj, fire2)
+        end)
+    end)
+
+    T.Test("QuickCast continuous hold repeats on holdInterval and cancels timelines on key release", function()
+        WithMainHarness(function(env)
+            local pc = MakePlayerWorld()
+            local beamObj = Mock.MakeUObject("DominionSpellData /Game/Spells/ArcaneBeam")
+            local beamEntry = {
+                shortName = "ArcaneBeam",
+                spellObj = beamObj,
+                customDef = { continuous = true, holdInterval = 0.25 },
+            }
+            local normalEntry = {
+                shortName = "NormalBolt",
+                spellObj = beamObj,
+                customDef = { holdInterval = 0.25 }, -- continuous not enabled -> must NOT auto-hold
+            }
+            env.State.SpellRegistry = { arcanebeam = beamEntry, normalbolt = normalEntry }
+            env.State.QuickCastBindings = {
+                { keysRaw = "One", modifier = "NONE", target = "ArcaneBeam" },
+                { keysRaw = "Two", modifier = "NONE", target = "NormalBolt" },
+            }
+            env.Config.EnableQuickCastHotkeys = true
+            env.Config.QuickCastRequireModifier = false
+            env.State.LastScanTime = env.now
+            env.State._LastQuickCastTime = 0
+
+            local heldKeys = { One = true }
+            pc.IsInputKeyDown = function(_, keyStruct)
+                local kn = keyStruct and keyStruct.KeyName
+                if type(kn) == "table" and kn.ToString then kn = kn:ToString() end
+                return heldKeys[tostring(kn)] == true
+            end
+
+            -- 1. Press key -> initial cast + ActiveQuickCastHold started
+            env.now = env.now + 1.0
+            env.loopCb()
+            local initialCount = env.calls.TriggerSpellEntryForPlayer or 0
+            T.AssertEq(initialCount, 1, "initial QuickCast fires once")
+            T.AssertNotNil(env.State.ActiveQuickCastHold, "ActiveQuickCastHold started for holdInterval spell")
+
+            -- 2. Hold key past holdInterval -> repeats continuously
+            env.now = env.now + 0.30
+            env.loopCb()
+            T.AssertEq(env.calls.TriggerSpellEntryForPlayer or 0, 2, "QuickCast hold repeats after holdInterval")
+            T.AssertFalse(env.State._IsHoldRepeatCast == true, "_IsHoldRepeatCast cleared after repeat")
+
+            -- 3. Release key -> stops hold and cancels timelines/animations
+            local cancelReasons = {}
+            local origCancel = package.loaded["timeline_runner"].CancelTimelines
+            package.loaded["timeline_runner"].CancelTimelines = function(st, sp, reason, ...)
+                table.insert(cancelReasons, reason)
+                if origCancel then return origCancel(st, sp, reason, ...) end
+            end
+            heldKeys.One = false
+            env.now = env.now + 0.10
+            env.loopCb()
+            package.loaded["timeline_runner"].CancelTimelines = origCancel
+            T.AssertNil(env.State.ActiveQuickCastHold, "ActiveQuickCastHold cleared on key release")
+            T.AssertEq(cancelReasons[1], "hold-released", "CancelTimelines called with hold-released on release")
+
+            -- 4. Spell without continuous=true must NOT start ActiveQuickCastHold or repeat when held
+            heldKeys.Two = true
+            env.now = env.now + 1.0
+            env.loopCb()
+            local countAfterNormal = env.calls.TriggerSpellEntryForPlayer or 0
+            T.AssertEq(countAfterNormal, 3, "NormalBolt fires once on press")
+            T.AssertNil(env.State.ActiveQuickCastHold, "NormalBolt without continuous=true does not start hold")
+            env.now = env.now + 0.50
+            env.loopCb()
+            T.AssertEq(env.calls.TriggerSpellEntryForPlayer or 0, 3, "NormalBolt does not repeat when held")
+        end)
+    end)
+
+    T.Test("QuickCast Tap-vs-Hold split (holdTarget + holdThresholdMs) fires tap on early release and holdTarget on hold", function()
+        WithMainHarness(function(env)
+            local pc = MakePlayerWorld()
+            local tapObj = Mock.MakeUObject("DominionSpellData /Game/Spells/QuickSlash")
+            local holdObj = Mock.MakeUObject("DominionSpellData /Game/Spells/ChannelBeam")
+            local tapEntry = { shortName = "QuickSlash", spellObj = tapObj, customDef = {} }
+            local holdEntry = { shortName = "ChannelBeam", spellObj = holdObj, customDef = { continuous = true, holdInterval = 0.20 } }
+            env.State.SpellRegistry = { quickslash = tapEntry, channelbeam = holdEntry }
+            env.State.QuickCastBindings = {
+                { keysRaw = "Three", modifier = "NONE", target = "QuickSlash", holdTarget = "ChannelBeam", holdThresholdMs = 200 },
+            }
+            env.Config.EnableQuickCastHotkeys = true
+            env.Config.QuickCastRequireModifier = false
+            env.State.LastScanTime = env.now
+            env.State._LastQuickCastTime = 0
+
+            local firedNames = {}
+            local origTrigger = package.loaded["combat_engine"].TriggerSpellEntryForPlayer
+            package.loaded["combat_engine"].TriggerSpellEntryForPlayer = function(cfg, st, p, entry, ...)
+                table.insert(firedNames, entry and entry.shortName or "?")
+                return origTrigger(cfg, st, p, entry, ...)
+            end
+
+            local heldKeys = { Three = true }
+            pc.IsInputKeyDown = function(_, keyStruct)
+                local kn = keyStruct and keyStruct.KeyName
+                if type(kn) == "table" and kn.ToString then kn = kn:ToString() end
+                return heldKeys[tostring(kn)] == true
+            end
+
+            -- 1. Press at t+1.0 -> deferred (neither fires yet)
+            env.now = env.now + 1.0
+            env.loopCb()
+            T.AssertEq(#firedNames, 0, "press defers when holdTarget is set")
+
+            -- 2. Release at +100ms (< 200ms threshold) -> immediately fires QuickSlash (tap)
+            heldKeys.Three = false
+            env.now = env.now + 0.10
+            env.loopCb()
+            T.AssertEq(#firedNames, 1, "early release fires tap spell immediately")
+            T.AssertEq(firedNames[1], "QuickSlash")
+
+            -- 3. Press at +0.50s and hold >= 200ms -> fires ChannelBeam (holdTarget), NOT QuickSlash
+            heldKeys.Three = true
+            env.now = env.now + 0.50
+            env.loopCb()
+            T.AssertEq(#firedNames, 1, "second press defers")
+            env.now = env.now + 0.22
+            env.loopCb()
+            T.AssertEq(#firedNames, 2, "holding past 200ms fires holdTarget")
+            T.AssertEq(firedNames[2], "ChannelBeam")
+            T.AssertNotNil(env.State.ActiveQuickCastHold, "continuous holdTarget starts ActiveQuickCastHold")
+
+            -- 4. Release after hold -> stops hold, does NOT fire QuickSlash
+            heldKeys.Three = false
+            env.now = env.now + 0.10
+            env.loopCb()
+            T.AssertEq(#firedNames, 2, "release after hold does not fire tap spell")
+            T.AssertNil(env.State.ActiveQuickCastHold, "hold cleared on release")
+
+            package.loaded["combat_engine"].TriggerSpellEntryForPlayer = origTrigger
         end)
     end)
 end)

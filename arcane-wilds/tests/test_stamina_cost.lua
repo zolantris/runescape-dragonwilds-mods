@@ -168,5 +168,51 @@ Stamina = @0.00 | stamina=9
         f:close()
         T.AssertContains(raw, '"stamina"')
         T.AssertContains(raw, '"staminaCost"')
+        T.AssertContains(raw, '"costScalingSkill"')
+        T.AssertContains(raw, '"costMaxRefundPct"')
+    end)
+
+    T.Test("ApplySkillRefund and ResolveSpellStaminaCost scale stamina down by skill level and max refund %, rounded up", function()
+        Mock.Reset()
+        local ProgressionScaling = require("progression_scaling")
+        local origGetSkill = ProgressionScaling.GetPlayerSkillLevel
+        local mockLevel = 50
+        local ok, err = pcall(function()
+            ProgressionScaling.GetPlayerSkillLevel = function(_, _, skillName)
+                if skillName == "Agility" then return mockLevel end
+                return 1
+            end
+            local pawn = MakePawn({})
+            local entry = {
+                shortName = "ScaledDash",
+                customDef = { costScalingSkill = "Agility", costMaxRefundPct = 50 },
+                timeline = {
+                    cues = {
+                        { type = "stamina", enabled = true, params = { staminaCost = 20 } },
+                        { type = "stamina", enabled = true, params = { staminaCost = 10, scaleCost = false } },
+                    },
+                },
+            }
+
+            -- Lv 50 Agility, 50% max refund: ceil(20 * (1 - (50/99)*0.5)) = ceil(14.949) = 15; unscaled cue stays 10
+            mockLevel = 50
+            T.AssertEq(StaminaCost.ApplySkillRefund(20, pawn, entry, {}), 15, "Lv 50 50% refund -> 15")
+            T.AssertEq(StaminaCost.ApplySkillRefund(10, pawn, entry, { scaleCost = false }), 10, "scaleCost=false opts out")
+            T.AssertEq(StaminaCost.ResolveSpellStaminaCost(entry, pawn), 25, "total = 15 + 10")
+
+            -- Lv 99 Agility, 50% max refund: ceil(20 * 0.5) = 10
+            mockLevel = 99
+            T.AssertEq(StaminaCost.ApplySkillRefund(20, pawn, entry, {}), 10, "Lv 99 50% refund -> 10")
+
+            -- Lv 1 Agility, 50% max refund: ceil(20 * (1 - (1/99)*0.5)) = ceil(19.898) = 20
+            mockLevel = 1
+            T.AssertEq(StaminaCost.ApplySkillRefund(20, pawn, entry, {}), 20, "Lv 1 50% refund -> 20")
+
+            -- No scaling skill configured -> flat cost
+            local flatEntry = { shortName = "Flat", customDef = {} }
+            T.AssertEq(StaminaCost.ApplySkillRefund(20, pawn, flatEntry, {}), 20, "no skill -> flat cost")
+        end)
+        ProgressionScaling.GetPlayerSkillLevel = origGetSkill
+        if not ok then error(err) end
     end)
 end)

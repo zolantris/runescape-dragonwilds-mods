@@ -739,13 +739,29 @@ function TimelineParser.ParseJsonCue(cueObj)
         if rawStamina == nil then rawStamina = cueObj.stamina end
         if rawStamina == nil and resolvedType == "stamina" then rawStamina = cueObj.cost end
         if rawStamina ~= nil then params.staminaCost = math.max(0.0, tonumber(rawStamina) or 0.0) end
+        if cueObj.scaleCost ~= nil then params.scaleCost = ParseBool(cueObj.scaleCost, true) end
+        if cueObj.costScalingSkill ~= nil and Trim(tostring(cueObj.costScalingSkill)) ~= "" then
+            params.costScalingSkill = Trim(tostring(cueObj.costScalingSkill))
+        end
+        if cueObj.costMaxRefundPct ~= nil then
+            local pct = tonumber(cueObj.costMaxRefundPct)
+            if pct and pct >= 0 then params.costMaxRefundPct = math.max(0.0, math.min(95.0, pct)) end
+        end
     end
     if cueObj.speed ~= nil then params.speed = tonumber(cueObj.speed) end
     if cueObj.distance ~= nil then params.distance = tonumber(cueObj.distance) end
     if cueObj.liftZ ~= nil then params.liftZ = tonumber(cueObj.liftZ) end
     if cueObj.gravityScale ~= nil then params.gravityScale = tonumber(cueObj.gravityScale) end
     if cueObj.direction ~= nil then params.direction = tostring(cueObj.direction):lower() end
+    if cueObj.velocity ~= nil then params.velocity = ParseJsonVec3(cueObj.velocity, 0.0, 0.0, 0.0) end
+    if cueObj.mode ~= nil then params.mode = Trim(tostring(cueObj.mode)):lower() end
+    if cueObj.minPitch ~= nil then params.minPitch = tonumber(cueObj.minPitch) end
+    if cueObj.maxPitch ~= nil then params.maxPitch = tonumber(cueObj.maxPitch) end
+    if cueObj.preserveMomentum ~= nil then params.preserveMomentum = ParseBool(cueObj.preserveMomentum, false) end
+    if cueObj.useWindstepGlide ~= nil then params.useWindstepGlide = ParseBool(cueObj.useWindstepGlide, false) end
+    if cueObj.glideAnim ~= nil and Trim(tostring(cueObj.glideAnim)) ~= "" then params.glideAnim = Trim(tostring(cueObj.glideAnim)) end
     if cueObj.airOnly ~= nil then params.airOnly = cueObj.airOnly == true end
+    if cueObj.instant ~= nil then params.instant = ParseBool(cueObj.instant, false) end
     if cueObj.loopInterval ~= nil then params.loopInterval = math.max(0.0, tonumber(cueObj.loopInterval) or 0.0) end
     local rawDur = cueObj.duration ~= nil and cueObj.duration or cueObj.dur
     if rawDur ~= nil then
@@ -762,7 +778,37 @@ function TimelineParser.ParseJsonCue(cueObj)
     if cueObj.section ~= nil then params.section = tostring(cueObj.section) end
     if cueObj.blendIn ~= nil then params.blendIn = tonumber(cueObj.blendIn) end
     if cueObj.blendOut ~= nil then params.blendOut = tonumber(cueObj.blendOut) end
-    if cueObj.loop ~= nil then params.loop = math.max(1, math.floor(tonumber(cueObj.loop) or 1)) end
+    if cueObj.loop ~= nil then
+        if type(cueObj.loop) == "boolean" then
+            params.loopInfinite = cueObj.loop
+            params.loop = cueObj.loop and 0 or 1
+        else
+            local n = math.floor(tonumber(cueObj.loop) or 1)
+            if n <= 0 then
+                params.loopInfinite = true
+                params.loop = 0
+            else
+                params.loop = n
+            end
+        end
+    end
+    if cueObj.loopUntilRelease ~= nil then
+        params.loopUntilRelease = ParseBool(cueObj.loopUntilRelease, false)
+        if params.loopUntilRelease then
+            params.loopInfinite = true
+            params.stopOnRelease = true
+        end
+    end
+    if cueObj.stopOnRelease ~= nil then
+        params.stopOnRelease = ParseBool(cueObj.stopOnRelease, false)
+    end
+    if cueObj.maxLoops ~= nil then
+        local ml = math.floor(tonumber(cueObj.maxLoops) or 60)
+        params.maxLoops = math.max(1, math.min(300, ml))
+    end
+    if cueObj.disableRootMotion ~= nil then
+        params.disableRootMotion = ParseBool(cueObj.disableRootMotion, false)
+    end
     if cueObj.stopAll ~= nil then params.stopAll = ParseBool(cueObj.stopAll, false) end
     if cueObj.syncTo ~= nil and Trim(tostring(cueObj.syncTo)) ~= "" then
         params.syncToRaw = Trim(tostring(cueObj.syncTo))
@@ -770,8 +816,10 @@ function TimelineParser.ParseJsonCue(cueObj)
     end
     if cueObj.attach ~= nil then params.attach = tostring(cueObj.attach) end
     if cueObj.socket ~= nil then params.socket = tostring(cueObj.socket) end
-    if cueObj.offset ~= nil then params.offset = ParseJsonVec3(cueObj.offset, 0.0, 0.0, 0.0) end
-    if cueObj.rot ~= nil then params.rot = ParseJsonRot3(cueObj.rot) end
+    local rawOffset = cueObj.offset ~= nil and cueObj.offset or (cueObj.loc ~= nil and cueObj.loc or cueObj.location)
+    if rawOffset ~= nil then params.offset = ParseJsonVec3(rawOffset, 0.0, 0.0, 0.0) end
+    local rawRot = cueObj.rot ~= nil and cueObj.rot or cueObj.rotation
+    if rawRot ~= nil then params.rot = ParseJsonRot3(rawRot) end
 
     if cueObj.scale ~= nil then
         if resolvedType == "hit" and type(cueObj.scale) == "string" then

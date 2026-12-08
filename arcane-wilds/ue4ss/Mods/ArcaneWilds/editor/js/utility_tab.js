@@ -65,6 +65,56 @@ const KNOWN_LOOKUP_LOWER = new Map(
   Object.entries(KNOWN_UTILITY_NAMES).map(([k, v]) => [k.toLowerCase(), { shortName: k, name: v }])
 );
 
+export const UTILITY_ALIASES = {
+  USD_SpeedupStation: ["Overdrive"],
+  USD_AccessPersonalChest: ["Personal Chest", "Bank", "Vault"],
+  USD_DetectOre: ["Stone Spirits", "Ore Radar"],
+  USD_DetectOreAlt: ["Stone Spirits", "Ore Radar"],
+  USD_FerociousFurnace: ["Superheat", "Smelt"],
+  USD_MagicalMending: ["Repair", "Item Repair"],
+  USD_HomeTeleport: ["Lodestone", "Teleport"],
+  USD_SummonShelter: ["Shelter", "Tent"],
+  USD_EnchantWeapon_Air: ["Air Enchant"],
+  USD_EnchantWeapon_Earth: ["Earth Enchant"],
+  USD_EnchantWeapon_Fire: ["Fire Enchant"],
+  USD_EnchantWeapon_Water: ["Water Enchant"],
+  USD_PhaseDash: ["Blink", "Dash"],
+  USD_Windstep: ["Super Jump", "Jump"],
+  USD_RunesToRuneEssence: ["Essence"],
+};
+
+const ALIAS_LOOKUP_LOWER = new Map(
+  Object.entries(UTILITY_ALIASES).map(([k, v]) => [k.toLowerCase(), v])
+);
+
+export function getUtilityAliases(shortName) {
+  return ALIAS_LOOKUP_LOWER.get(String(shortName || "").toLowerCase()) || [];
+}
+
+export function hasDirectOverride(shortName, speeds, effectSpeeds) {
+  if (!shortName) return false;
+  if (Number(speeds?.[shortName]) > 0 || Number(effectSpeeds?.[shortName]) > 0) {
+    return true;
+  }
+  const lower = String(shortName).toLowerCase();
+  for (const [k, v] of Object.entries(speeds || {})) {
+    if (k.toLowerCase() === lower && Number(v) > 0) return true;
+  }
+  for (const [k, v] of Object.entries(effectSpeeds || {})) {
+    if (k.toLowerCase() === lower && Number(v) > 0) return true;
+  }
+  return false;
+}
+
+export function matchesUtilityFilter(sp, filterText) {
+  const q = String(filterText || "").trim().toLowerCase();
+  if (!q) return true;
+  if (String(sp?.name || "").toLowerCase().includes(q)) return true;
+  if (String(sp?.shortName || "").toLowerCase().includes(q)) return true;
+  const aliases = Array.isArray(sp?.aliases) ? sp.aliases : getUtilityAliases(sp?.shortName);
+  return aliases.some((alias) => String(alias).toLowerCase().includes(q));
+}
+
 function clampSpeed(v) {
   const n = parseFloat(v);
   if (Number.isNaN(n)) return null;
@@ -142,16 +192,23 @@ export class UtilityTab {
 
     const speeds = st.speeds || {};
     const effectSpeeds = st.effectSpeeds || {};
+    const items = Array.from(map.values()).map((item) => ({
+      ...item,
+      aliases: getUtilityAliases(item.shortName),
+      modified: hasDirectOverride(item.shortName, speeds, effectSpeeds),
+    }));
+
     const rankOf = (item) => {
       const fIdx = FEATURED_ORDER.findIndex((f) => f.toLowerCase() === item.shortName.toLowerCase());
-      if (fIdx >= 0) return [0, fIdx];
-      const hasOverride = Number(speeds[item.shortName]) > 0 || Number(effectSpeeds[item.shortName]) > 0;
-      if (hasOverride) return [1, 0];
+      if (item.modified) {
+        return [0, fIdx >= 0 ? fIdx : FEATURED_ORDER.length];
+      }
+      if (fIdx >= 0) return [1, fIdx];
       if (item.known) return [2, 0];
       return [3, 0];
     };
 
-    return Array.from(map.values()).sort((a, b) => {
+    return items.sort((a, b) => {
       const [ga, fa] = rankOf(a);
       const [gb, fb] = rankOf(b);
       if (ga !== gb) return ga - gb;
@@ -182,10 +239,7 @@ export class UtilityTab {
     }
     this.updateBadge();
 
-    const spells = this.getAllUtilitySpells().filter((sp) => {
-      if (!this.filterText) return true;
-      return sp.name.toLowerCase().includes(this.filterText) || sp.shortName.toLowerCase().includes(this.filterText);
-    });
+    const spells = this.getAllUtilitySpells().filter((sp) => matchesUtilityFilter(sp, this.filterText));
 
     this.listEl.innerHTML = "";
     if (!spells.length) {
@@ -212,12 +266,39 @@ export class UtilityTab {
 
       const title = document.createElement("div");
       title.style.fontWeight = "600";
-      title.textContent = `${sp.name} `;
+      title.style.display = "flex";
+      title.style.alignItems = "center";
+      title.style.flexWrap = "wrap";
+      title.style.gap = "6px";
+
+      const nameSpan = document.createElement("span");
+      nameSpan.textContent = sp.name;
+      title.appendChild(nameSpan);
+
       const code = document.createElement("code");
       code.style.opacity = "0.65";
       code.style.fontSize = "11px";
       code.textContent = sp.shortName;
       title.appendChild(code);
+
+      if (sp.aliases && sp.aliases.length > 0) {
+        const aliasSpan = document.createElement("span");
+        aliasSpan.style.fontSize = "11px";
+        aliasSpan.style.fontWeight = "400";
+        aliasSpan.style.opacity = "0.65";
+        aliasSpan.textContent = `(aka ${sp.aliases.join(", ")})`;
+        title.appendChild(aliasSpan);
+      }
+
+      if (sp.modified) {
+        const modPill = document.createElement("span");
+        modPill.className = "status-pill status-schema";
+        modPill.style.fontSize = "10px";
+        modPill.style.padding = "1px 6px";
+        modPill.textContent = "Modified";
+        title.appendChild(modPill);
+      }
+
       info.appendChild(title);
 
       if (sp.montage) {
@@ -305,6 +386,16 @@ export class UtilityTab {
         this.updateBadge();
       });
 
+      const rerenderIfModifiedChanged = () => {
+        const nowModified = hasDirectOverride(sp.shortName, st.speeds, st.effectSpeeds);
+        if (nowModified !== sp.modified) {
+          this.render();
+        }
+      };
+
+      inp.addEventListener("change", rerenderIfModifiedChanged);
+      effInp.addEventListener("change", rerenderIfModifiedChanged);
+
       const clearBtn = document.createElement("button");
       clearBtn.className = "btn btn-ghost";
       clearBtn.textContent = "Global";
@@ -317,6 +408,7 @@ export class UtilityTab {
         updateEffPlaceholder();
         this.onDirty();
         this.updateBadge();
+        this.render();
       });
 
       controls.appendChild(lbl);

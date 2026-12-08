@@ -130,8 +130,38 @@ function toast(message, type = "info") {
   setTimeout(() => div.remove(), 4500);
 }
 
-function switchTab(tab) {
-  state.activeTab = tab;
+const VALID_TABS = new Set(["config", "combos", "spells", "utility", "quickcast"]);
+const DEFAULT_TAB = "config";
+
+function getTabFromUrl() {
+  const hashTab = window.location.hash.replace(/^#\/?/, "").trim().toLowerCase();
+  if (VALID_TABS.has(hashTab)) return hashTab;
+  try {
+    const queryTab = new URLSearchParams(window.location.search).get("tab")?.trim().toLowerCase();
+    if (queryTab && VALID_TABS.has(queryTab)) return queryTab;
+  } catch {
+    // Ignore malformed search params
+  }
+  return DEFAULT_TAB;
+}
+
+function syncUrlTab(tab, { replace = false } = {}) {
+  const targetHash = `#${tab}`;
+  if (window.location.hash === targetHash) return;
+  try {
+    if (replace) {
+      window.history.replaceState(null, "", targetHash);
+    } else {
+      window.history.pushState(null, "", targetHash);
+    }
+  } catch {
+    window.location.hash = tab;
+  }
+}
+
+function switchTab(tab, { updateUrl = true, replaceUrl = false } = {}) {
+  const resolvedTab = VALID_TABS.has(tab) ? tab : DEFAULT_TAB;
+  state.activeTab = resolvedTab;
   const tabs = [
     ["combos", el.tabBtnCombos, el.panelCombos],
     ["spells", el.tabBtnSpells, el.panelSpells],
@@ -140,10 +170,13 @@ function switchTab(tab) {
     ["config", el.tabBtnConfig, el.panelConfig],
   ];
   for (const [name, btn, panel] of tabs) {
-    const active = name === tab;
+    const active = name === resolvedTab;
     btn.classList.toggle("active", active);
     btn.setAttribute("aria-selected", String(active));
     panel.classList.toggle("active", active);
+  }
+  if (updateUrl) {
+    syncUrlTab(resolvedTab, { replace: replaceUrl });
   }
 }
 
@@ -156,8 +189,8 @@ function updateCountsAndStats() {
   );
   const stats = catalogStore.getStats();
 
-  const disabledComboSet = new Set((state.userCombos.disabledDefaultIds || []).map((x) => String(x).toLowerCase()));
-  const enabledComboSet = new Set((state.userCombos.enabledDefaultIds || []).map((x) => String(x).toLowerCase()));
+  const disabledComboSet = new Set(state.userCombos.disabledDefaultIds.map((x) => String(x).toLowerCase()));
+  const enabledComboSet = new Set(state.userCombos.enabledDefaultIds.map((x) => String(x).toLowerCase()));
   const activeDefaultCombos = state.userCombos.disableAllDefaults
     ? 0
     : state.defaults.rules.filter((r, i) => {
@@ -167,11 +200,11 @@ function updateCountsAndStats() {
       return r.enabled !== false;
     }).length;
 
-  const disabledQcSet = new Set((state.userQuickCast.disabledDefaults || []).map((x) => String(x).toLowerCase()));
-  const activeCustomQc = (state.userQuickCast.bindings || []).filter((b) => b && b.enabled !== false).length;
+  const disabledQcSet = new Set(state.userQuickCast.disabledDefaults.map((x) => String(x).toLowerCase()));
+  const activeCustomQc = state.userQuickCast.bindings.filter((b) => b && b.enabled !== false).length;
   const activeDefaultQc = (state.userQuickCast.overrideDefaults || state.userQuickCast.disableAllDefaults)
     ? 0
-    : (state.defaults.quickCast || []).filter((b, i) => {
+    : state.defaults.quickCast.filter((b, i) => {
       const id = String(b?.id || `default.${i + 1}`).toLowerCase();
       return b && b.enabled !== false && !disabledQcSet.has(id);
     }).length;
@@ -240,7 +273,7 @@ const quickCastTab = new QuickCastTab({
 });
 
 function filterBuiltInSpellCollisions(incomingSpells) {
-  const builtInLower = new Set(Object.keys(state.defaults.spells || {}).map((k) => k.toLowerCase()));
+  const builtInLower = new Set(Object.keys(state.defaults.spells).map((k) => k.toLowerCase()));
   const accepted = {};
   const skipped = [];
   for (const [id, def] of Object.entries(incomingSpells || {})) {
@@ -321,13 +354,13 @@ const importModal = new ImportModal({
         state.userUtilitySpeeds.speeds =
           mode === "replace"
             ? structuredClone(uDoc.speeds)
-            : { ...(state.userUtilitySpeeds.speeds || {}), ...uDoc.speeds };
+            : { ...state.userUtilitySpeeds.speeds, ...uDoc.speeds };
       }
       if (uDoc.effectSpeeds && typeof uDoc.effectSpeeds === "object") {
         state.userUtilitySpeeds.effectSpeeds =
           mode === "replace"
             ? structuredClone(uDoc.effectSpeeds)
-            : { ...(state.userUtilitySpeeds.effectSpeeds || {}), ...uDoc.effectSpeeds };
+            : { ...state.userUtilitySpeeds.effectSpeeds, ...uDoc.effectSpeeds };
       }
       state.dirtyUtility = true;
     }
@@ -336,7 +369,7 @@ const importModal = new ImportModal({
       state.modConfig.values =
         mode === "replace"
           ? structuredClone(doc.modConfig)
-          : { ...(state.modConfig.values || {}), ...doc.modConfig };
+          : { ...state.modConfig.values, ...doc.modConfig };
       state.dirtyConfig = true;
     }
 
@@ -344,7 +377,7 @@ const importModal = new ImportModal({
       state.userQuickCastPresets =
         mode === "replace"
           ? structuredClone(doc.quickCastPresets)
-          : [...(state.userQuickCastPresets || []), ...doc.quickCastPresets];
+          : [...state.userQuickCastPresets, ...doc.quickCastPresets];
     }
 
     saveWebDraft();
@@ -374,15 +407,15 @@ function saveWebDraft() {
       userQuickCast: {
         overrideDefaults: state.userQuickCast.overrideDefaults === true,
         disableAllDefaults: state.userQuickCast.disableAllDefaults === true,
-        disabledDefaults: state.userQuickCast.disabledDefaults || [],
+        disabledDefaults: state.userQuickCast.disabledDefaults,
         bindings: state.userQuickCast.bindings,
       },
       userUtilitySpeeds: {
-        globalSpeed: state.userUtilitySpeeds.globalSpeed ?? 1.0,
-        speeds: state.userUtilitySpeeds.speeds || {},
-        effectSpeeds: state.userUtilitySpeeds.effectSpeeds || {},
+        globalSpeed: state.userUtilitySpeeds.globalSpeed,
+        speeds: state.userUtilitySpeeds.speeds,
+        effectSpeeds: state.userUtilitySpeeds.effectSpeeds,
       },
-      modConfigValues: state.modConfig?.values || {},
+      modConfigValues: state.modConfig.values,
     };
     window.localStorage.setItem(WEB_DRAFT_STORAGE_KEY, JSON.stringify(payload));
   } catch {
@@ -427,7 +460,7 @@ function loadWebDraft() {
           : {};
     }
     if (saved?.modConfigValues && typeof saved.modConfigValues === "object") {
-      state.modConfig.values = { ...(state.modConfig.values || {}), ...saved.modConfigValues };
+      state.modConfig.values = { ...state.modConfig.values, ...saved.modConfigValues };
     }
     return true;
   } catch {
@@ -450,11 +483,12 @@ async function tryFetchJsonText(url) {
 }
 
 async function loadStaticDefaultsAndCatalog() {
-  const [catalogRaw, spellsRaw, combosRaw, qcRaw, versionRaw] = await Promise.all([
+  const [catalogRaw, spellsRaw, combosRaw, qcRaw, utilRaw, versionRaw] = await Promise.all([
     tryFetchJsonText("./data/fallback_catalog.json"),
     tryFetchJsonText("./data/defaults_spells.json"),
     tryFetchJsonText("./data/defaults_combos.json"),
     tryFetchJsonText("./data/defaults_quickcast.json"),
+    tryFetchJsonText("./data/defaults_utility_spells.json"),
     tryFetchJsonText("./data/version.json"),
   ]);
 
@@ -509,6 +543,23 @@ async function loadStaticDefaultsAndCatalog() {
       console.warn("Static default quick-cast load failed:", err);
     }
   }
+
+  if (utilRaw) {
+    try {
+      const parsedUtil = JSON.parse(utilRaw);
+      if (typeof parsedUtil?.globalSpeed === "number" && parsedUtil.globalSpeed > 0) {
+        state.userUtilitySpeeds.globalSpeed = parsedUtil.globalSpeed;
+      }
+      if (parsedUtil?.speeds && typeof parsedUtil.speeds === "object") {
+        state.userUtilitySpeeds.speeds = parsedUtil.speeds;
+      }
+      if (parsedUtil?.effectSpeeds && typeof parsedUtil.effectSpeeds === "object") {
+        state.userUtilitySpeeds.effectSpeeds = parsedUtil.effectSpeeds;
+      }
+    } catch (err) {
+      console.warn("Static default utility spells load failed:", err);
+    }
+  }
 }
 
 async function loadCatalogFromServer() {
@@ -525,65 +576,81 @@ async function loadCatalogFromServer() {
   }
 }
 
-async function bootstrap() {
+function safeRenderTab(name, fn) {
   try {
-    const status = JSON.parse(await fetchJsonText("/api/status"));
-    if (status?.ok) {
-      state.connected = true;
-      state.userDir = status.userDir || "";
-      el.connectionBadge.textContent = "Connected (User Profile)";
-      el.connectionBadge.title = `User Profile: ${state.userDir}\nMod Dir: ${status.modDir || ""}`;
-      el.connectionBadge.className = "status-pill status-connected";
-      el.standaloneBanner.classList.add("hidden");
+    fn();
+  } catch (err) {
+    console.error(`[ArcaneWilds Studio] Failed to render ${name} tab:`, err);
+    toast(`Error rendering ${name} tab: ${err?.message || err}`, "error");
+  }
+}
 
-      await loadCatalogFromServer();
-
-      const [defaultsRaw, userSpellsRaw, userCombosRaw, userQcRaw] = await Promise.all([
-        fetchJsonText("/api/defaults"),
-        fetchJsonText("/api/user/spells"),
-        fetchJsonText("/api/user/combos"),
-        fetchJsonText("/api/user/quickcast"),
-      ]);
-
-      const defs = JSON.parse(defaultsRaw);
-      const defSpMig = migrateDocument("custom_spells", parseJsonc(defs.spellsRaw || "{}"));
-      if (!defSpMig.error && defSpMig.doc) state.defaults.spells = defSpMig.doc.spells || {};
-      const defCbMig = migrateDocument("combo_rules", parseJsonc(defs.combosRaw || "{}"));
-      if (!defCbMig.error && defCbMig.doc) state.defaults.rules = defCbMig.doc.rules || [];
-      state.defaults.quickCast = Array.isArray(defs.quickCast) ? defs.quickCast : [];
-      state.userQuickCast.defaultBindings = structuredClone(state.defaults.quickCast);
-
-      const uSpMig = migrateDocument("user_spells", parseJsonc(userSpellsRaw));
-      if (!uSpMig.error && uSpMig.doc) {
-        state.userSpells.disabledDefaults = Array.isArray(uSpMig.doc.disabledDefaults) ? uSpMig.doc.disabledDefaults : [];
-        state.userSpells.enabledDefaults = Array.isArray(uSpMig.doc.enabledDefaults) ? uSpMig.doc.enabledDefaults : [];
-        state.userSpells.spells = uSpMig.doc.spells || {};
-      }
-
-      const uCbMig = migrateDocument("user_combos", parseJsonc(userCombosRaw));
-      if (!uCbMig.error && uCbMig.doc) {
-        state.userCombos.disableAllDefaults = uCbMig.doc.disableAllDefaults === true;
-        state.userCombos.disabledDefaultIds = Array.isArray(uCbMig.doc.disabledDefaultIds) ? uCbMig.doc.disabledDefaultIds : [];
-        state.userCombos.enabledDefaultIds = Array.isArray(uCbMig.doc.enabledDefaultIds) ? uCbMig.doc.enabledDefaultIds : [];
-        state.userCombos.rules = Array.isArray(uCbMig.doc.rules) ? uCbMig.doc.rules : [];
-      }
-
-      const uQcMig = migrateDocument("user_quick_cast", parseJsonc(userQcRaw));
-      if (!uQcMig.error && uQcMig.doc) {
-        state.userQuickCast.overrideDefaults = uQcMig.doc.overrideDefaults === true;
-        state.userQuickCast.disableAllDefaults = uQcMig.doc.disableAllDefaults === true;
-        state.userQuickCast.disabledDefaults = Array.isArray(uQcMig.doc.disabledDefaults) ? uQcMig.doc.disabledDefaults : [];
-        state.userQuickCast.bindings = Array.isArray(uQcMig.doc.bindings) ? uQcMig.doc.bindings : [];
-      }
-
-      updateCountsAndStats();
-      combosTab.render();
-      spellsTab.render();
-      quickCastTab.render();
-      return;
-    }
+async function bootstrap() {
+  let status = null;
+  try {
+    status = JSON.parse(await fetchJsonText("/api/status"));
   } catch {
-    // Fall through to standalone mode
+    status = null;
+  }
+
+  if (status?.ok) {
+    state.connected = true;
+    state.userDir = status.userDir || "";
+    el.connectionBadge.textContent = "Connected (User Profile)";
+    el.connectionBadge.title = `User Profile: ${state.userDir}\nMod Dir: ${status.modDir || ""}`;
+    el.connectionBadge.className = "status-pill status-connected";
+    el.standaloneBanner.classList.add("hidden");
+
+    await loadCatalogFromServer();
+
+    const [defaultsRaw, userSpellsRaw, userCombosRaw, userQcRaw] = await Promise.all([
+      fetchJsonText("/api/defaults"),
+      fetchJsonText("/api/user/spells"),
+      fetchJsonText("/api/user/combos"),
+      fetchJsonText("/api/user/quickcast"),
+    ]);
+
+    const defs = JSON.parse(defaultsRaw);
+    const defSpMig = migrateDocument("custom_spells", parseJsonc(defs.spellsRaw || "{}"));
+    if (!defSpMig.error && defSpMig.doc) state.defaults.spells = defSpMig.doc.spells || {};
+    const defCbMig = migrateDocument("combo_rules", parseJsonc(defs.combosRaw || "{}"));
+    if (!defCbMig.error && defCbMig.doc) state.defaults.rules = defCbMig.doc.rules || [];
+    state.defaults.quickCast = Array.isArray(defs.quickCast) ? defs.quickCast : [];
+    state.userQuickCast.defaultBindings = structuredClone(state.defaults.quickCast);
+
+    const uSpMig = migrateDocument("user_spells", parseJsonc(userSpellsRaw));
+    if (!uSpMig.error && uSpMig.doc) {
+      state.userSpells.disabledDefaults = Array.isArray(uSpMig.doc.disabledDefaults) ? uSpMig.doc.disabledDefaults : [];
+      state.userSpells.enabledDefaults = Array.isArray(uSpMig.doc.enabledDefaults) ? uSpMig.doc.enabledDefaults : [];
+      state.userSpells.spells = uSpMig.doc.spells || {};
+    }
+
+    const uCbMig = migrateDocument("user_combos", parseJsonc(userCombosRaw));
+    if (!uCbMig.error && uCbMig.doc) {
+      state.userCombos.disableAllDefaults = uCbMig.doc.disableAllDefaults === true;
+      state.userCombos.disabledDefaultIds = Array.isArray(uCbMig.doc.disabledDefaultIds) ? uCbMig.doc.disabledDefaultIds : [];
+      state.userCombos.enabledDefaultIds = Array.isArray(uCbMig.doc.enabledDefaultIds) ? uCbMig.doc.enabledDefaultIds : [];
+      state.userCombos.rules = Array.isArray(uCbMig.doc.rules) ? uCbMig.doc.rules : [];
+    }
+
+    const uQcMig = migrateDocument("user_quick_cast", parseJsonc(userQcRaw));
+    if (!uQcMig.error && uQcMig.doc) {
+      state.userQuickCast.overrideDefaults = uQcMig.doc.overrideDefaults === true;
+      state.userQuickCast.disableAllDefaults = uQcMig.doc.disableAllDefaults === true;
+      state.userQuickCast.disabledDefaults = Array.isArray(uQcMig.doc.disabledDefaults) ? uQcMig.doc.disabledDefaults : [];
+      state.userQuickCast.bindings = Array.isArray(uQcMig.doc.bindings) ? uQcMig.doc.bindings : [];
+    }
+
+    updateCountsAndStats();
+    safeRenderTab("Combos", () => combosTab.render());
+    safeRenderTab("Spells", () => spellsTab.render());
+    safeRenderTab("Quick-Cast", () => quickCastTab.render());
+    await Promise.all([
+      loadUserQuickCastPresets(),
+      loadUserUtilitySpeeds(),
+      loadModConfig(),
+    ]);
+    return;
   }
 
   state.connected = false;
@@ -605,9 +672,14 @@ async function bootstrap() {
   loadWebDraft();
 
   updateCountsAndStats();
-  combosTab.render();
-  spellsTab.render();
-  quickCastTab.render();
+  safeRenderTab("Combos", () => combosTab.render());
+  safeRenderTab("Spells", () => spellsTab.render());
+  safeRenderTab("Quick-Cast", () => quickCastTab.render());
+  await Promise.all([
+    loadUserQuickCastPresets(),
+    loadUserUtilitySpeeds(),
+    loadModConfig(),
+  ]);
 }
 
 async function saveUserSpells() {
@@ -683,7 +755,7 @@ async function saveUserQuickCast() {
     format: FORMAT_IDS.user_quick_cast,
     overrideDefaults: state.userQuickCast.overrideDefaults === true,
     disableAllDefaults: state.userQuickCast.disableAllDefaults === true,
-    disabledDefaults: state.userQuickCast.disabledDefaults || [],
+    disabledDefaults: state.userQuickCast.disabledDefaults,
     bindings: state.userQuickCast.bindings,
   };
   const jsonText = JSON.stringify(payload, null, 2);
@@ -749,23 +821,23 @@ async function exportAndReveal(kind) {
     envelope = buildExportEnvelope("user_quick_cast", {
       overrideDefaults: state.userQuickCast.overrideDefaults === true,
       disableAllDefaults: state.userQuickCast.disableAllDefaults === true,
-      disabledDefaults: state.userQuickCast.disabledDefaults || [],
+      disabledDefaults: state.userQuickCast.disabledDefaults,
       bindings: state.userQuickCast.bindings,
     }, state.modVersion);
     filename = `user_quick_cast-${stamp}.json`;
   } else if (kind === "user_utility_spells") {
     envelope = buildExportEnvelope("user_utility_spells", {
-      globalSpeed: state.userUtilitySpeeds.globalSpeed ?? 1.0,
-      speeds: state.userUtilitySpeeds.speeds || {},
-      effectSpeeds: state.userUtilitySpeeds.effectSpeeds || {},
+      globalSpeed: state.userUtilitySpeeds.globalSpeed,
+      speeds: state.userUtilitySpeeds.speeds,
+      effectSpeeds: state.userUtilitySpeeds.effectSpeeds,
     }, state.modVersion);
     filename = `user_utility_spells-${stamp}.json`;
   } else {
     const hasCustomQc =
       state.userQuickCast.overrideDefaults ||
       state.userQuickCast.disableAllDefaults ||
-      (state.userQuickCast.disabledDefaults && state.userQuickCast.disabledDefaults.length > 0) ||
-      (state.userQuickCast.bindings && state.userQuickCast.bindings.length > 0);
+      state.userQuickCast.disabledDefaults.length > 0 ||
+      state.userQuickCast.bindings.length > 0;
     envelope = buildExportEnvelope("bundle", {
       disabledDefaults: state.userSpells.disabledDefaults,
       spells: state.userSpells.spells,
@@ -778,21 +850,21 @@ async function exportAndReveal(kind) {
           format: FORMAT_IDS.user_quick_cast,
           overrideDefaults: state.userQuickCast.overrideDefaults === true,
           disableAllDefaults: state.userQuickCast.disableAllDefaults === true,
-          disabledDefaults: state.userQuickCast.disabledDefaults || [],
+          disabledDefaults: state.userQuickCast.disabledDefaults,
           bindings: state.userQuickCast.bindings,
         }
         : undefined,
       utilitySpells: {
         schemaVersion: CURRENT_VERSIONS.user_utility_spells,
         format: FORMAT_IDS.user_utility_spells,
-        globalSpeed: state.userUtilitySpeeds.globalSpeed ?? 1.0,
-        speeds: state.userUtilitySpeeds.speeds || {},
-        effectSpeeds: state.userUtilitySpeeds.effectSpeeds || {},
+        globalSpeed: state.userUtilitySpeeds.globalSpeed,
+        speeds: state.userUtilitySpeeds.speeds,
+        effectSpeeds: state.userUtilitySpeeds.effectSpeeds,
       },
-      modConfig: state.modConfig?.values && Object.keys(state.modConfig.values).length > 0
+      modConfig: Object.keys(state.modConfig.values).length > 0
         ? structuredClone(state.modConfig.values)
         : undefined,
-      quickCastPresets: Array.isArray(state.userQuickCastPresets) && state.userQuickCastPresets.length > 0
+      quickCastPresets: state.userQuickCastPresets.length > 0
         ? structuredClone(state.userQuickCastPresets)
         : undefined,
     }, state.modVersion);
@@ -924,7 +996,7 @@ const qcPresetsModal = new QuickCastPresetsModal({
     if (mode === "replace") {
       state.userQuickCast.bindings = incoming;
     } else {
-      state.userQuickCast.bindings = [...(state.userQuickCast.bindings || []), ...incoming];
+      state.userQuickCast.bindings = [...state.userQuickCast.bindings, ...incoming];
     }
     if (disableAllDefaults) {
       state.userQuickCast.disableAllDefaults = true;
@@ -945,7 +1017,6 @@ document.getElementById("btn-qc-presets").addEventListener("click", () => qcPres
 document.getElementById("btn-reset-qc").addEventListener("click", () => resetUserQuickCast());
 document.getElementById("btn-import-qc").addEventListener("click", () => importModal.open("user_quick_cast"));
 document.getElementById("btn-export-qc").addEventListener("click", () => exportAndReveal("user_quick_cast"));
-setTimeout(() => loadUserQuickCastPresets(), 300);
 const utilityTab = new UtilityTab({
   listEl: document.getElementById("util-list"),
   searchEl: document.getElementById("util-search"),
@@ -982,9 +1053,9 @@ async function saveUserUtilitySpeeds() {
   const payload = {
     schemaVersion: 1,
     format: "arcane-wilds.user_utility_spells",
-    globalSpeed: state.userUtilitySpeeds.globalSpeed ?? 1.0,
-    speeds: state.userUtilitySpeeds.speeds || {},
-    effectSpeeds: state.userUtilitySpeeds.effectSpeeds || {},
+    globalSpeed: state.userUtilitySpeeds.globalSpeed,
+    speeds: state.userUtilitySpeeds.speeds,
+    effectSpeeds: state.userUtilitySpeeds.effectSpeeds,
   };
   const jsonText = JSON.stringify(payload, null, 2) + "\n";
   if (!state.connected) {
@@ -1057,9 +1128,9 @@ el.tabBtnUtility?.addEventListener("click", () => {
 });
 document.getElementById("btn-save-util")?.addEventListener("click", () => saveUserUtilitySpeeds());
 document.getElementById("btn-reset-util")?.addEventListener("click", () => resetUserUtilitySpeeds());
-document.getElementById("btn-import-util")?.addEventListener("click", () => ioModal.open("user_utility_spells"));
+document.getElementById("btn-import-util")?.addEventListener("click", () => importModal.open("user_utility_spells"));
 document.getElementById("btn-export-util")?.addEventListener("click", () => exportAndReveal("user_utility_spells"));
-document.getElementById("btn-header-import-bundle")?.addEventListener("click", () => ioModal.open("bundle"));
+document.getElementById("btn-header-import-bundle")?.addEventListener("click", () => importModal.open("bundle"));
 document.getElementById("btn-header-export-bundle")?.addEventListener("click", () => exportAndReveal("bundle"));
 
 // --- View / Copy JSON Modal (available on every tab) ---
@@ -1073,7 +1144,7 @@ function buildJsonForTab(kind) {
     return {
       title: "Mod Settings (config.txt values)",
       filename: "config_settings.json",
-      text: JSON.stringify(state.modConfig?.values || {}, null, 2),
+      text: JSON.stringify(state.modConfig.values, null, 2),
     };
   }
   if (kind === "user_spells") {
@@ -1095,15 +1166,15 @@ function buildJsonForTab(kind) {
     const env = buildExportEnvelope("user_quick_cast", {
       overrideDefaults: state.userQuickCast.overrideDefaults === true,
       disableAllDefaults: state.userQuickCast.disableAllDefaults === true,
-      disabledDefaults: state.userQuickCast.disabledDefaults || [],
+      disabledDefaults: state.userQuickCast.disabledDefaults,
       bindings: state.userQuickCast.bindings,
     }, state.modVersion);
     return { title: "user_quick_cast.json", filename: "user_quick_cast.json", text: JSON.stringify(env, null, 2) };
   }
   const env = buildExportEnvelope("user_utility_spells", {
-    globalSpeed: state.userUtilitySpeeds.globalSpeed ?? 1.0,
-    speeds: state.userUtilitySpeeds.speeds || {},
-    effectSpeeds: state.userUtilitySpeeds.effectSpeeds || {},
+    globalSpeed: state.userUtilitySpeeds.globalSpeed,
+    speeds: state.userUtilitySpeeds.speeds,
+    effectSpeeds: state.userUtilitySpeeds.effectSpeeds,
   }, state.modVersion);
   return { title: "user_utility_spells.json", filename: "user_utility_spells.json", text: JSON.stringify(env, null, 2) };
 }
@@ -1146,7 +1217,6 @@ document.getElementById("btn-view-json-spells")?.addEventListener("click", () =>
 document.getElementById("btn-view-json-util")?.addEventListener("click", () => openJsonViewer("user_utility_spells"));
 document.getElementById("btn-view-json-qc")?.addEventListener("click", () => openJsonViewer("user_quick_cast"));
 document.getElementById("btn-view-json-config")?.addEventListener("click", () => openJsonViewer("mod_config"));
-setTimeout(() => loadUserUtilitySpeeds(), 300);
 
 const configTab = new ConfigTab({
   containerEl: document.getElementById("config-list"),
@@ -1156,8 +1226,8 @@ const configTab = new ConfigTab({
   getState: () => state.modConfig,
   getSpellNames: () => {
     const names = new Set();
-    for (const k of Object.keys(state.userSpells?.spells || {})) names.add(k);
-    for (const k of Object.keys(state.defaults?.spells || {})) names.add(k);
+    for (const k of Object.keys(state.userSpells.spells)) names.add(k);
+    for (const k of Object.keys(state.defaults.spells)) names.add(k);
     return Array.from(names).sort((a, b) => a.localeCompare(b));
   },
   onDirty: () => {
@@ -1167,17 +1237,25 @@ const configTab = new ConfigTab({
 
 async function loadModConfig({ showToast = false } = {}) {
   if (!state.connected) {
-    // Try loading ../modmenu.json in standalone mode if available
-    const rawMenu = await tryFetchJsonText("../modmenu.json");
+    // Try loading staged ./data/modmenu.json (GitHub Pages / standalone bundle) first,
+    // then fall back to ../modmenu.json when opened directly from the mod's editor/ folder.
+    const rawMenu =
+      (await tryFetchJsonText("./data/modmenu.json")) ||
+      (await tryFetchJsonText("../modmenu.json"));
     if (rawMenu) {
       try {
         const schema = JSON.parse(rawMenu);
         state.modConfig.schema = schema;
         state.modConfig.configFile = schema?.config?.file || "config.txt";
+        const existingVals = (state.modConfig.values && typeof state.modConfig.values === "object")
+          ? state.modConfig.values
+          : {};
         const vals = {};
         for (const s of schema?.settings || []) {
           if (s && s.type !== "header" && s.key) {
-            vals[s.key] = s.default;
+            vals[s.key] = Object.prototype.hasOwnProperty.call(existingVals, s.key)
+              ? coerceSettingValue(s, existingVals[s.key])
+              : s.default;
           }
         }
         state.modConfig.values = vals;
@@ -1223,7 +1301,7 @@ async function saveModConfig() {
     const res = await fetch("/api/config", {
       method: "PUT",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ values: state.modConfig.values || {} }),
+      body: JSON.stringify({ values: state.modConfig.values }),
     });
     const data = await res.json();
     if (!res.ok || !data.ok) throw new Error(data.error || `HTTP ${res.status}`);
@@ -1245,7 +1323,6 @@ document.getElementById("btn-reset-config")?.addEventListener("click", () => {
   configTab.resetAllToDefaults();
   toast("Reset all settings to defaults. Click Save Settings to write to config.txt.", "info");
 });
-setTimeout(() => loadModConfig(), 300);
 
 document.getElementById("btn-save-qc").addEventListener("click", () => saveUserQuickCast());
 
@@ -1291,5 +1368,15 @@ el.fileInputCatalog.addEventListener("change", () => {
   };
   reader.readAsText(file);
 });
+
+function syncTabFromUrl() {
+  switchTab(getTabFromUrl(), { updateUrl: false });
+}
+
+window.addEventListener("hashchange", syncTabFromUrl);
+window.addEventListener("popstate", syncTabFromUrl);
+
+// Restore active tab from URL hash/query on initial load
+switchTab(getTabFromUrl(), { updateUrl: true, replaceUrl: true });
 
 bootstrap();

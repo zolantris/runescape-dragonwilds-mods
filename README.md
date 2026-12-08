@@ -1,5 +1,7 @@
 # RuneScape: Dragonwilds — Quality of Life & Combat Mods
 
+[![Tests & Coverage](https://github.com/zolantris/runescape-dragonwilds-mods/actions/workflows/arcane-wilds-tests.yml/badge.svg)](https://github.com/zolantris/runescape-dragonwilds-mods/actions/workflows/arcane-wilds-tests.yml)
+
 A collection of lightweight, modular **UE4SS** quality-of-life (QoL) and magic combat mods for **RuneScape: Dragonwilds**, maintained as a single monorepo at [`zolantris/runescape-dragonwilds-mods`](https://github.com/zolantris/runescape-dragonwilds-mods).
 
 Each mod in this repository is packaged independently in the standard `ue4ss/Mods/<ModName>/` structure for one-click installation via **Vortex** or manual extraction into your game directory.

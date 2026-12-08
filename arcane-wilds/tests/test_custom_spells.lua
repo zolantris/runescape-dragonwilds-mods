@@ -526,19 +526,19 @@ T.Suite("custom_spells + timeline_parser", function()
                 BP_Components_PlayerUtilityMagic = utilComp,
             })
 
-            -- Unconfigured spell uses globalSpeed / config fallback (1.0x is no-op)
-            T.AssertFalse(UtilitySpells.ApplySpeedIfActive({ UtilitySpellSpeedMultiplier = 1.0 },
+            -- Unconfigured spell uses globalSpeed fallback (1.0x is no-op)
+            T.AssertFalse(UtilitySpells.ApplySpeedIfActive({},
                 { UtilitySpellSpeeds = {} }, pawn))
             T.AssertNil(appliedRate)
 
             -- 0 in per-spell map inherits globalSpeed
-            T.AssertTrue(UtilitySpells.ApplySpeedIfActive({ UtilitySpellSpeedMultiplier = 1.0 },
+            T.AssertTrue(UtilitySpells.ApplySpeedIfActive({},
                 { UtilityGlobalSpeed = 2.0, UtilitySpellSpeeds = { usd_rocksplosion = 0 } }, pawn))
             T.AssertNear(appliedRate, 2.0, 1e-6)
 
             -- Configured per-spell speed (> 0) overrides globalSpeed and clears movement lock
             T.AssertTrue(UtilitySpells.ApplySpeedIfActive(
-            { UnlockUtilitySpells = true, UtilitySpellSpeedMultiplier = 1.5 },
+            { UnlockUtilitySpells = true },
                 { UtilityGlobalSpeed = 2.0, UtilitySpellSpeeds = { usd_rocksplosion = 3.2 } }, pawn))
             T.AssertNear(appliedRate, 3.2, 1e-6)
             T.AssertFalse(utilComp.bShouldBlockMovement)
@@ -635,7 +635,7 @@ T.Suite("custom_spells + timeline_parser", function()
             })
 
             local state = { UtilitySpellSpeeds = { usd_superheat = 3.0 } }
-            local cfg = { UtilitySpellSpeedMultiplier = 1.0, UnlockUtilitySpells = true }
+            local cfg = { UnlockUtilitySpells = true }
 
             -- Tick 1
             T.AssertTrue(UtilitySpells.ApplySpeedIfActive(cfg, state, pawn))
@@ -664,6 +664,492 @@ T.Suite("custom_spells + timeline_parser", function()
             T.AssertNear(utilSpellFromModule.EndingDuration, 0.2, 1e-6)
             T.AssertNear(activeRangeSpell.StartingDuration, 0.4, 1e-6)
             T.AssertNear(activeRangeSpell.EndingDuration, 0.4 / 3.0, 1e-6)
+        end)
+
+    T.Test(
+    "UtilitySpells.ApplySpeedIfActive unlocks PlayerUtilityMagicComponent movement at 1.0x speed and restores when disabled",
+        function()
+            Mock.Reset()
+            local UtilitySpells = require("utility_spells")
+            UtilitySpells.ClearSnapshots()
+
+            local utilComp = Mock.MakeUObject("PlayerUtilityMagicComponent /Game/Test.UtilComp_MoveUnlock", {
+                SpellBeingPreparedOrCast = nil,
+                CurrentSpellActor = nil,
+                bShouldBlockMovement = true,
+                MaxMovementSpeedDuringMontage = 0.0,
+            })
+            local pawn = Mock.MakeUObject("DominionPlayerCharacter /Game/Test.PlayerPawn_MoveUnlock", {
+                Mesh = nil,
+                BP_Components_PlayerUtilityMagic = utilComp,
+            })
+
+            -- When no utility spell is active, component properties are NOT touched while idle
+            local cfgOn = { UnlockUtilitySpells = true, MaxMoveSpeed = 650.0 }
+            T.AssertFalse(UtilitySpells.ApplySpeedIfActive(cfgOn, {}, pawn))
+            T.AssertTrue(utilComp.bShouldBlockMovement, "bShouldBlockMovement must not be mutated while idle")
+
+            -- When a utility spell IS active at 1.0x speed, movement is unlocked
+            local spellData = Mock.MakeUObject("UtilitySpellData /Game/Spells/Utility/USD_Windstep.USD_Windstep", {})
+            utilComp.SpellBeingPreparedOrCast = { SpellBeingPreparedOrCastData = spellData }
+            T.AssertFalse(UtilitySpells.ApplySpeedIfActive(cfgOn, {}, pawn))
+            T.AssertFalse(utilComp.bShouldBlockMovement, "bShouldBlockMovement must be false at 1.0x speed")
+            T.AssertNear(utilComp.MaxMovementSpeedDuringMontage, 650.0, 1e-6)
+
+            -- Toggling UnlockUtilitySpells = false restores the original component values
+            local cfgOff = { UnlockUtilitySpells = false, MaxMoveSpeed = 650.0 }
+            T.AssertFalse(UtilitySpells.ApplySpeedIfActive(cfgOff, {}, pawn))
+            T.AssertTrue(utilComp.bShouldBlockMovement, "bShouldBlockMovement must restore when UnlockUtilitySpells=false")
+            T.AssertNear(utilComp.MaxMovementSpeedDuringMontage, 0.0, 1e-6)
+        end)
+
+    T.Test(
+    "SpellScanner.ScanAndPatchSpells unlocks UtilitySpellData independently of UnlockModdedCombat and restores when disabled",
+        function()
+            Mock.Reset()
+            local SpellScanner = require("spell_scanner")
+            SpellScanner.ClearSnapshots()
+
+            local placementMontage = Mock.MakeUObject("AnimMontage /Game/Art/AM_Util_Windstep.AM_Util_Windstep", {
+                bEnableRootMotionTranslation = true,
+                bEnableRootMotionRotation = true,
+            })
+            local playMod = Mock.MakeUObject(
+                "SpellModule_PlayMontage /Game/Spells/Utility/USD_Windstep.USD_Windstep:PM_0",
+                {
+                    bShouldBlockMovement = true,
+                    MaxMovementSpeedDuringMontage = 0.0,
+                    Montage = placementMontage,
+                })
+            local utilSpell = Mock.MakeUObject("UtilitySpellData /Game/Spells/Utility/USD_Windstep.USD_Windstep", {
+                SpellPlacementMontage = placementMontage,
+                Modules = {
+                    Modules = {
+                        ForEach = function(_, cb)
+                            cb(1, { get = function() return { Module = playMod } end })
+                        end,
+                    },
+                },
+            })
+            Mock.RegisterClassInstance("UtilitySpellData", utilSpell)
+
+            -- UnlockUtilitySpells=true must unlock even when UnlockModdedCombat=false
+            SpellScanner.ScanAndPatchSpells(
+                { Enabled = true, UnlockUtilitySpells = true, UnlockModdedCombat = false, MaxMoveSpeed = 600.0 },
+                "test", nil, {}, {}, nil)
+            T.AssertFalse(playMod.bShouldBlockMovement, "Utility PlayMontage must unlock when UnlockUtilitySpells=true")
+            T.AssertNear(playMod.MaxMovementSpeedDuringMontage, 600.0, 1e-6)
+            T.AssertFalse(placementMontage.bEnableRootMotionTranslation, "SpellPlacementMontage root motion translation must unlock")
+            T.AssertFalse(placementMontage.bEnableRootMotionRotation, "SpellPlacementMontage root motion rotation must unlock")
+
+            -- Toggling UnlockUtilitySpells=false must restore even when UnlockModdedCombat=true
+            SpellScanner.ScanAndPatchSpells(
+                { Enabled = true, UnlockUtilitySpells = false, UnlockModdedCombat = true, MaxMoveSpeed = 600.0 },
+                "test", nil, {}, {}, nil)
+            T.AssertTrue(playMod.bShouldBlockMovement, "Utility PlayMontage must restore when UnlockUtilitySpells=false")
+            T.AssertNear(playMod.MaxMovementSpeedDuringMontage, 0.0, 1e-6)
+            T.AssertTrue(placementMontage.bEnableRootMotionTranslation, "SpellPlacementMontage root motion translation must restore")
+            T.AssertTrue(placementMontage.bEnableRootMotionRotation, "SpellPlacementMontage root motion rotation must restore")
+        end)
+
+    T.Test(
+    "UtilitySpells.ApplySpeedIfActive never applies CustomTimeDilation to player pawns, characters, or controllers",
+        function()
+            Mock.Reset()
+            local UtilitySpells = require("utility_spells")
+            UtilitySpells.ClearSnapshots()
+
+            local spellData = Mock.MakeUObject("UtilitySpellData /Game/Spells/Utility/USD_Windstep.USD_Windstep", {})
+            local otherPlayer = Mock.MakeUObject("BP_PlayerCharacter_C /Game/Test.OtherPlayer", {
+                CustomTimeDilation = 1.0,
+            })
+            local controller = Mock.MakeUObject("DominionPlayerController /Game/Test.PC_0", {
+                CustomTimeDilation = 1.0,
+            })
+            local effectActor = Mock.MakeUObject("BP_WindstepEffect_C /Game/Test.WindstepEffect_0", {
+                CustomTimeDilation = 1.0,
+            })
+
+            local pawn = nil
+            local curSpellActor = Mock.MakeUObject("DominionSpellActor /Game/Test.SpellActor_Guard", {
+                CustomTimeDilation = 1.0,
+                Data = spellData,
+            })
+            local utilComp = Mock.MakeUObject("PlayerUtilityMagicComponent /Game/Test.UtilComp_Guard", {
+                SpellBeingPreparedOrCast = { SpellBeingPreparedOrCastData = spellData },
+                CurrentSpellActor = curSpellActor,
+                bShouldBlockMovement = true,
+            })
+            pawn = Mock.MakeUObject("DominionPlayerCharacter /Game/Test.PlayerPawn_Guard", {
+                CustomTimeDilation = 1.0,
+                Mesh = nil,
+                BP_Components_PlayerUtilityMagic = utilComp,
+            })
+
+            local function makeForEach(items)
+                return {
+                    ForEach = function(_, cb)
+                        for i, v in ipairs(items) do
+                            cb(i, { get = function() return v end })
+                        end
+                    end,
+                }
+            end
+
+            curSpellActor.SpellInstance = {
+                Graph = {
+                    ReplicatedRuntimeModules = makeForEach({
+                        Mock.MakeUObject("SpellModule_Runtime /Game/Test.Mod_1", { Actor = pawn }),
+                        Mock.MakeUObject("SpellModule_Runtime /Game/Test.Mod_2", { Actor = otherPlayer }),
+                        Mock.MakeUObject("SpellModule_Runtime /Game/Test.Mod_3", { Actor = controller }),
+                        Mock.MakeUObject("SpellModule_Runtime /Game/Test.Mod_4", { Actor = effectActor }),
+                    }),
+                    NonReplicatedRuntimeModules = makeForEach({}),
+                },
+            }
+
+            local cfg = { UnlockUtilitySpells = true }
+            T.AssertTrue(UtilitySpells.ApplySpeedIfActive(cfg, { UtilityGlobalSpeed = 0.25 }, pawn))
+            T.AssertNear(pawn.CustomTimeDilation, 1.0, 1e-6, "Player pawn CustomTimeDilation must never be modified")
+            T.AssertNear(otherPlayer.CustomTimeDilation, 1.0, 1e-6, "Other player character CustomTimeDilation must never be modified")
+            T.AssertNear(controller.CustomTimeDilation, 1.0, 1e-6, "PlayerController CustomTimeDilation must never be modified")
+            T.AssertNear(effectActor.CustomTimeDilation, 0.25, 1e-6, "Legitimate spell effect actor should still be scaled")
+            T.AssertNear(curSpellActor.CustomTimeDilation, 0.25, 1e-6, "DominionSpellActor should still be scaled")
+        end)
+
+    T.Test(
+    "UtilitySpells.ApplySpeedIfActive prevents CharacterMovement slowdown during and after utility casts",
+        function()
+            Mock.Reset()
+            local UtilitySpells = require("utility_spells")
+            UtilitySpells.ClearSnapshots()
+
+            local mc = Mock.MakeUObject("CharacterMovementComponent /Game/Test.CharMove_UtilSlow", {
+                MaxWalkSpeed = 620.0,
+                MovementSpeedMultiplier = 1.0,
+            })
+            local utilComp = Mock.MakeUObject("PlayerUtilityMagicComponent /Game/Test.UtilComp_UtilSlow", {
+                SpellBeingPreparedOrCast = nil,
+                CurrentSpellActor = nil,
+                bShouldBlockMovement = true,
+            })
+            local pawn = Mock.MakeUObject("DominionPlayerCharacter /Game/Test.PlayerPawn_UtilSlow", {
+                Mesh = nil,
+                CharacterMovement = mc,
+                BP_Components_PlayerUtilityMagic = utilComp,
+            })
+
+            local cfgOn = { PreventUtilitySpellSlowdown = true, MaxMoveSpeed = 600.0 }
+            local state = {}
+
+            -- Default config enables PreventUtilitySpellSlowdown
+            local ConfigManager = require("config_manager")
+            T.AssertTrue(ConfigManager.CreateDefaultConfig().PreventUtilitySpellSlowdown,
+                "PreventUtilitySpellSlowdown must be enabled by default")
+
+            -- 1. Idle tick records baseline (620.0 / 1.0) without mutating anything
+            UtilitySpells.ApplySpeedIfActive(cfgOn, state, pawn)
+            T.AssertNear(mc.MaxWalkSpeed, 620.0, 1e-6)
+            T.AssertNear(mc.MovementSpeedMultiplier, 1.0, 1e-6)
+
+            -- 2. Utility spell starts and game tries to slow player down -> immediately restored to baseline
+            local spellData = Mock.MakeUObject("UtilitySpellData /Game/Spells/Utility/USD_Windstep.USD_Windstep", {})
+            utilComp.SpellBeingPreparedOrCast = { SpellBeingPreparedOrCastData = spellData }
+            mc.MaxWalkSpeed = 150.0
+            mc.MovementSpeedMultiplier = 0.25
+            UtilitySpells.ApplySpeedIfActive(cfgOn, state, pawn)
+            T.AssertNear(mc.MaxWalkSpeed, 620.0, 1e-6, "MaxWalkSpeed must not drop during utility cast")
+            T.AssertNear(mc.MovementSpeedMultiplier, 1.0, 1e-6, "MovementSpeedMultiplier must not drop during utility cast")
+
+            -- 3. Utility spell ends with stuck slow (skipped end notify) -> first idle tick restores baseline
+            utilComp.SpellBeingPreparedOrCast = nil
+            mc.MaxWalkSpeed = 180.0
+            mc.MovementSpeedMultiplier = 0.3
+            UtilitySpells.ApplySpeedIfActive(cfgOn, state, pawn)
+            T.AssertNear(mc.MaxWalkSpeed, 620.0, 1e-6, "Post-cast stuck MaxWalkSpeed must be restored")
+            T.AssertNear(mc.MovementSpeedMultiplier, 1.0, 1e-6, "Post-cast stuck MovementSpeedMultiplier must be restored")
+
+            -- 4. When PreventUtilitySpellSlowdown=false or AirSurge is active, CharacterMovement is left alone
+            utilComp.SpellBeingPreparedOrCast = { SpellBeingPreparedOrCastData = spellData }
+            mc.MaxWalkSpeed = 200.0
+            UtilitySpells.ApplySpeedIfActive({ PreventUtilitySpellSlowdown = false }, state, pawn)
+            T.AssertNear(mc.MaxWalkSpeed, 200.0, 1e-6, "PreventUtilitySpellSlowdown=false must not override MaxWalkSpeed")
+
+            state._AirSurgeGravityActive = true
+            UtilitySpells.ApplySpeedIfActive(cfgOn, state, pawn)
+            T.AssertNear(mc.MaxWalkSpeed, 200.0, 1e-6, "Active AirSurge must not be interfered with")
+        end)
+
+    T.Test(
+    "UtilitySpells.ApplySpeedIfActive scales placement spell montage (USD_SpeedupStation) after SpellBeingPreparedOrCast clears",
+        function()
+            Mock.Reset()
+            local UtilitySpells = require("utility_spells")
+            UtilitySpells.ClearSnapshots()
+
+            local setRateCalls = {}
+            local mont = Mock.MakeUObject("AnimMontage /Game/Art/AM_SpeedupStation.AM_SpeedupStation", { RateScale = 1.0 })
+            local animInst = Mock.MakeUObject("AnimInstance /Game/Test.AnimInst_Speedup", {
+                GetCurrentActiveMontage = function() return mont end,
+                Montage_SetPlayRate = function(_, m, r) setRateCalls[#setRateCalls + 1] = { m = m, r = r } end,
+            })
+            local mesh = Mock.MakeUObject("SkeletalMeshComponent /Game/Test.Mesh_Speedup", {
+                GetAnimInstance = function() return animInst end,
+            })
+            local spawnedStation = Mock.MakeUObject("BP_Magic_SpeedupStation_C /Game/Test.BP_Magic_SpeedupStation_C_1", {
+                CustomTimeDilation = 1.0,
+                StartingDuration = 3.702,
+                IsDispelled = function() return false end,
+                IsBeingCast = function() return true end,
+            })
+            local utilComp = Mock.MakeUObject("PlayerUtilityMagicComponent /Game/Test.UtilComp_Speedup", {
+                SpellBeingPreparedOrCast = nil,
+                CurrentSpellActor = nil,
+                OurSpellActors = {
+                    ForEach = function(_, cb)
+                        cb(1, { get = function() return spawnedStation end })
+                    end,
+                },
+            })
+            local pawn = Mock.MakeUObject("DominionPlayerCharacter /Game/Test.PlayerPawn_Speedup", {
+                Mesh = mesh,
+                BP_Components_PlayerUtilityMagic = utilComp,
+            })
+
+            local state = {
+                UtilitySpellSpeeds = { usd_speedupstation = 3.0 },
+                _ActiveUtilitySpeed = {
+                    mult = 3.0,
+                    spellShort = "usd_speedupstation",
+                    updatedAt = os.clock(),
+                },
+            }
+            local cfg = { UnlockUtilitySpells = true, DebugMode = true }
+            local logs = {}
+            local dbg = function(msg) logs[#logs + 1] = msg end
+
+            T.AssertTrue(UtilitySpells.ApplySpeedIfActive(cfg, state, pawn, dbg))
+            T.AssertEq(#setRateCalls, 1, "Placement cast montage play rate must be scaled")
+            T.AssertNear(setRateCalls[1].r, 3.0, 1e-6)
+            T.AssertNear(spawnedStation.CustomTimeDilation, 3.0, 1e-6)
+            T.AssertTrue(#logs >= 1 and logs[1]:find("UtilityProbe %[ourActors%]") ~= nil, "Active UtilityProbe debug log expected")
+
+            -- Post-cast grace window logs when a montage is still playing after isUtilityActive clears
+            spawnedStation.IsBeingCast = function() return false end
+            state._LastUtilityDebugLogTime = 0
+            T.AssertFalse(UtilitySpells.ApplySpeedIfActive(cfg, state, pawn, dbg))
+            T.AssertTrue(#logs >= 2 and logs[2]:find("UtilityProbe %[post%-cast%]") ~= nil, "Post-cast UtilityProbe debug log expected")
+        end)
+
+    T.Test(
+    "regression: UtilitySpells.ApplySpeedIfActive skips OurSpellActors:ForEach when idle and caches active placement actor",
+        function()
+            Mock.Reset()
+            local UtilitySpells = require("utility_spells")
+            UtilitySpells.ClearSnapshots()
+
+            local forEachCalls = 0
+            local spawnedStation = Mock.MakeUObject("BP_Magic_SpeedupStation_C /Game/Test.BP_Magic_SpeedupStation_C_Cache", {
+                CustomTimeDilation = 1.0,
+                StartingDuration = 3.702,
+                IsDispelled = function() return false end,
+                IsBeingCast = function() return true end,
+            })
+            local utilComp = Mock.MakeUObject("PlayerUtilityMagicComponent /Game/Test.UtilComp_IdleGuard", {
+                SpellBeingPreparedOrCast = nil,
+                CurrentSpellActor = nil,
+                OurSpellActors = {
+                    IsValid = function() return true end,
+                    GetArrayNum = function() return 1 end,
+                    ForEach = function(_, cb)
+                        forEachCalls = forEachCalls + 1
+                        cb(1, { get = function() return spawnedStation end })
+                    end,
+                },
+            })
+            local pawn = Mock.MakeUObject("DominionPlayerCharacter /Game/Test.PlayerPawn_IdleGuard", {
+                BP_Components_PlayerUtilityMagic = utilComp,
+            })
+
+            local cfg = { UnlockUtilitySpells = true }
+
+            -- Idle state (no recent utility activity): OurSpellActors:ForEach must NEVER be called
+            local idleState = { UtilitySpellSpeeds = { usd_speedupstation = 3.0 } }
+            T.AssertFalse(UtilitySpells.ApplySpeedIfActive(cfg, idleState, pawn))
+            T.AssertFalse(UtilitySpells.ApplySpeedIfActive(cfg, idleState, pawn))
+            T.AssertEq(forEachCalls, 0, "Idle ticks must never invoke OurSpellActors:ForEach")
+
+            -- Recent utility activity: scans once, caches placement actor, subsequent ticks reuse cache
+            local activeState = {
+                UtilitySpellSpeeds = { usd_speedupstation = 3.0 },
+                _ActiveUtilitySpeed = {
+                    mult = 3.0,
+                    spellShort = "usd_speedupstation",
+                    updatedAt = os.clock(),
+                },
+            }
+            T.AssertTrue(UtilitySpells.ApplySpeedIfActive(cfg, activeState, pawn))
+            local callsAfterFirst = forEachCalls
+            T.AssertTrue(callsAfterFirst >= 1, "Initial placement detection should scan OurSpellActors once")
+            T.AssertEq(activeState._ActivePlacementActor, spawnedStation, "Active placement actor must be cached")
+
+            -- Next tick should reuse cached _ActivePlacementActor without calling OurSpellActors:ForEach
+            T.AssertTrue(UtilitySpells.ApplySpeedIfActive(cfg, activeState, pawn))
+            T.AssertEq(forEachCalls, callsAfterFirst, "Subsequent ticks must not re-run OurSpellActors:ForEach while cached actor is casting")
+
+            -- Empty TArray (GetArrayNum == 0) must never invoke ForEach
+            local emptyForEachCalls = 0
+            utilComp.OurSpellActors = {
+                IsValid = function() return true end,
+                GetArrayNum = function() return 0 end,
+                ForEach = function() emptyForEachCalls = emptyForEachCalls + 1 end,
+            }
+            local emptyState = {
+                UtilitySpellSpeeds = { usd_speedupstation = 3.0 },
+                _ActiveUtilitySpeed = { mult = 3.0, spellShort = "usd_speedupstation", updatedAt = os.clock() },
+            }
+            T.AssertFalse(UtilitySpells.ApplySpeedIfActive(cfg, emptyState, pawn))
+            T.AssertEq(emptyForEachCalls, 0, "Empty TArray must skip ForEach")
+        end)
+
+    T.Test(
+    "regression: UtilitySpells.InstallHooks avoids NotifyOnNewObject and ApplySpeedIfActive pre-scales & restores AUtilitySpell CDO on Game Thread",
+        function()
+            Mock.Reset()
+            local UtilitySpells = require("utility_spells")
+            UtilitySpells.ClearSnapshots()
+
+            local notifyCalls = 0
+            local origNotify = _G.NotifyOnNewObject
+            local origFindAllOf = _G.FindAllOf
+
+            local ok, err = pcall(function()
+                _G.NotifyOnNewObject = function()
+                    notifyCalls = notifyCalls + 1
+                end
+
+                local cdo = Mock.MakeUObject(
+                    "BP_Magic_FerociousFurnace_C /Game/Test.Default__BP_Magic_FerociousFurnace_C", {
+                        StartingDuration = 3.702,
+                        EndingDuration = 1.0,
+                        EffectDuration = 1.0,
+                        SpeedBuffDuration = 30.0,
+                    })
+                _G.FindAllOf = function(cls)
+                    if cls == "UtilitySpell" then return { cdo } end
+                    return {}
+                end
+
+                local state = { UtilitySpellSpeeds = { usd_ferociousfurnace = 3.0 } }
+                local logs = {}
+                local logFn = function(msg) logs[#logs + 1] = msg end
+
+                T.AssertTrue(UtilitySpells.InstallHooks(state, logFn))
+                T.AssertEq(notifyCalls, 0, "InstallHooks must not register synchronous NotifyOnNewObject")
+                T.AssertFalse(UtilitySpells.InstallHooks(state, logFn), "Second InstallHooks call is a no-op")
+
+                -- Active cast pre-scales CDO StartingDuration/EndingDuration on Game Thread
+                local furnaceData = Mock.MakeUObject(
+                    "UtilitySpellData /Game/Gameplay/UtilityMagic/PerkSpells/FerociousFurnace/USD_FerociousFurnace.USD_FerociousFurnace")
+                local utilComp = Mock.MakeUObject("PlayerUtilityMagicComponent /Game/Test.UtilCDO", {
+                    SpellBeingPreparedOrCast = { SpellBeingPreparedOrCastData = furnaceData },
+                })
+                local pawn = Mock.MakeUObject("DominionPlayerCharacter /Game/Test.PawnCDO", {
+                    BP_Components_PlayerUtilityMagic = utilComp,
+                })
+                UtilitySpells.ApplySpeedIfActive({}, state, pawn, logFn)
+
+                T.AssertNear(cdo.StartingDuration, 3.702 / 3.0, 1e-6, "CDO StartingDuration should be pre-scaled")
+                T.AssertNear(cdo.EndingDuration, 1.0 / 3.0, 1e-6, "CDO EndingDuration should be pre-scaled")
+                T.AssertNear(cdo.EffectDuration, 1.0, 1e-6, "CDO EffectDuration must remain untouched")
+                T.AssertNear(cdo.SpeedBuffDuration, 30.0, 1e-6, "CDO SpeedBuffDuration must remain untouched")
+
+                -- Ending the cast restores the CDO back to its original durations
+                utilComp.SpellBeingPreparedOrCast = nil
+                UtilitySpells.ApplySpeedIfActive({}, state, pawn, logFn)
+                T.AssertNear(cdo.StartingDuration, 3.702, 1e-6, "CDO StartingDuration should restore when idle")
+                T.AssertNear(cdo.EndingDuration, 1.0, 1e-6, "CDO EndingDuration should restore when idle")
+
+                -- Also supports direct UtilitySpellClass -> GetCDO() lookup on UtilitySpellData
+                local stationCdo = Mock.MakeUObject(
+                    "BP_Magic_SpeedupStation_C /Game/Test.Default__BP_Magic_SpeedupStation_C", {
+                        StartingDuration = 3.702,
+                        EndingDuration = 1.0,
+                    })
+                local stationCls = Mock.MakeUObject("BlueprintGeneratedClass /Game/Test.BP_Magic_SpeedupStation_C", {
+                    GetCDO = function() return stationCdo end,
+                })
+                local stationData = Mock.MakeUObject(
+                    "UtilitySpellData /Game/Gameplay/UtilityMagic/USD_SpeedupStation.USD_SpeedupStation", {
+                        UtilitySpellClass = stationCls,
+                    })
+                state.UtilitySpellSpeeds.usd_speedupstation = 4.0
+                utilComp.SpellBeingPreparedOrCast = { SpellBeingPreparedOrCastData = stationData }
+                UtilitySpells.ApplySpeedIfActive({}, state, pawn, logFn)
+                T.AssertNear(stationCdo.StartingDuration, 3.702 / 4.0, 1e-6, "UtilitySpellClass CDO should be pre-scaled")
+
+                -- Also resolves CDO from live FindAllOf("UtilitySpell") instances via obj:GetClass():GetCDO()
+                local rockCdo = Mock.MakeUObject(
+                    "BP_Magic_Rocksplosion_C /Game/Test.Default__BP_Magic_Rocksplosion_C", {
+                        StartingDuration = 3.0,
+                        EndingDuration = 0.5,
+                    })
+                local rockCls = Mock.MakeUObject("BlueprintGeneratedClass /Game/Test.BP_Magic_Rocksplosion_C", {
+                    GetCDO = function() return rockCdo end,
+                })
+                local liveRock = Mock.MakeUObject("BP_Magic_Rocksplosion_C /Game/Maps/World.BP_Magic_Rocksplosion_C_1", {
+                    GetClass = function() return rockCls end,
+                })
+                _G.FindAllOf = function(cls)
+                    if cls == "UtilitySpell" then return { liveRock } end
+                    return {}
+                end
+                state._LastUtilityCDOScanTime = -999
+                state.UtilitySpellSpeeds.usd_rocksplosion = 2.0
+                local rockData = Mock.MakeUObject("UtilitySpellData /Game/Gameplay/UtilityMagic/USD_Rocksplosion.USD_Rocksplosion")
+                utilComp.SpellBeingPreparedOrCast = { SpellBeingPreparedOrCastData = rockData }
+                UtilitySpells.ApplySpeedIfActive({}, state, pawn, logFn)
+                T.AssertNear(rockCdo.StartingDuration, 1.5, 1e-6, "Live instance GetClass():GetCDO() should be pre-scaled")
+            end)
+
+            _G.NotifyOnNewObject = origNotify
+            _G.FindAllOf = origFindAllOf
+            if not ok then error(err) end
+        end)
+
+    T.Test(
+    "regression: ConfigManager.BuildUserPaths includes USER_UTILITY_SPELLS_PATH and LoadUtilitySpeedsFile prefers user_utility_spells.json",
+        function()
+            Mock.Reset()
+            local ConfigManager = require("config_manager")
+            local tmpDir = (os.getenv("TEMP") or os.getenv("TMP") or "/tmp") .. "/aw_test_util_spells_" .. tostring(os.clock()):gsub("[^%d]", "")
+            local userPaths = ConfigManager.BuildUserPaths(tmpDir)
+            T.AssertNotNil(userPaths.USER_UTILITY_SPELLS_PATH, "BuildUserPaths must define USER_UTILITY_SPELLS_PATH")
+            T.AssertTrue(userPaths.USER_UTILITY_SPELLS_PATH:find("user_utility_spells%.json$") ~= nil)
+
+            local shippedPath = tmpDir .. "_shipped.json"
+            local userPath = tmpDir .. "_user.json"
+            local ok, err = pcall(function()
+                local f1 = assert(io.open(shippedPath, "w"))
+                f1:write('{"globalSpeed":1.0,"speeds":{"USD_SpeedupStation":3.0},"effectSpeeds":{}}')
+                f1:close()
+                local f2 = assert(io.open(userPath, "w"))
+                f2:write('{"globalSpeed":8.5,"speeds":{},"effectSpeeds":{}}')
+                f2:close()
+
+                local st = {}
+                local logs = {}
+                ConfigManager.LoadUtilitySpeedsFile({
+                    USER_UTILITY_SPELLS_PATH = userPath,
+                    UTILITY_SPELLS_PATH = shippedPath,
+                }, st, function(m) logs[#logs + 1] = m end, true)
+                T.AssertNear(st.UtilityGlobalSpeed, 8.5, 1e-6, "user_utility_spells.json must override shipped utility_spells.json")
+                T.AssertNil(st.UtilitySpellSpeeds["usd_speedupstation"], "Empty user speeds must not inherit shipped 3.0 overrides")
+                T.AssertTrue(#logs >= 1 and logs[1]:find("user_utility_spells%.json") ~= nil, "Log must report actual sourceLabel")
+            end)
+            os.remove(shippedPath)
+            os.remove(userPath)
+            if not ok then error(err) end
         end)
 
     T.Test(
@@ -734,12 +1220,54 @@ T.Suite("custom_spells + timeline_parser", function()
             T.AssertEq(count2, 2)
             T.AssertEq(#lateCalls, 0)
 
-            -- At t=12.0 (>= 1.5s elapsed -> cache refreshes and picks up latePawn)
-            local count3 = UtilitySpells.ApplySpeedForAllPlayers({ UnlockUtilitySpells = true }, st, localPawn, 12.0)
+            -- At t=15.0 (>= 5.0s elapsed -> cache refreshes and picks up latePawn)
+            local count3 = UtilitySpells.ApplySpeedForAllPlayers({ UnlockUtilitySpells = true }, st, localPawn, 15.0)
             T.AssertEq(count3, 3)
             T.AssertEq(#lateCalls, 1)
             T.AssertNear(lateCalls[1], 3.0, 1e-6)
         end)
+
+    T.Test("regression: PreventUtilityMovementSlow does not latch sprint or buff speed onto walking after cast", function()
+        Mock.Reset()
+        local UtilitySpells = require("utility_spells")
+
+        local mc = Mock.MakeUObject("CharacterMovementComponent /Game/Test.MC_SprintBug", {
+            MaxWalkSpeed = 400.0,
+            MovementSpeedMultiplier = 1.0,
+        })
+        local utilComp = Mock.MakeUObject("PlayerUtilityMagicComponent /Game/Test.UtilSprint", {
+            SpellBeingPreparedOrCast = nil,
+            OurSpellActors = {},
+        })
+        local pawn = Mock.MakeUObject("DominionPlayerCharacter /Game/Test.PawnSprint", {
+            CharacterMovement = mc,
+            PlayerUtilityMagicComponent = utilComp,
+        })
+        local cfg = { PreventUtilitySpellSlowdown = true }
+        local st = { UtilityGlobalSpeed = 1.0 }
+
+        -- Idle walking at 400 -> records 400 baseline
+        UtilitySpells.ApplySpeedIfActive(cfg, st, pawn)
+        -- Player sprints at 800 with speed buff 1.4x -> must NOT overwrite baseline above 400 / 1.0
+        mc.MaxWalkSpeed = 800.0
+        mc.MovementSpeedMultiplier = 1.4
+        UtilitySpells.ApplySpeedIfActive(cfg, st, pawn)
+
+        -- Player casts a utility spell and releases sprint (game drops walk speed to 400)
+        local spellObj = Mock.MakeUObject("UtilitySpellData /Game/Spells/USD_Rocksplosion.USD_Rocksplosion")
+        utilComp.SpellBeingPreparedOrCast = spellObj
+        mc.MaxWalkSpeed = 400.0
+        mc.MovementSpeedMultiplier = 1.0
+        UtilitySpells.ApplySpeedIfActive(cfg, st, pawn)
+        T.AssertNear(mc.MaxWalkSpeed, 400.0, 1e-6)
+        T.AssertNear(mc.MovementSpeedMultiplier, 1.0, 1e-6)
+
+        -- Utility spell ends -> must stay at normal walk speed 400 (not jump to 800)
+        utilComp.SpellBeingPreparedOrCast = nil
+        UtilitySpells.ApplySpeedIfActive(cfg, st, pawn)
+        T.AssertNear(mc.MaxWalkSpeed, 400.0, 1e-6)
+        T.AssertNear(mc.MovementSpeedMultiplier, 1.0, 1e-6)
+    end)
 
     T.Test("UtilitySpells handles component fallbacks, debugLogFn, nil state, and actor cache pruning", function()
         Mock.Reset()
@@ -802,90 +1330,71 @@ T.Suite("custom_spells + timeline_parser", function()
             PlayerUtilityMagicComponent = utilComp2,
         })
 
-        T.AssertTrue(UtilitySpells.ApplySpeedIfActive({ UtilitySpellSpeedMultiplier = 1.0 }, state, pawn2))
+        T.AssertTrue(UtilitySpells.ApplySpeedIfActive({}, state, pawn2))
         T.AssertNil(state._ScaledUtilitySpellActors["stale_1"], "invalid cached actors should be pruned when count > 128")
         T.AssertNotNil(state._ScaledUtilitySpellActors["keep_1"], "valid cached actors should be retained on prune")
         T.AssertNear(freshSpell.StartingDuration, 0.5, 1e-6)
 
-        -- nil state still works via config.UtilitySpellSpeedMultiplier
-        T.AssertTrue(UtilitySpells.ApplySpeedIfActive({ UtilitySpellSpeedMultiplier = 2.0 }, nil, pawn2))
+        -- nil state is a safe no-op (no utility_spells.json speeds loaded)
+        T.AssertFalse(UtilitySpells.ApplySpeedIfActive({}, nil, pawn2))
     end)
 
     T.Test(
-    "regression: UtilitySpells.InstallHooks scales AUtilitySpell StartingDuration before BeginPlay via NotifyOnNewObject without touching CDOs or SpeedBuffDuration",
+    "regression: UtilitySpells.OnNewUtilitySpell scales live AUtilitySpell without touching CDOs or SpeedBuffDuration",
         function()
             Mock.Reset()
             local UtilitySpells = require("utility_spells")
 
-            local registeredClass = nil
-            local registeredCb = nil
-            local origNotify = _G.NotifyOnNewObject
-            _G.NotifyOnNewObject = function(cls, cb)
-                registeredClass = cls
-                registeredCb = cb
-            end
+            local state = { UtilitySpellSpeeds = { usd_ferociousfurnace = 3.0 } }
+            local logs = {}
+            local logFn = function(msg) logs[#logs + 1] = msg end
 
-            local ok, err = pcall(function()
-                local state = { UtilitySpellSpeeds = { usd_ferociousfurnace = 3.0 } }
-                local logs = {}
-                local logFn = function(msg) logs[#logs + 1] = msg end
+            -- Simulate active cast of USD_FerociousFurnace recording _ActiveUtilitySpeed
+            local furnaceData = Mock.MakeUObject(
+            "UtilitySpellData /Game/Gameplay/UtilityMagic/PerkSpells/FerociousFurnace/USD_FerociousFurnace.USD_FerociousFurnace")
+            local utilComp = Mock.MakeUObject("PlayerUtilityMagicComponent /Game/Test.UtilHook", {
+                SpellBeingPreparedOrCast = { SpellBeingPreparedOrCastData = furnaceData },
+            })
+            local pawn = Mock.MakeUObject("DominionPlayerCharacter /Game/Test.PawnHook", {
+                BP_Components_PlayerUtilityMagic = utilComp,
+            })
+            UtilitySpells.ApplySpeedIfActive({}, state, pawn)
 
-                T.AssertTrue(UtilitySpells.InstallHooks(state, logFn))
-                T.AssertEq(registeredClass, "/Script/Dominion.UtilitySpell")
-                T.AssertNotNil(registeredCb)
-                -- Second call is a no-op
-                T.AssertFalse(UtilitySpells.InstallHooks(state, logFn))
+            -- CDO must never be mutated by OnNewUtilitySpell
+            local cdo = Mock.MakeUObject(
+            "BP_Magic_FerociousFurnace_C /Game/Test.Default__BP_Magic_FerociousFurnace_C", {
+                StartingDuration = 3.702,
+                EffectDuration = 1.0,
+                EndingDuration = 1.0,
+                SpeedBuffDuration = 30.0,
+            })
+            T.AssertFalse(UtilitySpells.OnNewUtilitySpell(state, cdo, logFn))
+            T.AssertNear(cdo.StartingDuration, 3.702, 1e-6)
 
-                -- Simulate active cast of USD_FerociousFurnace recording _ActiveUtilitySpeed
-                local furnaceData = Mock.MakeUObject(
-                "UtilitySpellData /Game/Gameplay/UtilityMagic/PerkSpells/FerociousFurnace/USD_FerociousFurnace.USD_FerociousFurnace")
-                local utilComp = Mock.MakeUObject("PlayerUtilityMagicComponent /Game/Test.UtilHook", {
-                    SpellBeingPreparedOrCast = { SpellBeingPreparedOrCastData = furnaceData },
-                })
-                local pawn = Mock.MakeUObject("DominionPlayerCharacter /Game/Test.PawnHook", {
-                    BP_Components_PlayerUtilityMagic = utilComp,
-                })
-                UtilitySpells.ApplySpeedIfActive({ UtilitySpellSpeedMultiplier = 1.0 }, state, pawn)
+            -- Live spawned BP_Magic_FerociousFurnace_C scaled by OnNewUtilitySpell
+            local liveFurnace = Mock.MakeUObject(
+            "BP_Magic_FerociousFurnace_C /Game/Maps/World.BP_Magic_FerociousFurnace_C_1", {
+                CustomTimeDilation = 1.0,
+                StartingDuration = 3.702,
+                EffectDuration = 1.0,
+                EndingDuration = 1.0,
+                SpeedBuffDuration = 30.0,
+            })
+            T.AssertTrue(UtilitySpells.OnNewUtilitySpell(state, liveFurnace, logFn))
+            T.AssertNear(liveFurnace.StartingDuration, 3.702 / 3.0, 1e-6)
+            T.AssertNear(liveFurnace.EndingDuration, 1.0 / 3.0, 1e-6)
+            T.AssertNear(liveFurnace.EffectDuration, 1.0, 1e-6)
+            T.AssertNear(liveFurnace.SpeedBuffDuration, 30.0, 1e-6)
 
-                -- CDO must never be mutated
-                local cdo = Mock.MakeUObject(
-                "BP_Magic_FerociousFurnace_C /Game/Test.Default__BP_Magic_FerociousFurnace_C", {
-                    StartingDuration = 3.702,
-                    EffectDuration = 1.0,
-                    EndingDuration = 1.0,
-                    SpeedBuffDuration = 30.0,
-                })
-                T.AssertFalse(UtilitySpells.OnNewUtilitySpell(state, cdo, logFn))
-                T.AssertNear(cdo.StartingDuration, 3.702, 1e-6)
-
-                -- Live spawned BP_Magic_FerociousFurnace_C scaled via NotifyOnNewObject before BeginPlay
-                local liveFurnace = Mock.MakeUObject(
-                "BP_Magic_FerociousFurnace_C /Game/Maps/World.BP_Magic_FerociousFurnace_C_1", {
-                    CustomTimeDilation = 1.0,
-                    StartingDuration = 3.702,
-                    EffectDuration = 1.0,
-                    EndingDuration = 1.0,
-                    SpeedBuffDuration = 30.0,
-                })
-                registeredCb(liveFurnace)
-                T.AssertNear(liveFurnace.StartingDuration, 3.702 / 3.0, 1e-6)
-                T.AssertNear(liveFurnace.EndingDuration, 1.0 / 3.0, 1e-6)
-                T.AssertNear(liveFurnace.EffectDuration, 1.0, 1e-6)
-                T.AssertNear(liveFurnace.SpeedBuffDuration, 30.0, 1e-6)
-
-                -- Expired _ActiveUtilitySpeed (> PENDING_SPAWN_TTL_SEC) must not scale unrelated spawns
-                local lateSpawn = Mock.MakeUObject(
-                "BP_Magic_SpeedupStation_C /Game/Maps/World.BP_Magic_SpeedupStation_C_1", {
-                    StartingDuration = 3.702,
-                    EndingDuration = 1.0,
-                })
-                T.AssertFalse(UtilitySpells.OnNewUtilitySpell(state, lateSpawn, logFn,
-                    state._ActiveUtilitySpeed.updatedAt + 10.0))
-                T.AssertNear(lateSpawn.StartingDuration, 3.702, 1e-6)
-            end)
-
-            _G.NotifyOnNewObject = origNotify
-            if not ok then error(err) end
+            -- Expired _ActiveUtilitySpeed (> PENDING_SPAWN_TTL_SEC) must not scale unrelated spawns
+            local lateSpawn = Mock.MakeUObject(
+            "BP_Magic_SpeedupStation_C /Game/Maps/World.BP_Magic_SpeedupStation_C_1", {
+                StartingDuration = 3.702,
+                EndingDuration = 1.0,
+            })
+            T.AssertFalse(UtilitySpells.OnNewUtilitySpell(state, lateSpawn, logFn,
+                state._ActiveUtilitySpeed.updatedAt + 10.0))
+            T.AssertNear(lateSpawn.StartingDuration, 3.702, 1e-6)
         end)
 
     T.Test("UtilitySpells supports independent per-spell UtilityEffectSpeeds override (e.g. fast montage + slower rock)",
@@ -916,7 +1425,7 @@ T.Suite("custom_spells + timeline_parser", function()
                 UtilitySpellSpeeds = { usd_rocksplosion = 3.0 },
                 UtilityEffectSpeeds = { usd_rocksplosion = 1.0 },
             }
-            T.AssertTrue(UtilitySpells.ApplySpeedIfActive({ UtilitySpellSpeedMultiplier = 1.0 }, st1, pawn))
+            T.AssertTrue(UtilitySpells.ApplySpeedIfActive({}, st1, pawn))
             T.AssertNear(appliedMontRate, 3.0, 1e-6)
             T.AssertNil(st1._ActiveUtilitySpeed)
             local rock1 = Mock.MakeUObject("BP_Magic_Rocksplosion_C /Game/Test.Rock_1",
@@ -929,7 +1438,7 @@ T.Suite("custom_spells + timeline_parser", function()
                 UtilitySpellSpeeds = { usd_rocksplosion = 3.0 },
                 UtilityEffectSpeeds = { usd_rocksplosion = 1.5 },
             }
-            T.AssertTrue(UtilitySpells.ApplySpeedIfActive({ UtilitySpellSpeedMultiplier = 1.0 }, st2, pawn))
+            T.AssertTrue(UtilitySpells.ApplySpeedIfActive({}, st2, pawn))
             T.AssertNear(appliedMontRate, 3.0, 1e-6)
             local rock2 = Mock.MakeUObject("BP_Magic_Rocksplosion_C /Game/Test.Rock_2",
                 { StartingDuration = 3.0, EndingDuration = 0.9 })
@@ -946,7 +1455,7 @@ T.Suite("custom_spells + timeline_parser", function()
             local rock3 = Mock.MakeUObject("BP_Magic_Rocksplosion_C /Game/Test.Rock_3",
                 { StartingDuration = 3.0, EndingDuration = 0.9 })
             utilComp.OurSpellActors = { rock3 }
-            T.AssertTrue(UtilitySpells.ApplySpeedIfActive({ UtilitySpellSpeedMultiplier = 1.0 }, st3, pawn))
+            T.AssertTrue(UtilitySpells.ApplySpeedIfActive({}, st3, pawn))
             T.AssertNil(appliedMontRate)
             T.AssertNear(rock3.StartingDuration, 0.75, 1e-6)
         end)
@@ -1785,5 +2294,32 @@ VFX   = &     | lightning | target=impact | scale=0.35,0.35,0.45 | dur=1.10
         st2.PendingImpactAoE.lastKnownLoc = { X = 100, Y = 0, Z = 0 }
         CustomSpells.TickProjectileImpactAoE(st2, pawn2, nil, {})
         T.AssertNil(st2.PendingImpactAoE)
+    end)
+
+    T.Test("Crash-prevention: TickCrowdControl/ClearAllCrowdControl fall back to ai when cached locker becomes invalid", function()
+        Mock.Reset()
+        CustomSpells.ClearAllCrowdControl()
+
+        local unlockAttackLockers = {}
+        local unlockMoveLockers = {}
+        local ai = Mock.MakeUObject("DominionAICharacter /Game/Test.AI_StaleLocker", {
+            SetAttacksDisabled = function(_, disabled, locker)
+                if not disabled then unlockAttackLockers[#unlockAttackLockers + 1] = locker end
+            end,
+            SetMovementDisabled = function(_, disabled, locker)
+                if not disabled then unlockMoveLockers[#unlockMoveLockers + 1] = locker end
+            end,
+        })
+        local instigator = Mock.MakeUObject("DominionPlayerCharacter /Game/Test.Player_Respawning")
+
+        CustomSpells.ApplyCrowdControl(ai, instigator, { X = 0, Y = 0, Z = 0 }, { X = 0, Y = 0, Z = 0 }, { stun = 0.5, root = 0.5 }, nil, 10.0)
+        -- Simulate player death/respawn invalidating the cached locker UObject
+        instigator._valid = false
+
+        CustomSpells.TickCrowdControl(11.0)
+        T.AssertEq(#unlockAttackLockers, 1)
+        T.AssertEq(unlockAttackLockers[1], ai, "Must pass valid ai actor instead of stale locker UObject")
+        T.AssertEq(#unlockMoveLockers, 1)
+        T.AssertEq(unlockMoveLockers[1], ai, "Must pass valid ai actor instead of stale locker UObject")
     end)
 end)

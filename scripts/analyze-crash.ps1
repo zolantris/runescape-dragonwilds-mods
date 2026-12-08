@@ -138,7 +138,13 @@ function Get-MinidumpSummary {
                 $fs.Position = $nameRva
                 $nlen = $br.ReadUInt32()
                 $name = [System.Text.Encoding]::Unicode.GetString($br.ReadBytes($nlen))
-                $modules += [PSCustomObject]@{ Base = $base; End = ($base + $size); Size = $size; Name = $name; Leaf = (Split-Path -Leaf $name) }
+                $leaf = Split-Path -Leaf $name
+                $displayName = if ($name -match '(?i)\\ue4ss\\Mods\\([^\\]+)\\dlls\\([^\\]+\.dll)$') {
+                    "$($Matches[1])/$($Matches[2])"
+                } else {
+                    $leaf
+                }
+                $modules += [PSCustomObject]@{ Base = $base; End = ($base + $size); Size = $size; Name = $name; Leaf = $leaf; DisplayName = $displayName }
             }
         }
 
@@ -146,7 +152,7 @@ function Get-MinidumpSummary {
             param([uint64]$addr)
             foreach ($m in $modules) {
                 if ($addr -ge $m.Base -and $addr -lt $m.End) {
-                    return ("{0}+0x{1:X}" -f $m.Leaf, ($addr - $m.Base))
+                    return ("{0}+0x{1:X}" -f $m.DisplayName, ($addr - $m.Base))
                 }
             }
             return ("0x{0:X16}" -f $addr)
@@ -270,7 +276,7 @@ function Get-MinidumpSummary {
                             foreach ($m in $modules) {
                                 if ($ptr -ge $m.Base -and $ptr -lt $m.End) {
                                     if ($m.Leaf -match '(?i)^(RSDragonwilds|UE4SS|vcruntime|msvcp|ntdll|kernel)' -or $m.Name -match '(?i)\\ue4ss\\Mods\\') {
-                                        $frame = ("{0}+0x{1:X}" -f $m.Leaf, ($ptr - $m.Base))
+                                        $frame = ("{0}+0x{1:X}" -f $m.DisplayName, ($ptr - $m.Base))
                                         if ($seenFrames.Add($frame)) {
                                             $callFrames.Add($frame)
                                         }
@@ -286,6 +292,91 @@ function Get-MinidumpSummary {
                 $fs.Position = $memRva
                 $buf = $br.ReadBytes([int]$memSize)
                 & $scanBuffer $buf
+            }
+        }
+
+        # Optional PDB symbolication for UE4SS.dll frames when UE4SS.pdb is present next to UE4SS.dll
+        $ue4ssMod = $modules | Where-Object { $_.Leaf -ieq 'UE4SS.dll' } | Select-Object -First 1
+        if ($null -ne $ue4ssMod -and $callFrames.Count -gt 0 -and (Test-Path -LiteralPath $ue4ssMod.Name -PathType Leaf)) {
+            $ue4ssDirLocal = Split-Path -Parent $ue4ssMod.Name
+            $ue4ssPdbPath = Join-Path $ue4ssDirLocal 'UE4SS.pdb'
+            if (Test-Path -LiteralPath $ue4ssPdbPath -PathType Leaf) {
+                try {
+                    if (-not ('CrashDbgHelpResolver' -as [type])) {
+                        $dbgHelpCode = @'
+using System;
+using System.Collections.Generic;
+using System.Runtime.InteropServices;
+public class CrashDbgHelpResolver {
+    [DllImport("dbghelp.dll", SetLastError=true, CharSet=CharSet.Ansi)]
+    public static extern bool SymInitialize(IntPtr hProcess, string UserSearchPath, bool fInvadeProcess);
+    [DllImport("dbghelp.dll", SetLastError=true)]
+    public static extern uint SymSetOptions(uint SymOptions);
+    [DllImport("dbghelp.dll", SetLastError=true, CharSet=CharSet.Ansi)]
+    public static extern ulong SymLoadModuleEx(IntPtr hProcess, IntPtr hFile, string ImageName, string ModuleName, ulong BaseOfDll, uint DllSize, IntPtr Data, uint Flags);
+    [DllImport("dbghelp.dll", SetLastError=true, CharSet=CharSet.Ansi)]
+    public static extern bool SymFromAddr(IntPtr hProcess, ulong Address, out ulong Displacement, IntPtr Symbol);
+    [DllImport("dbghelp.dll", SetLastError=true)]
+    public static extern bool SymCleanup(IntPtr hProcess);
+
+    public static Dictionary<ulong, string> ResolveOffsets(string dllPath, string pdbDir, uint dllSize, ulong[] offsets) {
+        var result = new Dictionary<ulong, string>();
+        IntPtr hProc = new IntPtr(0x4147);
+        SymSetOptions(0x00000002 | 0x00000010); // SYMOPT_UNDNAME | SYMOPT_DEFERRED_LOADS
+        if (!SymInitialize(hProc, pdbDir, false)) return result;
+        ulong baseAddr = 0x10000000UL;
+        uint modSize = dllSize > 0 ? dllSize : 0x2000000U;
+        ulong loaded = SymLoadModuleEx(hProc, IntPtr.Zero, dllPath, "UE4SS", baseAddr, modSize, IntPtr.Zero, 0);
+        if (loaded == 0) { SymCleanup(hProc); return result; }
+        int maxName = 512;
+        int structSize = 88;
+        IntPtr buf = Marshal.AllocHGlobal(structSize + maxName);
+        try {
+            foreach (ulong off in offsets) {
+                if (result.ContainsKey(off)) continue;
+                for (int i = 0; i < structSize + maxName; i++) Marshal.WriteByte(buf, i, 0);
+                Marshal.WriteInt32(buf, 0, structSize);
+                Marshal.WriteInt32(buf, 80, maxName);
+                ulong disp;
+                if (SymFromAddr(hProc, baseAddr + off, out disp, buf)) {
+                    string name = Marshal.PtrToStringAnsi(IntPtr.Add(buf, 84));
+                    if (!string.IsNullOrEmpty(name)) {
+                        result[off] = string.Format("{0}+0x{1:X}", name, disp);
+                    }
+                }
+            }
+        } finally {
+            Marshal.FreeHGlobal(buf);
+            SymCleanup(hProc);
+        }
+        return result;
+    }
+}
+'@
+                        Add-Type -TypeDefinition $dbgHelpCode -ErrorAction Stop
+                    }
+
+                    $ue4ssOffsets = New-Object System.Collections.Generic.List[uint64]
+                    foreach ($f in $callFrames) {
+                        if ($f -match '^UE4SS\.dll\+0x([0-9A-Fa-f]+)$') {
+                            $ue4ssOffsets.Add([Convert]::ToUInt64($Matches[1], 16))
+                        }
+                    }
+                    if ($ue4ssOffsets.Count -gt 0) {
+                        $symMap = [CrashDbgHelpResolver]::ResolveOffsets($ue4ssMod.Name, $ue4ssDirLocal, [uint32]$ue4ssMod.Size, $ue4ssOffsets.ToArray())
+                        for ($fi = 0; $fi -lt $callFrames.Count; $fi++) {
+                            if ($callFrames[$fi] -match '^UE4SS\.dll\+0x([0-9A-Fa-f]+)$') {
+                                $offVal = [Convert]::ToUInt64($Matches[1], 16)
+                                if ($symMap.ContainsKey($offVal)) {
+                                    $callFrames[$fi] = "$($callFrames[$fi]) [$($symMap[$offVal])]"
+                                }
+                            }
+                        }
+                    }
+                }
+                catch {
+                    # Non-fatal: fall back to raw module+offset frames if dbghelp/PDB resolution fails
+                }
             }
         }
 

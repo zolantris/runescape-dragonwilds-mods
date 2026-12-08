@@ -429,8 +429,13 @@ function SpellScanner.UnlockSpellMovement(spellObj, maxMoveSpeed)
     end)
 end
 
-local function PatchSpellModules(spellObj, cfg, chainEntry, idx, lowerName)
-    local shouldUnlock = chainEntry and ShouldUnlockCategory(chainEntry.tag:lower(), chainEntry.isModded, cfg) or (cfg.UnlockModdedCombat ~= false)
+local function PatchSpellModules(spellObj, cfg, chainEntry, idx, lowerName, overrideUnlock)
+    local shouldUnlock
+    if overrideUnlock ~= nil then
+        shouldUnlock = (overrideUnlock == true)
+    else
+        shouldUnlock = chainEntry and ShouldUnlockCategory(chainEntry.tag:lower(), chainEntry.isModded, cfg) or (cfg.UnlockModdedCombat ~= false)
+    end
     local isSmash = (idx == 3 and chainEntry and (chainEntry.tag:lower():find("^air") or lowerName:find("slam") or lowerName:find("smash")))
     local effectiveUnlock = shouldUnlock and not (isSmash and cfg.KeepGroundSmashAnchored == true)
     local foundMontage = nil
@@ -944,8 +949,8 @@ function SpellScanner.ScanAndPatchSpells(cfg, modVersion, detectedPath, nameMapB
         return newChains, orderedChains, spellRegistry, discoveredLookup, "Disabled"
     end
 
-    local spells = FindAllOf("DominionSpellData")
-    if spells then
+    local okSpells, spells = pcall(FindAllOf, "DominionSpellData")
+    if okSpells and spells then
         for _, sp in ipairs(spells) do
             if sp and sp:IsValid() then
                 local full = SpellScanner.SafeGetName(sp)
@@ -1053,21 +1058,23 @@ function SpellScanner.ScanAndPatchSpells(cfg, modVersion, detectedPath, nameMapB
         end
     end
 
-    local utilSpells = FindAllOf("UtilitySpellData")
-    if utilSpells then
+    local okUtil, utilSpells = pcall(FindAllOf, "UtilitySpellData")
+    if okUtil and utilSpells then
         for _, usp in ipairs(utilSpells) do
             if usp and usp:IsValid() then
                 local uFull = SpellScanner.SafeGetName(usp)
                 local uShort = SpellScanner.ExtractShortObjectName(uFull)
-                local montageObj, montageName, costItems = nil, nil, nil
-                if cfg.UnlockUtilitySpells then
-                    montageObj, montageName, costItems = PatchSpellModules(usp, cfg, nil, 0, uFull:lower())
-                else
+                local unlockUtil = (cfg.UnlockUtilitySpells == true)
+                local montageObj, montageName, costItems = PatchSpellModules(usp, cfg, nil, 0, uFull:lower(), unlockUtil)
+                for _, propName in ipairs({ "SpellPlacementMontage", "SpellCastMontage", "CastMontage", "SpellMontage", "CastingMontage", "Montage" }) do
                     pcall(function()
-                        local pm = usp.SpellPlacementMontage
+                        local pm = usp[propName]
                         if pm and pm:IsValid() then
-                            montageObj = pm
-                            montageName = SpellScanner.ExtractShortObjectName(SpellScanner.SafeGetName(pm))
+                            SnapshotAndPatchMontageRootMotion(pm, unlockUtil)
+                            if not montageObj then
+                                montageObj = pm
+                                montageName = SpellScanner.ExtractShortObjectName(SpellScanner.SafeGetName(pm))
+                            end
                         end
                     end)
                 end

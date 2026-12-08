@@ -2583,4 +2583,118 @@ T.Test("regression: fixed-timestamp spell cues defer while CurrentSpellActor is 
     T.AssertContains(fired[3], "DA_Spell_Primary_Water_03")
 end)
 
+T.Test("regression: VFX cues apply world & relative transform/rotation before Activate and JSON accepts rotation/loc aliases", function()
+    Mock.Reset()
+    CustomSpells.ClearCache()
+    TimelineRunner.ClearValidationCache()
+    local cls = registerCoreClasses()
+
+    -- 1. JSON parser supports both rot/rotation and offset/loc/location aliases
+    local parsed = TimelineParser.BuildTimeline({
+        jsonCues = {
+            { type = "vfx", at = 0, asset = "/Game/VFX/NS_Test.NS_Test", rotation = { 15, 180, -30 }, loc = { 100, 20, 50 }, scale = 2.0 },
+            { type = "vfx", at = 0, asset = "/Game/VFX/NS_Test.NS_Test", attach = "player", rot = { 10, 90, 5 }, offset = { 10, 20, 30 }, scale = { 1.5, 2.0, 2.5 } },
+        },
+    })
+    T.AssertEq(#parsed.cues, 2, "parsed 2 vfx cues")
+    T.AssertNear(parsed.cues[1].params.rot.Pitch, 15.0, 0.01, "rotation alias Pitch")
+    T.AssertNear(parsed.cues[1].params.rot.Yaw, 180.0, 0.01, "rotation alias Yaw")
+    T.AssertNear(parsed.cues[1].params.rot.Roll, -30.0, 0.01, "rotation alias Roll")
+    T.AssertNear(parsed.cues[1].params.offset.X, 100.0, 0.01, "loc alias X")
+    T.AssertNear(parsed.cues[1].params.offset.Y, 20.0, 0.01, "loc alias Y")
+    T.AssertNear(parsed.cues[1].params.offset.Z, 50.0, 0.01, "loc alias Z")
+
+    -- 2. Verify world-space SpawnSystemAtLocation & attached SpawnSystemAttached apply transform before Activate(true)
+    local vfxObj = Mock.MakeUObject("NiagaraSystem /Game/VFX/NS_Test.NS_Test", {
+        IsA = isAName("NiagaraSystem"),
+    })
+    Mock.RegisterPath("/Game/VFX/NS_Test.NS_Test", vfxObj)
+
+    local worldOrder = {}
+    local worldApplied = {}
+    local attachedOrder = {}
+    local attachedApplied = {}
+
+    local nsLib = Mock.MakeUObject("Default__NiagaraFunctionLibrary", {
+        SpawnSystemAtLocation = function(_, _ctx, _sys, loc, rot, scale, _autoDest, autoAct)
+            worldApplied.autoActivate = autoAct
+            worldApplied.spawnLoc = loc
+            worldApplied.spawnRot = rot
+            return Mock.MakeUObject("NC_World", {
+                K2_SetWorldLocationAndRotation = function(_, l, r)
+                    table.insert(worldOrder, "transform")
+                    worldApplied.setLoc = l
+                    worldApplied.setRot = r
+                end,
+                SetWorldScale3D = function(_, s)
+                    table.insert(worldOrder, "scale")
+                    worldApplied.setScale = s
+                end,
+                Activate = function(_, reset)
+                    table.insert(worldOrder, "activate")
+                    worldApplied.activated = reset
+                end,
+            })
+        end,
+        SpawnSystemAttached = function(_, _sys, _comp, _sock, loc, rot, _locType, _autoDest, autoAct)
+            attachedApplied.autoActivate = autoAct
+            attachedApplied.spawnLoc = loc
+            attachedApplied.spawnRot = rot
+            return Mock.MakeUObject("NC_Attached", {
+                K2_SetRelativeLocationAndRotation = function(_, l, r)
+                    table.insert(attachedOrder, "transform")
+                    attachedApplied.setLoc = l
+                    attachedApplied.setRot = r
+                end,
+                SetRelativeScale3D = function(_, s)
+                    table.insert(attachedOrder, "scale")
+                    attachedApplied.setScale = s
+                end,
+                Activate = function(_, reset)
+                    table.insert(attachedOrder, "activate")
+                    attachedApplied.activated = reset
+                end,
+            })
+        end,
+    })
+    Mock.RegisterPath("/Script/Niagara.Default__NiagaraFunctionLibrary", nsLib)
+
+    local pawnMesh = Mock.MakeUObject("SkeletalMeshComponent_Player")
+    local pawn = Mock.MakeUObject("DominionPlayerCharacter_VfxTf", {
+        Mesh = pawnMesh,
+        K2_GetActorLocation = function() return { X = 1000, Y = 2000, Z = 100 } end,
+        K2_GetActorRotation = function() return { Pitch = 0, Yaw = 90, Roll = 0 } end,
+    })
+    local entry = { shortName = "VfxTransformTest", customOverrideSpeed = 1.0, timeline = parsed, customDef = {} }
+    TimelineRunner.StartSpellTimeline({}, {}, pawn, nil, entry, 1.0, CustomSpells, safeName, function() end)
+
+    -- World-space VFX assertions: yaw=90 + 180 = 270, pitch=15, roll=-30; offset (100,20,50) rotated by yaw=90 -> (-20, 100, 50)
+    T.AssertFalse(worldApplied.autoActivate, "SpawnSystemAtLocation spawns with bAutoActivate=false")
+    T.AssertNotNil(worldApplied.setRot, "K2_SetWorldLocationAndRotation called on world VFX")
+    T.AssertNear(worldApplied.setRot.Pitch, 15.0, 0.01, "world VFX Pitch applied")
+    T.AssertNear(worldApplied.setRot.Yaw, 270.0, 0.01, "world VFX Yaw = pawnYaw + cueRot.Yaw")
+    T.AssertNear(worldApplied.setRot.Roll, -30.0, 0.01, "world VFX Roll applied")
+    T.AssertNear(worldApplied.setLoc.X, 980.0, 0.01, "world VFX X transformed by pawn yaw")
+    T.AssertNear(worldApplied.setLoc.Y, 2100.0, 0.01, "world VFX Y transformed by pawn yaw")
+    T.AssertNear(worldApplied.setLoc.Z, 150.0, 0.01, "world VFX Z offset applied")
+    T.AssertTrue(worldApplied.activated, "world VFX Activate(true) called after transform/scale")
+    T.AssertEq(worldOrder[1], "transform", "world VFX transform applied before scale/activate")
+    T.AssertEq(worldOrder[2], "scale", "world VFX scale applied before activate")
+    T.AssertEq(worldOrder[3], "activate", "world VFX activated last")
+
+    -- Attached VFX assertions
+    T.AssertFalse(attachedApplied.autoActivate, "SpawnSystemAttached spawns with bAutoActivate=false")
+    T.AssertNotNil(attachedApplied.setRot, "K2_SetRelativeLocationAndRotation called on attached VFX")
+    T.AssertNear(attachedApplied.setRot.Pitch, 10.0, 0.01, "attached VFX relative Pitch applied")
+    T.AssertNear(attachedApplied.setRot.Yaw, 90.0, 0.01, "attached VFX relative Yaw applied")
+    T.AssertNear(attachedApplied.setRot.Roll, 5.0, 0.01, "attached VFX relative Roll applied")
+    T.AssertNear(attachedApplied.setLoc.X, 10.0, 0.01, "attached VFX relative X applied")
+    T.AssertNear(attachedApplied.setLoc.Y, 20.0, 0.01, "attached VFX relative Y applied")
+    T.AssertNear(attachedApplied.setLoc.Z, 30.0, 0.01, "attached VFX relative Z applied")
+    T.AssertTrue(attachedApplied.activated, "attached VFX Activate(true) called after transform/scale")
+    T.AssertEq(attachedOrder[1], "transform", "attached VFX transform applied before scale/activate")
+    T.AssertEq(attachedOrder[2], "scale", "attached VFX scale applied before activate")
+    T.AssertEq(attachedOrder[3], "activate", "attached VFX activated last")
+end)
+
 end)

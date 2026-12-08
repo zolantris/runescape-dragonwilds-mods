@@ -49,12 +49,13 @@ function ConfigManager.BuildUserPaths(userDir)
     local sep = package.config:sub(1, 1)
     local norm = (userDir:gsub("[\\/]+$", "")) .. sep
     return {
-        USER_DIR             = norm,
-        USER_SPELLS_PATH     = norm .. "user_spells.json",
-        USER_COMBOS_PATH     = norm .. "user_combos.json",
-        USER_QUICK_CAST_PATH = norm .. "user_quick_cast.json",
+        USER_DIR                 = norm,
+        USER_SPELLS_PATH         = norm .. "user_spells.json",
+        USER_COMBOS_PATH         = norm .. "user_combos.json",
+        USER_QUICK_CAST_PATH     = norm .. "user_quick_cast.json",
+        USER_UTILITY_SPELLS_PATH = norm .. "user_utility_spells.json",
         USER_UTILITY_SPEEDS_PATH = norm .. "user_utility_speeds.json",
-        USER_CONFIG_PATH     = norm .. "user_config.txt",
+        USER_CONFIG_PATH         = norm .. "user_config.txt",
     }
 end
 
@@ -197,7 +198,7 @@ local ORDERED_CONFIG_KEYS = {
     "TriggerComboOnModifierHold", "EnableAutoAttackHold", "AutoAttackAllCombos", "AutoAttackIntervalMs",
     "DefaultComboCutoff", "BonusSpeedVariancePct",
     "UnlockAir", "UnlockFire", "UnlockWater", "UnlockEarth",
-    "UnlockModdedCombat", "UnlockUtilitySpells", "UtilitySpellSpeedMultiplier", "KeepGroundSmashAnchored", "EnableFinisherSpeedClamp", "FixAir4thVerticalAim", "MaxFinisherSpeedClamp", "InjectSpecialBarOnSpecials", "SpecialBarInjectAmount", "RequireSpecialEnergyForSpecials", "MinSpecialEnergyCost", "AllowFastSpecialCast", "MaxSpecialCastRate", "PostSpecialPauseSec", "AnimRepeatPadSec",
+    "UnlockModdedCombat", "UnlockUtilitySpells", "PreventUtilitySpellSlowdown", "KeepGroundSmashAnchored", "EnableFinisherSpeedClamp", "FixAir4thVerticalAim", "MaxFinisherSpeedClamp", "InjectSpecialBarOnSpecials", "SpecialBarInjectAmount", "RequireSpecialEnergyForSpecials", "MinSpecialEnergyCost", "AllowFastSpecialCast", "MaxSpecialCastRate", "PostSpecialPauseSec", "AnimRepeatPadSec",
     "AutoTargetMaxDistance", "AutoTargetConeDeg", "RequireLockOnForChainSpells",
     "EnableStaffDamageScaling", "StaffBaselineTier", "StaffTierStep", "StaffMasterworkBonus", "NoStaffDamageMultiplier", "WandDamageMultiplier",
     "EnforceSpellLevelRequirements", "DefaultCustomSpellRequiredMagicLevel", "NotifyOnLockedSpellCast", "LockedSpellNotifyStyle", "LockedSpellNotifyCooldownSec",
@@ -255,7 +256,7 @@ function ConfigManager.CreateDefaultConfig()
         UnlockEarth = true,
         UnlockModdedCombat = true,
         UnlockUtilitySpells = true,
-    UtilitySpellSpeedMultiplier = 1.0,
+        PreventUtilitySpellSlowdown = true,
         KeepGroundSmashAnchored = false,
         EnableFinisherSpeedClamp = true,
         FixAir4thVerticalAim = true,
@@ -297,6 +298,8 @@ function ConfigManager.CreateDefaultConfig()
         AirSurgeMaxCharges = 0,
         EnableHoldAirSurge = true,
         AirSurgeHoldSpell = "AirSurgeHold",
+        AirSurgeHoldThresholdMs = 150,
+        AirSurgeSkipFirstAirPress = true,
         AirSurgeKey = "AUTO",
         AirSurgeCooldown = 0.35,
         MaxMoveSpeed = 600.0,
@@ -1079,6 +1082,10 @@ local function ParseUserQuickCastJson(rawJson, defaultRequireMod)
                         end
                     end
                     local keysRaw = table.concat(rawKeys, ", ")
+                    local holdTarget = ConfigManager.Trim(tostring(item.holdTarget or ""))
+                    if holdTarget == "" then holdTarget = nil end
+                    local holdThresholdMs = tonumber(item.holdThresholdMs)
+                    if holdThresholdMs then holdThresholdMs = math.max(50, math.min(1000, math.floor(holdThresholdMs))) end
                     table.insert(bindings, {
                         id = itemId,
                         defaultIndex = idx,
@@ -1087,6 +1094,8 @@ local function ParseUserQuickCastJson(rawJson, defaultRequireMod)
                         keysRaw = keysRaw,
                         rawKeys = rawKeys,
                         target = target,
+                        holdTarget = holdTarget,
+                        holdThresholdMs = holdThresholdMs,
                         upgrades = upgrades,
                         isCombo = (target:find("@", 1, true) ~= nil) or (target:find("->", 1, true) ~= nil),
                         raw = mod .. (ctrlMod and ("/" .. ctrlMod) or "") .. " + " .. keysRaw .. " = " .. target,
@@ -1262,8 +1271,8 @@ function ConfigManager.LoadUtilitySpeedsFile(paths, state, logFn, forceReload)
     state.UtilitySpellSpeeds = map
     state.UtilityEffectSpeeds = effectMap
     if logFn then
-        logFn(string.format("Loaded user_utility_speeds.json (global=%.2fx, %d anim override(s), %d effect override(s))",
-            tonumber(state.UtilityGlobalSpeed) or 1.0, count, effectCount))
+        logFn(string.format("Loaded %s (global=%.2fx, %d anim override(s), %d effect override(s))",
+            sourceLabel, tonumber(state.UtilityGlobalSpeed) or 1.0, count, effectCount))
     end
 end
 
@@ -1488,7 +1497,7 @@ local function ApplyKvTextToConfig(content, config)
                 elseif k == "UnlockEarth" then config.UnlockEarth = ConfigManager.ParseBool(v, true)
                 elseif k == "UnlockModdedCombat" then config.UnlockModdedCombat = ConfigManager.ParseBool(v, true)
                 elseif k == "UnlockUtilitySpells" then config.UnlockUtilitySpells = ConfigManager.ParseBool(v, true)
-        elseif k == "UtilitySpellSpeedMultiplier" then config.UtilitySpellSpeedMultiplier = math.max(0.1, math.min(10.0, tonumber(v) or 1.0))
+                elseif k == "PreventUtilitySpellSlowdown" then config.PreventUtilitySpellSlowdown = ConfigManager.ParseBool(v, true)
                 elseif k == "KeepGroundSmashAnchored" then config.KeepGroundSmashAnchored = ConfigManager.ParseBool(v, false)
                 elseif k == "EnableFinisherSpeedClamp" then config.EnableFinisherSpeedClamp = ConfigManager.ParseBool(v, true)
                 elseif k == "FixAir4thVerticalAim" then config.FixAir4thVerticalAim = ConfigManager.ParseBool(v, true)
@@ -1530,6 +1539,8 @@ local function ApplyKvTextToConfig(content, config)
                 elseif k == "AirSurgeMaxCharges" then config.AirSurgeMaxCharges = math.max(0, math.min(50, math.floor(tonumber(v) or 0)))
                 elseif k == "EnableHoldAirSurge" then config.EnableHoldAirSurge = ConfigManager.ParseBool(v, true)
                 elseif k == "AirSurgeHoldSpell" then config.AirSurgeHoldSpell = v
+                elseif k == "AirSurgeHoldThresholdMs" then config.AirSurgeHoldThresholdMs = math.max(50, math.min(1000, math.floor(tonumber(v) or 150)))
+                elseif k == "AirSurgeSkipFirstAirPress" then config.AirSurgeSkipFirstAirPress = ConfigManager.ParseBool(v, true)
                 elseif k == "AirSurgeKey" then config.AirSurgeKey = (v ~= "" and v or "AUTO")
                 elseif k == "AirSurgeCooldown" then config.AirSurgeCooldown = math.max(0.05, math.min(10.0, tonumber(v) or 0.35))
                 elseif k == "MaxMoveSpeed" then config.MaxMoveSpeed = tonumber(v) or 600.0
@@ -1540,6 +1551,34 @@ local function ApplyKvTextToConfig(content, config)
         end
     end
     return legacyWeightedRules
+end
+
+local function ParseKvMap(content)
+    local map = {}
+    if type(content) ~= "string" then return map end
+    for line in (content .. "\n"):gmatch("([^\r\n]*)\r?\n") do
+        local stripped = line:gsub("^%s+", ""):gsub("%s+$", "")
+        if stripped ~= "" and not stripped:match("^#") and not stripped:match("^;") then
+            local k, v = stripped:match("^([^=]+)=(.*)$")
+            if k then
+                map[k:gsub("^%s+", ""):gsub("%s+$", "")] = v:gsub("^%s+", ""):gsub("%s+$", "")
+            end
+        end
+    end
+    return map
+end
+
+local function BuildChangedKvText(prevText, nextText)
+    local prevMap = ParseKvMap(prevText)
+    local nextMap = ParseKvMap(nextText)
+    local lines = {}
+    for k, v in pairs(nextMap) do
+        if prevMap[k] ~= v then
+            table.insert(lines, k .. "=" .. v)
+        end
+    end
+    if #lines == 0 then return nil end
+    return table.concat(lines, "\n")
 end
 
 function ConfigManager.LoadConfigFile(paths, config, state, logFn, forceRebuildMacros)
@@ -1572,7 +1611,7 @@ function ConfigManager.LoadConfigFile(paths, config, state, logFn, forceRebuildM
         state._LastModConfigText = modText
         state._LastUserConfigText = userText
     elseif userText ~= nil and userText ~= state._LastUserConfigText then
-        -- Persistent user_config.txt was updated (e.g. by Arcane Wilds Studio)
+        -- Persistent user_config.txt was updated (e.g. by Arcane Wilds Studio) -> authoritative!
         legacyWeightedRules = ApplyKvTextToConfig(userText, config)
         if paths.CONFIG_PATH then
             WriteConfigToPath(paths.CONFIG_PATH, config)
@@ -1580,12 +1619,22 @@ function ConfigManager.LoadConfigFile(paths, config, state, logFn, forceRebuildM
         end
         state._LastUserConfigText = userText
         state._LastModConfigText = modText
+        if logFn then logFn("Hot-reloaded user_config.txt (Arcane Wilds Studio)") end
     elseif modText ~= nil and modText ~= state._LastModConfigText then
-        -- Mod folder config.txt was updated (e.g. by Mod Menu) -> apply and persist to user_config.txt
-        legacyWeightedRules = ApplyKvTextToConfig(modText, config)
-        if paths.USER_CONFIG_PATH then
-            WriteConfigToPath(paths.USER_CONFIG_PATH, config)
-            userText = ReadFileRaw(paths.USER_CONFIG_PATH)
+        -- Mod folder config.txt was updated (e.g. by in-game Mod Menu):
+        -- Apply ONLY the keys that actually changed vs _LastModConfigText so a stale
+        -- Mod Menu cache can never clobber untouched settings saved in user_config.txt.
+        local diffText = state._LastModConfigText and BuildChangedKvText(state._LastModConfigText, modText) or modText
+        if diffText then
+            legacyWeightedRules = ApplyKvTextToConfig(diffText, config)
+            if paths.USER_CONFIG_PATH then
+                WriteConfigToPath(paths.USER_CONFIG_PATH, config)
+                userText = ReadFileRaw(paths.USER_CONFIG_PATH)
+            end
+            if paths.CONFIG_PATH then
+                WriteConfigToPath(paths.CONFIG_PATH, config)
+                modText = ReadFileRaw(paths.CONFIG_PATH)
+            end
         end
         state._LastModConfigText = modText
         state._LastUserConfigText = userText

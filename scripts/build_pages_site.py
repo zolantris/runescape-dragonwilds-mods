@@ -59,7 +59,7 @@ def parse_quick_cast(path: Path) -> list[dict]:
         return bindings
     if path.suffix.lower() == ".json":
         try:
-            doc = json.loads(strip_jsonc(path.read_text(encoding="utf-8")))
+            doc = json.loads(strip_jsonc_comments(path.read_text(encoding="utf-8")))
             raw_bindings = doc.get("bindings", []) if isinstance(doc, dict) else []
             for item in raw_bindings:
                 if not isinstance(item, dict):
@@ -73,6 +73,8 @@ def parse_quick_cast(path: Path) -> list[dict]:
                 target = str(item.get("target", "")).strip()
                 enabled = bool(item.get("enabled", True))
                 ctrl_mod = str(item.get("controllerModifier", "")).strip().upper()
+                entry_id = str(item.get("id", "")).strip()
+                upgrades = item.get("upgrades")
                 if keys and target:
                     entry = {
                         "enabled": enabled,
@@ -80,11 +82,15 @@ def parse_quick_cast(path: Path) -> list[dict]:
                         "keys": keys,
                         "target": target,
                     }
+                    if entry_id:
+                        entry["id"] = entry_id
                     if ctrl_mod:
                         entry["controllerModifier"] = ctrl_mod
+                    if isinstance(upgrades, list) and upgrades:
+                        entry["upgrades"] = upgrades
                     bindings.append(entry)
-        except Exception:
-            pass
+        except Exception as exc:
+            raise RuntimeError(f"Failed to parse quick-cast defaults from {path}: {exc}") from exc
         return bindings
     for line in path.read_text(encoding="utf-8").splitlines():
         clean = line.strip()
@@ -345,6 +351,8 @@ def build_llms_txt(mod_version: str, schema_names: list[str]) -> str:
         "- [defaults_combos.json](./data/defaults_combos.json): Built-in combo rules.",
         "- [combo_rules_examples.json](./data/combo_rules_examples.json): Extended combo rule examples.",
         "- [defaults_quickcast.json](./data/defaults_quickcast.json): Default quick-cast hotkey bindings.",
+        "- [defaults_utility_spells.json](./data/defaults_utility_spells.json): Default utility spell cast & effect speed multipliers.",
+        "- [modmenu.json](./data/modmenu.json): Mod settings schema and default values for `config.txt`.",
         "- [fallback_catalog.json](./data/fallback_catalog.json): Baseline spell names, categories, VFX, SFX, and animation montages.",
         "- [version.json](./data/version.json): Mod version and build timestamp.",
         "",
@@ -393,6 +401,8 @@ def stage_site(out_dir: Path, mod_dir: Path = MOD_DIR) -> None:
         ("custom_spells.json", "defaults_spells.json"),
         ("combo_rules.json", "defaults_combos.json"),
         ("combo_rules_examples.json", "combo_rules_examples.json"),
+        ("utility_spells.json", "defaults_utility_spells.json"),
+        ("modmenu.json", "modmenu.json"),
     ):
         src_path = mod_dir / src_name
         if src_path.is_file():

@@ -296,6 +296,8 @@
       "speed": 1.0,
       "timelineDuration": "auto",
       "overlapPolicy": "replace",
+      "continuous": true,
+      "holdInterval": 0.35,
       "cues": [
         {
           "type": "anim",
@@ -325,6 +327,8 @@
       "speed": 1.0,
       "timelineDuration": "auto",
       "overlapPolicy": "replace",
+      "continuous": true,
+      "holdInterval": 0.35,
       "cues": [
         {
           "type": "surge",
@@ -364,6 +368,8 @@
       "speed": 1.0,
       "timelineDuration": "auto",
       "overlapPolicy": "replace",
+      "continuous": true,
+      "holdInterval": 0.35,
       "cues": [
         {
           "type": "surge",

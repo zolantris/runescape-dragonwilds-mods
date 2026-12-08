@@ -181,13 +181,13 @@
         },
         "speed": {
           "type": "number",
-          "minimum": 100,
+          "minimum": 0,
           "maximum": 6000,
-          "description": "Horizontal launch velocity (cm/s) for type 'surge' cues (overridden if 'distance' is set)."
+          "description": "Horizontal launch velocity (cm/s) for type 'surge' cues (0 = hover in place; overridden if 'distance' is set)."
         },
         "distance": {
           "type": "number",
-          "minimum": 50,
+          "minimum": 0,
           "maximum": 3000,
           "description": "Target horizontal travel distance (cm) for type 'surge' cues; computes speed = distance / duration."
         },
@@ -205,18 +205,60 @@
         },
         "direction": {
           "type": "string",
-          "enum": ["input", "directional", "forward", "back", "backward", "left", "right"],
-          "description": "Surge direction: 'input'/'directional' follows movement input (defaulting to forward), or a fixed cardinal direction."
+          "enum": ["input", "directional", "camera", "aim", "forward", "back", "backward", "left", "right", "none", "hover", "xyz"],
+          "description": "Surge direction: 'input'/'directional' follows movement input, 'camera'/'aim' follows 3D camera pitch+yaw (clamped by minPitch/maxPitch), fixed cardinal, 'none'/'hover' for zero horizontal movement, or 'xyz' with 'velocity'."
+        },
+        "minPitch": {
+          "type": "number",
+          "minimum": -89,
+          "maximum": 89,
+          "default": -45,
+          "description": "Minimum downward camera pitch angle in degrees for 'camera' surge (e.g. -45 prevents steep cliff dives, 0 blocks downward diving)."
+        },
+        "maxPitch": {
+          "type": "number",
+          "minimum": -89,
+          "maximum": 89,
+          "default": 45,
+          "description": "Maximum upward camera pitch angle in degrees for 'camera' surge (e.g. 45 or 60)."
+        },
+        "velocity": {
+          "$ref": "#/definitions/Vec3",
+          "description": "Player-relative velocity vector (x=Forward/Back, y=Right/Left, z=Up/Down in cm/s) for 'surge' cues when direction is 'xyz'."
+        },
+        "mode": {
+          "type": "string",
+          "enum": ["continuous", "burst", "instant"],
+          "description": "Movement mode for 'surge' cues: 'continuous' sustains velocity across duration/hold; 'burst'/'instant' applies a one-shot impulse."
+        },
+        "preserveMomentum": {
+          "type": "boolean",
+          "default": false,
+          "description": "If true, a 'surge' cue keeps pre-existing horizontal speed when higher than the cue's target speed (default false so hover/slow surges stop forward drift)."
+        },
+        "useWindstepGlide": {
+          "type": "boolean",
+          "default": false,
+          "description": "If true, transitions the player's airborne idle/hover skeleton rigging to the Windstep glide animation while MOVE_Flying is active."
+        },
+        "glideAnim": {
+          "type": "string",
+          "description": "Optional animation montage/sequence asset name or path used for airborne hover/glide skeleton rigging (defaults to AM_PlayerM_AirDash when useWindstepGlide is true)."
         },
         "airOnly": {
           "type": "boolean",
           "description": "If true, a 'surge' cue only triggers while the player is airborne."
         },
+        "instant": {
+          "type": "boolean",
+          "default": false,
+          "description": "If true, this cue executes only once on the initial hold cast and is skipped on subsequent hold repeat intervals (non-instant cues loop on repeat)."
+        },
         "loopInterval": {
           "type": "number",
           "minimum": 0,
           "maximum": 5,
-          "description": "Optional repeat interval (seconds) for re-triggering VFX/SFX/anim while holding Air Surge (0 = cast once and hold)."
+          "description": "Optional repeat interval (seconds) for re-triggering VFX/SFX/anim and repeat costs while holding (0 = cast once and hold)."
         },
         "staminaCost": {
           "type": "number",
@@ -279,7 +321,35 @@
         "section": { "type": "string", "description": "Optional AnimMontage section name to jump to." },
         "blendIn": { "type": "number", "minimum": 0 },
         "blendOut": { "type": "number", "minimum": 0 },
-        "loop": { "type": "integer", "minimum": 1 },
+        "loop": {
+          "description": "Animation loop count (>= 1), 0/-1 or true for infinite loop until stopped/released, or false for no loop.",
+          "oneOf": [
+            { "type": "integer", "minimum": -1 },
+            { "type": "boolean" }
+          ]
+        },
+        "loopUntilRelease": {
+          "type": "boolean",
+          "default": false,
+          "description": "For anim cues: loops the animation continuously when the first playback finishes until the hold button is released."
+        },
+        "stopOnRelease": {
+          "type": "boolean",
+          "default": false,
+          "description": "For anim cues: stops this animation via Montage_Stop when the hold button is released."
+        },
+        "maxLoops": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 300,
+          "default": 60,
+          "description": "Safety guard: maximum animation loop iterations before auto-stopping (prevents runaway infinite loops)."
+        },
+        "disableRootMotion": {
+          "type": "boolean",
+          "default": false,
+          "description": "For anim cues: temporarily sets the player's AnimInstance.RootMotionMode to NoRootMotionExtraction (0) so the montage does not force forward/root movement, restoring the original mode on stop."
+        },
         "stopAll": { "type": "boolean" },
         "syncTo": { "type": "string", "description": "Sync animation playback to an earlier anim cue's id." },
         "attach": { "type": "string", "description": "Attachment target for Actor/VFX ('world', 'player', 'weapon_right', etc.)." },
@@ -609,6 +679,28 @@
         },
         "autoTargetRange": { "type": "number", "minimum": 100 },
         "autoTargetCone": { "type": "number", "minimum": 5, "maximum": 360 },
+        "continuous": {
+          "type": "boolean",
+          "default": false,
+          "description": "When true, this spell can be held continuously (e.g. on Quick-Cast or Dodge hold) and repeats every holdInterval seconds until released."
+        },
+        "costScalingSkill": {
+          "type": "string",
+          "enum": ["", "none", "Agility", "Magic", "Attack", "Strength", "Defence", "Ranged", "Runecrafting"],
+          "description": "Optional skill that scales down stamina costs as the player levels (e.g. Agility, Magic, Attack)."
+        },
+        "costMaxRefundPct": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 95,
+          "description": "Maximum stamina cost refund percentage at level 99 (e.g. 50 = up to 50% cost reduction, rounded up)."
+        },
+        "holdInterval": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 10,
+          "description": "Repeat interval (seconds) when this spell is held: recasts non-instant cues and charges repeat rune/stamina costs every interval."
+        },
         "cues": {
           "type": "array",
           "description": "Ordered list of timeline cues (Anim, VFX, SFX, Spell, Hit, Actor, Decal, Shake, ChainStrike).",
