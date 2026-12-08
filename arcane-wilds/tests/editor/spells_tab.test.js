@@ -506,6 +506,18 @@ describe("SpellsTab GUI form & all cue types", () => {
     setSelect(costSkillSel, "");
     expect(def.costScalingSkill).toBeUndefined();
 
+    // Rune Cost Scaling Skill
+    const runeCostSkillSel = findFieldControl(editorEl, "Rune Cost Scaling Skill", "select");
+    setSelect(runeCostSkillSel, "Magic");
+    expect(def.runeCostScalingSkill).toBe("Magic");
+    expect(def.runeCostMaxRefundPct).toBe(50);
+    setInput(findFieldControl(editorEl, "Max Rune Refund % (at Lv 99)"), "100");
+    expect(def.runeCostMaxRefundPct).toBe(100);
+    setInput(findFieldControl(editorEl, "Max Rune Refund % (at Lv 99)"), "0");
+    expect(def.runeCostMaxRefundPct).toBeUndefined();
+    setSelect(runeCostSkillSel, "");
+    expect(def.runeCostScalingSkill).toBeUndefined();
+
     // Rune costs: add second rune, edit type & count, remove both
     const addRuneBtn = [...editorEl.querySelectorAll("button")].find((b) => b.textContent === "+ Add Rune");
     addRuneBtn.click();
@@ -857,12 +869,15 @@ describe("SpellsTab GUI form & all cue types", () => {
     setInput(findFieldControl(cards[2], "Max Loop Guard (default 60)"), "60");
     expect(def.cues[2].maxLoops).toBeUndefined();
 
-    // SFX (index 3): loop, loopInterval, loopUntilRelease, stopOnRelease, maxLoops
-    setInput(findFieldControl(cards[3], "Loop Count (0 = until release)"), "0");
-    setInput(findFieldControl(cards[3], "Loop Interval (sec, optional)"), "0.3");
-    setCheckbox(findFieldControl(cards[3], "Loop Until Hold Release"), true);
+    // SFX (index 3): max playback time & stopOnRelease (redundant loop fields removed)
+    setInput(findFieldControl(cards[3], "Max Playback Time (sec, optional)"), "1.5");
+    expect(def.cues[3].duration).toBe(1.5);
+    setInput(findFieldControl(cards[3], "Max Playback Time (sec, optional)"), "");
+    expect(def.cues[3].duration).toBeUndefined();
     setCheckbox(findFieldControl(cards[3], "Stop On Hold Release"), true);
-    setInput(findFieldControl(cards[3], "Max Loop Guard (default 60)"), "20");
+    expect(def.cues[3].stopOnRelease).toBe(true);
+    setCheckbox(findFieldControl(cards[3], "Stop On Hold Release"), false);
+    expect(def.cues[3].stopOnRelease).toBeUndefined();
 
     // Spell (index 4): staffRate & wandRate set & clear
     setInput(findFieldControl(cards[4], "Staff Rate Mult (optional)"), "1.2");
@@ -952,14 +967,11 @@ describe("SpellsTab GUI form & all cue types", () => {
     expect(def.cues[0].loopUntilRelease).toBeUndefined();
     expect(def.cues[0].stopOnRelease).toBeUndefined();
 
-    // Cue 1 (sfx): uncheck loopUntilRelease/stopOnRelease, clear loop/loopInterval/maxLoops
-    setInput(findFieldControl(cards[1], "Loop Count (0 = until release)"), "1");
-    setInput(findFieldControl(cards[1], "Loop Interval (sec, optional)"), "");
-    setCheckbox(findFieldControl(cards[1], "Loop Until Hold Release"), false);
+    // Cue 1 (sfx): uncheck stopOnRelease & clear Max Playback Time
     setCheckbox(findFieldControl(cards[1], "Stop On Hold Release"), false);
-    setInput(findFieldControl(cards[1], "Max Loop Guard (default 60)"), "60");
-    expect(def.cues[1].loop).toBeUndefined();
-    expect(def.cues[1].maxLoops).toBeUndefined();
+    expect(def.cues[1].stopOnRelease).toBeUndefined();
+    setInput(findFieldControl(cards[1], "Max Playback Time (sec, optional)"), "0");
+    expect(def.cues[1].duration).toBeUndefined();
 
     // Cue 2 (surge): reset minPitch/maxPitch/distance to defaults (deletes)
     setInput(findFieldControl(cards[2], "Min Pitch (deg, down limit)"), "-45");
@@ -1215,5 +1227,82 @@ describe("SpellsTab GUI form & all cue types", () => {
       setInput(dmgMaxInput, "60");
       expect(multiDef.cues[6].damage).toEqual([30, 60]);
     }
+  });
+
+  it("duplicates a cue right below it with a deep clone and unique ID suffixes", () => {
+    const { tab, editorEl, uState, onDirty } = createHarness({
+      userSpellsState: {
+        disabledDefaults: [],
+        enabledDefaults: [],
+        spells: {
+          VfxTest: {
+            displayName: "VFX Test",
+            cues: [
+              {
+                type: "vfx",
+                at: "@0.10",
+                asset: "NS_Lightning",
+                scale: [1, 2, 3],
+                offset: [10, 0, 50],
+              },
+              {
+                id: "burst",
+                type: "vfx",
+                at: "@0.20",
+                asset: "NS_FireBurst",
+              },
+            ],
+          },
+        },
+      },
+    });
+    tab.render();
+    const cues = uState.spells.VfxTest.cues;
+
+    // Duplicate cue 0 (no id) -> inserted at index 1 as an independent deep copy
+    let cards = editorEl.querySelectorAll(".cue-card");
+    const dupBtn0 = [...cards[0].querySelectorAll("button")].find((b) => b.textContent === "Duplicate");
+    expect(dupBtn0).toBeTruthy();
+    dupBtn0.click();
+
+    expect(cues).toHaveLength(3);
+    expect(cues[1]).toEqual(cues[0]);
+    expect(cues[1]).not.toBe(cues[0]);
+    expect(cues[1].scale).not.toBe(cues[0].scale);
+    expect(cues[1].id).toBeUndefined();
+    expect(onDirty).toHaveBeenCalledTimes(1);
+
+    // Duplicate cue 2 (id: "burst") twice -> generates "burst_copy" and "burst_copy_2"
+    cards = editorEl.querySelectorAll(".cue-card");
+    const dupBtnBurst1 = [...cards[2].querySelectorAll("button")].find((b) => b.textContent === "Duplicate");
+    dupBtnBurst1.click();
+    expect(cues).toHaveLength(4);
+    expect(cues[3].id).toBe("burst_copy");
+    expect(cues[3].asset).toBe("NS_FireBurst");
+
+    cards = editorEl.querySelectorAll(".cue-card");
+    const dupBtnBurst2 = [...cards[2].querySelectorAll("button")].find((b) => b.textContent === "Duplicate");
+    dupBtnBurst2.click();
+    expect(cues).toHaveLength(5);
+    expect(cues[3].id).toBe("burst_copy_2");
+    expect(cues[4].id).toBe("burst_copy");
+    expect(onDirty).toHaveBeenCalledTimes(3);
+  });
+
+  it("hides cue Duplicate button on read-only default spells", () => {
+    const { tab, editorEl } = createHarness({
+      defaultSpells: {
+        BuiltIn: {
+          displayName: "Built-in",
+          cues: [{ type: "vfx", at: "@0.00", asset: "NS_Default" }],
+        },
+      },
+      userSpellsState: { disabledDefaults: [], enabledDefaults: [], spells: {} },
+    });
+    tab.render();
+    const cards = editorEl.querySelectorAll(".cue-card");
+    expect(cards).toHaveLength(1);
+    const dupBtn = [...cards[0].querySelectorAll("button")].find((b) => b.textContent === "Duplicate");
+    expect(dupBtn).toBeUndefined();
   });
 });

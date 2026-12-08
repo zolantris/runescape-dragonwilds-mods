@@ -949,7 +949,10 @@ function SpellScanner.ScanAndPatchSpells(cfg, modVersion, detectedPath, nameMapB
         return newChains, orderedChains, spellRegistry, discoveredLookup, "Disabled"
     end
 
-    local okSpells, spells = pcall(FindAllOf, "DominionSpellData")
+    local okSpells, spells = pcall(FindAllOf, "ModularAbilityData")
+    if not okSpells or not spells or #spells == 0 then
+        okSpells, spells = pcall(FindAllOf, "DominionSpellData")
+    end
     if okSpells and spells then
         for _, sp in ipairs(spells) do
             if sp and sp:IsValid() then

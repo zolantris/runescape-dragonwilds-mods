@@ -1894,7 +1894,8 @@ T.Suite("combat_engine coverage", function()
             local hookCb = nil
             local origRegisterHook = _G.RegisterHook
             _G.RegisterHook = function(path, cb)
-                if path == "/Script/Dominion.PlayerMagicComponent:Multicast_SendPayloadForSpellCasting" then
+                if path == "/Script/Dominion.PlayerModularAbilityComponent:Multicast_SendPayloadForAbility"
+                    or path == "/Script/Dominion.PlayerMagicComponent:Multicast_SendPayloadForSpellCasting" then
                     hookCb = cb
                 end
             end

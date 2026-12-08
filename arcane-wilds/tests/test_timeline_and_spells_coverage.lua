@@ -2697,4 +2697,278 @@ T.Test("regression: VFX cues apply world & relative transform/rotation before Ac
     T.AssertEq(attachedOrder[3], "activate", "attached VFX activated last")
 end)
 
+T.Test("regression: looping SFX auto-stops when timeline finishes or cancels even without explicit dur", function()
+    Mock.Reset()
+
+    -- 1. Unit checks for IsLoopingSound detection paths
+    T.AssertTrue(TimelineRunner.IsLoopingSound(Mock.MakeUObject("SoundWave /Game/S1.S1", {
+        IsLooping = function() return true end,
+    }), "/Game/S1.S1"), "IsLooping() == true detected")
+    T.AssertTrue(TimelineRunner.IsLoopingSound(Mock.MakeUObject("SoundWave /Game/S2.S2", {
+        bLooping = true,
+    }), "/Game/S2.S2"), "bLooping == true detected")
+    T.AssertTrue(TimelineRunner.IsLoopingSound(Mock.MakeUObject("SoundWave /Game/S3.S3", {
+        GetDuration = function() return 10000.0 end,
+    }), "/Game/S3.S3"), "GetDuration() >= 1000 detected")
+    T.AssertTrue(TimelineRunner.IsLoopingSound(Mock.MakeUObject("SoundWave /Game/S4.S4", {
+        Duration = 10000.0,
+    }), "/Game/S4.S4"), "Duration >= 1000 detected")
+    T.AssertTrue(TimelineRunner.IsLoopingSound(nil, "/Game/Audio/SFX_Fire_Loop.SFX_Fire_Loop"), "name _loop detected")
+    T.AssertFalse(TimelineRunner.IsLoopingSound(Mock.MakeUObject("SoundWave /Game/SFX_Hit.SFX_Hit", {
+        IsLooping = function() return false end,
+        bLooping = false,
+        GetDuration = function() return 1.2 end,
+        Duration = 1.2,
+    }), "/Game/SFX_Hit.SFX_Hit"), "one-shot sound is not looping")
+
+    -- 2. End-to-end: looping SFX without explicit dur is stopped when timeline finishes;
+    --    non-looping one-shot SFX without explicit dur is left to finish naturally.
+    local loopFadeCount = 0
+    local oneShotFadeCount = 0
+    local loopSound = Mock.MakeUObject("SoundWave /Game/SFX_Beam_Loop.SFX_Beam_Loop", {
+        IsA = isAName("SoundBase"),
+        bLooping = true,
+    })
+    local oneShotSound = Mock.MakeUObject("SoundWave /Game/SFX_Snap.SFX_Snap", {
+        IsA = isAName("SoundBase"),
+        bLooping = false,
+        Duration = 0.8,
+    })
+    Mock.RegisterPath("/Game/SFX_Beam_Loop.SFX_Beam_Loop", loopSound)
+    Mock.RegisterPath("/Game/SFX_Snap.SFX_Snap", oneShotSound)
+
+    Mock.RegisterPath("/Script/Engine.Default__GameplayStatics", Mock.MakeUObject("Default__GameplayStatics", {
+        SpawnSoundAtLocation = function(_, _, soundObj)
+            if soundObj == loopSound then
+                return Mock.MakeUObject("AudioComp_Loop", {
+                    FadeOut = function() loopFadeCount = loopFadeCount + 1 end,
+                })
+            end
+            return Mock.MakeUObject("AudioComp_OneShot", {
+                FadeOut = function() oneShotFadeCount = oneShotFadeCount + 1 end,
+            })
+        end,
+    }))
+
+    local pawn = Mock.MakeUObject("BP_PlayerCharacter_C_0", {
+        K2_GetActorLocation = function() return { X = 0, Y = 0, Z = 0 } end,
+        K2_GetActorRotation = function() return { Pitch = 0, Yaw = 0, Roll = 0 } end,
+        GetActorForwardVector = function() return { X = 1, Y = 0, Z = 0 } end,
+        GetActorRightVector = function() return { X = 0, Y = 1, Z = 0 } end,
+    })
+    local customSpellsMock = {
+        FindObjectFast = function(path) return StaticFindObject(path) end,
+    }
+    local def = {
+        name = "LoopSfxTest",
+        rawCues = {
+            { cueType = "sfx", rawVal = "@0 | /Game/SFX_Beam_Loop.SFX_Beam_Loop", defaultTarget = "player" },
+            { cueType = "sfx", rawVal = "@0 | /Game/SFX_Snap.SFX_Snap", defaultTarget = "player" },
+        },
+    }
+    local tl = TimelineParser.BuildTimeline(def)
+    local entry = { shortName = "LoopSfxTest", timeline = tl, customDef = def }
+    local state = {}
+    local inst = TimelineRunner.StartSpellTimeline({}, state, pawn, nil, entry, 1.0, customSpellsMock, safeName, function() end)
+    T.AssertNotNil(inst)
+
+    -- Tick once so cues complete and timeline finishes
+    TimelineRunner.Tick(inst.startedAt + 0.1, {}, state, pawn, nil, customSpellsMock, safeName, function() end)
+    T.AssertTrue(inst.finished, "timeline finished")
+    T.AssertEq(loopFadeCount, 1, "looping SFX AudioComponent was automatically faded out on timeline completion")
+    T.AssertEq(oneShotFadeCount, 0, "non-looping one-shot SFX was not prematurely cut off")
+
+    -- 3. Recasting/looping the same SFX cue cuts off the previous AudioComponent immediately,
+    --    and loopInterval without explicit dur cuts off the track after loopInterval seconds.
+    local fadeOrder = {}
+    local spawnIdx = 0
+    Mock.RegisterPath("/Script/Engine.Default__GameplayStatics", Mock.MakeUObject("Default__GameplayStatics", {
+        SpawnSoundAtLocation = function()
+            spawnIdx = spawnIdx + 1
+            local id = spawnIdx
+            return Mock.MakeUObject("AudioComp_Long_" .. tostring(id), {
+                FadeOut = function() table.insert(fadeOrder, id) end,
+            })
+        end,
+    }))
+    local longDef = {
+        name = "LongSfxLoopTest",
+        rawCues = {
+            { cueType = "sfx", rawVal = "@0 | /Game/SFX_Snap.SFX_Snap | loopInterval=0.4", defaultTarget = "player" },
+        },
+    }
+    local longTl = TimelineParser.BuildTimeline(longDef)
+    local longEntry = { shortName = "LongSfxLoopTest", timeline = longTl, customDef = longDef }
+    local loopState = {}
+    local inst1 = TimelineRunner.StartSpellTimeline({}, loopState, pawn, nil, longEntry, 1.0, customSpellsMock, safeName, function() end)
+    T.AssertEq(spawnIdx, 1)
+    -- Recast before 0.4s -> must immediately fade out instance 1 before spawning instance 2
+    local inst2 = TimelineRunner.StartSpellTimeline({}, loopState, pawn, nil, longEntry, 1.0, customSpellsMock, safeName, function() end)
+    T.AssertEq(spawnIdx, 2)
+    T.AssertEq(fadeOrder[1], 1, "recasting/looping SFX immediately cuts off previous AudioComponent")
+    -- Let inst2 pass loopInterval (0.4s) -> must automatically cut off instance 2
+    TimelineRunner.Tick(inst2.startedAt + 0.5, {}, loopState, pawn, nil, customSpellsMock, safeName, function() end)
+    T.AssertEq(fadeOrder[2], 2, "loopInterval automatically cuts off SFX track when interval elapses")
+
+    -- 4. StopHoldAnimations immediately stops active SFX with stopOnRelease=true,
+    --    while leaving regular one-shot SFX without stopOnRelease untouched.
+    local stopRelFades = 0
+    local normalFades = 0
+    Mock.RegisterPath("/Script/Engine.Default__GameplayStatics", Mock.MakeUObject("Default__GameplayStatics", {
+        SpawnSoundAtLocation = function(_, _, soundObj)
+            if soundObj == loopSound then
+                return Mock.MakeUObject("AudioComp_StopRel", {
+                    FadeOut = function() stopRelFades = stopRelFades + 1 end,
+                })
+            end
+            return Mock.MakeUObject("AudioComp_Normal", {
+                FadeOut = function() normalFades = normalFades + 1 end,
+            })
+        end,
+    }))
+    local holdSfxDef = {
+        name = "HoldReleaseSfxTest",
+        rawCues = {
+            { cueType = "sfx", rawVal = "@0 | /Game/SFX_Beam_Loop.SFX_Beam_Loop | stopOnRelease=true", defaultTarget = "player" },
+            { cueType = "sfx", rawVal = "@0 | /Game/SFX_Snap.SFX_Snap", defaultTarget = "player" },
+        },
+    }
+    local holdSfxTl = TimelineParser.BuildTimeline(holdSfxDef)
+    local holdSfxEntry = { shortName = "HoldReleaseSfxTest", timeline = holdSfxTl, customDef = holdSfxDef }
+    local holdState = {}
+    TimelineRunner.StartSpellTimeline({}, holdState, pawn, nil, holdSfxEntry, 1.0, customSpellsMock, safeName, function() end)
+    local stoppedCount = TimelineRunner.StopHoldAnimations(holdState, pawn)
+    T.AssertEq(stoppedCount, 1, "StopHoldAnimations reports 1 stopped hold-release SFX")
+    T.AssertEq(stopRelFades, 1, "stopOnRelease SFX immediately faded out on hold release")
+    T.AssertEq(normalFades, 0, "regular one-shot SFX without stopOnRelease was not cut off on hold release")
+end)
+
+T.Test("regression: Luminance CurrentAbilityActor + AbilityInstance.Graph impact tracking fires requireImpact cues", function()
+    Mock.Reset()
+    local isAName = function(want)
+        return function(_, cls)
+            local n = type(cls) == "string" and cls or (cls and cls.GetFullName and cls:GetFullName() or "")
+            return n:find(want, 1, true) ~= nil
+        end
+    end
+    local safeName = function(o)
+        if not o or not o.GetFullName then return "" end
+        return o:GetFullName()
+    end
+
+    Mock.RegisterPath("/Script/Dominion.ModularAbilityData", Mock.MakeUObject("Class /Script/Dominion.ModularAbilityData"))
+    Mock.RegisterPath("/Script/Dominion.DominionSpellData", Mock.MakeUObject("Class /Script/Dominion.DominionSpellData"))
+    Mock.RegisterPath("/Script/Niagara.NiagaraSystem", Mock.MakeUObject("Class /Script/Niagara.NiagaraSystem"))
+    Mock.RegisterPath("/Script/Engine.Default__GameplayStatics", Mock.MakeUObject("Default__GameplayStatics", {
+        ObjectIsA = function() return true end,
+    }))
+    local airSpell = Mock.MakeUObject("ModularAbilityData /Game/DA_Spell_Primary_Air_01.DA_Spell_Primary_Air_01", {
+        IsA = function(_, cls)
+            local n = type(cls) == "string" and cls or (cls and cls.GetFullName and cls:GetFullName() or "")
+            return n:find("ModularAbilityData", 1, true) ~= nil or n:find("DominionSpellData", 1, true) ~= nil
+        end,
+    })
+    Mock.RegisterPath("/Game/DA_Spell_Primary_Air_01.DA_Spell_Primary_Air_01", airSpell)
+
+    local impactVfx = Mock.MakeUObject("NiagaraSystem /Game/NS_Windstep_Launch.NS_Windstep_Launch", {
+        IsA = isAName("NiagaraSystem"),
+    })
+    Mock.RegisterPath("/Game/NS_Windstep_Launch.NS_Windstep_Launch", impactVfx)
+
+    local vfxSpawnedAt = nil
+    Mock.RegisterPath("/Script/Niagara.Default__NiagaraFunctionLibrary", Mock.MakeUObject("Default__NiagaraFunctionLibrary", {
+        SpawnSystemAtLocation = function(_, _, sys, loc)
+            if sys == impactVfx then
+                vfxSpawnedAt = loc
+            end
+            return Mock.MakeUObject("NC_WindImpact")
+        end,
+    }))
+
+    local function makeTArray(items)
+        return Mock.MakeUObject("TArray", {
+            ForEach = function(_, cb)
+                for i, v in ipairs(items) do
+                    cb(i, { get = function() return v end })
+                end
+            end,
+        })
+    end
+
+    local collisionOccurred = false
+    local colMod = Mock.MakeUObject("AbilityModule_CollisionRuntime_0", {
+        CollisionList = makeTArray({
+            {
+                bCollisionOccurred = false,
+                CollisionEvent = { CollisionPoint = { X = 0, Y = 0, Z = 0 } },
+            },
+        }),
+    })
+    local abilityActor = Mock.MakeUObject("ModularAbilityActor_2147375752", {
+        K2_GetActorLocation = function() return { X = 600, Y = 250, Z = 50 } end,
+        AbilityInstance = Mock.MakeUObject("ModularAbilityInstance_0", {
+            Graph = {
+                ReplicatedRuntimeModules = makeTArray({}),
+                NonReplicatedRuntimeModules = makeTArray({ colMod }),
+            },
+        }),
+    })
+
+    local combatMagic = Mock.MakeUObject("PlayerModularAbilityComponent_0", {
+        CurrentAbilityActor = nil,
+        CurrentSpellActor = nil,
+    })
+    Mock.RegisterPath("/Script/Dominion.Default__DominionRuntimeBlueprintLibrary", Mock.MakeUObject("Default__DominionRuntimeBlueprintLibrary", {
+        TriggerModularAbilityForPlayer = function()
+            -- Simulate Luminance spawning CurrentAbilityActor (leaving legacy CurrentSpellActor nil)
+            combatMagic.CurrentAbilityActor = abilityActor
+        end,
+    }))
+
+    local pawn = Mock.MakeUObject("BP_PlayerCharacter_Luminance", {
+        K2_GetActorLocation = function() return { X = 0, Y = 0, Z = 0 } end,
+        K2_GetActorRotation = function() return { Pitch = 0, Yaw = 0, Roll = 0 } end,
+    })
+
+    local stormDef = {
+        name = "StormOfArmadylLuminance",
+        rawCues = {
+            { cueType = "spell", rawVal = "@0 | DA_Spell_Primary_Air_01 | id=bolt | trackImpact=true | impactTimeout=5", defaultTarget = "player" },
+            { cueType = "vfx", rawVal = ">bolt | /Game/NS_Windstep_Launch.NS_Windstep_Launch | target=impact | requireImpact=true", defaultTarget = "impact" },
+        },
+    }
+    local stormTl = TimelineParser.BuildTimeline(stormDef)
+    local stormEntry = { shortName = "StormOfArmadylLuminance", timeline = stormTl, customDef = stormDef }
+    local st = {
+        SpellRegistry = {
+            ["da_spell_primary_air_01"] = { spellObj = airSpell, shortName = "DA_Spell_Primary_Air_01" },
+        },
+    }
+
+    local inst = TimelineRunner.StartSpellTimeline({}, st, pawn, combatMagic, stormEntry, 1.0, CustomSpells, safeName, function() end)
+    T.AssertNotNil(inst, "timeline started")
+
+    -- Before collision: projectile is flying, impact should NOT have occurred yet
+    TimelineRunner.Tick(inst.startedAt + 0.15, {}, st, pawn, combatMagic, CustomSpells, safeName, function() end)
+    T.AssertNil(vfxSpawnedAt, "impact VFX should wait until projectile collides")
+
+    -- Trigger exact collision on AbilityInstance.Graph's CollisionRuntime
+    collisionOccurred = true
+    colMod.CollisionList = makeTArray({
+        {
+            bCollisionOccurred = collisionOccurred,
+            CollisionEvent = { CollisionPoint = { X = 1200, Y = 500, Z = 100 } },
+        },
+    })
+    TimelineRunner.Tick(inst.startedAt + 0.30, {}, st, pawn, combatMagic, CustomSpells, safeName, function() end)
+    -- Next tick fires the >bolt VFX cue
+    TimelineRunner.Tick(inst.startedAt + 0.32, {}, st, pawn, combatMagic, CustomSpells, safeName, function() end)
+
+    T.AssertTrue(inst.impactOccurred, "real projectile impact must be recorded from CurrentAbilityActor + AbilityInstance.Graph")
+    T.AssertNotNil(vfxSpawnedAt, "requireImpact=true VFX cue must fire at the impact location")
+    T.AssertNear(vfxSpawnedAt.X, 1200, 1.0)
+    T.AssertNear(vfxSpawnedAt.Y, 500, 1.0)
+    T.AssertNear(vfxSpawnedAt.Z, 100, 1.0)
+end)
+
 end)

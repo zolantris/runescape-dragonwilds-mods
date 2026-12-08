@@ -101,13 +101,13 @@ function StaminaCost.Consume(pawn, amount, logFn)
 end
 
 -- Scale a stamina cost down by the player's skill level and max refund percentage (at level 99),
--- rounding up so costs decrease smoothly as the player levels.
--- Formula: ceil(baseCost * (1 - (skillLevel / 99) * (maxRefundPct / 100)))
+-- rounding to the nearest integer (0 skips deduction).
+-- Formula: floor(baseCost * (1 - (skillLevel / 99) * (maxRefundPct / 100)) + 0.5)
 function StaminaCost.ApplySkillRefund(baseCost, pawn, entry, cueParams)
     local cost = StaminaCost.NormalizeCost(baseCost)
     if not cost then return 0, nil, nil, nil end
     if cueParams and cueParams.scaleCost == false then
-        return cost, nil, nil, nil
+        return math.max(0, math.floor(cost + 0.5)), nil, nil, nil
     end
 
     local def = entry and entry.customDef
@@ -117,36 +117,36 @@ function StaminaCost.ApplySkillRefund(baseCost, pawn, entry, cueParams)
         maxRefundPct = def.costMaxRefundPct
     end
 
-    if type(skillName) ~= "string" then return cost, nil, nil, nil end
+    if type(skillName) ~= "string" then return math.max(0, math.floor(cost + 0.5)), nil, nil, nil end
     skillName = skillName:gsub("^%s*(.-)%s*$", "%1")
     if skillName == "" or skillName:lower() == "none" then
-        return cost, nil, nil, nil
+        return math.max(0, math.floor(cost + 0.5)), nil, nil, nil
     end
 
     local pct = tonumber(maxRefundPct)
     if not pct or pct <= 0 then
-        return cost, nil, nil, nil
+        return math.max(0, math.floor(cost + 0.5)), nil, nil, nil
     end
-    pct = math.max(0.0, math.min(95.0, pct))
+    pct = math.max(0.0, math.min(100.0, pct))
 
     if not IsValid(pawn) then
-        return cost, skillName, nil, pct
+        return math.max(0, math.floor(cost + 0.5)), skillName, nil, pct
     end
 
     local okPS, ProgressionScaling = pcall(require, "progression_scaling")
     if not okPS or not ProgressionScaling or type(ProgressionScaling.GetPlayerSkillLevel) ~= "function" then
-        return cost, skillName, nil, pct
+        return math.max(0, math.floor(cost + 0.5)), skillName, nil, pct
     end
 
     local okLvl, rawLvl = pcall(ProgressionScaling.GetPlayerSkillLevel, nil, pawn, skillName)
     local skillLevel = okLvl and tonumber(rawLvl) or nil
     if not skillLevel or skillLevel <= 0 then
-        return cost, skillName, nil, pct
+        return math.max(0, math.floor(cost + 0.5)), skillName, nil, pct
     end
     skillLevel = math.max(1.0, math.min(99.0, skillLevel))
 
     local refundFraction = (skillLevel / 99.0) * (pct / 100.0)
-    local scaled = math.max(0, math.ceil(cost * (1.0 - refundFraction)))
+    local scaled = math.max(0, math.floor(cost * (1.0 - refundFraction) + 0.5))
     return scaled, skillName, skillLevel, pct
 end
 

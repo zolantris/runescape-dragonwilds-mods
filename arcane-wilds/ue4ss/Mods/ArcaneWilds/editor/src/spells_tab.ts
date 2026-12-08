@@ -757,9 +757,9 @@ export class SpellsTab {
     const hasCostSkill = !!(def.costScalingSkill && def.costScalingSkill !== "none");
     const refundPctWrap = makeNumberField("Max Stamina Refund % (at Lv 99)", def.costMaxRefundPct ?? 50, 0, 5, (v) => {
       if (v === null || v <= 0) delete def.costMaxRefundPct;
-      else def.costMaxRefundPct = Math.max(0, Math.min(95, v));
+      else def.costMaxRefundPct = Math.max(0, Math.min(100, v));
       this.onDirty();
-    }, false, 95);
+    }, false, 100);
     refundPctWrap.style.display = hasCostSkill ? "" : "none";
 
     const costSkillWrap = makeSelectField("Stamina Cost Scaling Skill", def.costScalingSkill || "", costSkills, (v) => {
@@ -780,6 +780,33 @@ export class SpellsTab {
     });
     coreGrid.appendChild(costSkillWrap);
     coreGrid.appendChild(refundPctWrap);
+
+    const hasRuneCostSkill = !!(def.runeCostScalingSkill && def.runeCostScalingSkill !== "none");
+    const runeRefundPctWrap = makeNumberField("Max Rune Refund % (at Lv 99)", def.runeCostMaxRefundPct ?? 50, 0, 5, (v) => {
+      if (v === null || v <= 0) delete def.runeCostMaxRefundPct;
+      else def.runeCostMaxRefundPct = Math.max(0, Math.min(100, v));
+      this.onDirty();
+    }, false, 100);
+    runeRefundPctWrap.style.display = hasRuneCostSkill ? "" : "none";
+
+    const runeCostSkillWrap = makeSelectField("Rune Cost Scaling Skill", def.runeCostScalingSkill || "", costSkills, (v) => {
+      if (!v) {
+        delete def.runeCostScalingSkill;
+        delete def.runeCostMaxRefundPct;
+        runeRefundPctWrap.style.display = "none";
+      } else {
+        def.runeCostScalingSkill = v;
+        if (def.runeCostMaxRefundPct === undefined || def.runeCostMaxRefundPct === null || def.runeCostMaxRefundPct <= 0) {
+          def.runeCostMaxRefundPct = 50;
+          const inp = runeRefundPctWrap.querySelector("input");
+          if (inp) inp.value = "50";
+        }
+        runeRefundPctWrap.style.display = "";
+      }
+      this.onDirty();
+    });
+    coreGrid.appendChild(runeCostSkillWrap);
+    coreGrid.appendChild(runeRefundPctWrap);
 
     coreCard.appendChild(coreGrid);
 
@@ -1101,12 +1128,33 @@ export class SpellsTab {
         this.render();
       });
       downBtn.disabled = cIdx >= def.cues.length - 1;
+      const dupBtn = makeBtn("Duplicate", "btn-secondary btn-xs", () => {
+        const copy = structuredClone(cue);
+        if (typeof copy.id === "string" && copy.id.trim() !== "") {
+          const existingIds = new Set(
+            def.cues
+              .map((c) => (c && typeof c.id === "string" ? c.id.trim() : ""))
+              .filter(Boolean)
+          );
+          const baseId = copy.id.trim();
+          let nextId = `${baseId}_copy`;
+          let suffix = 2;
+          while (existingIds.has(nextId)) {
+            nextId = `${baseId}_copy_${suffix++}`;
+          }
+          copy.id = nextId;
+        }
+        def.cues.splice(cIdx + 1, 0, copy);
+        this.onDirty();
+        this.render();
+      });
+      dupBtn.title = "Duplicate this cue right below it";
       const delBtn = makeBtn("Delete", "btn-danger btn-xs", () => {
         def.cues.splice(cIdx, 1);
         this.onDirty();
         this.render();
       });
-      right.append(upBtn, downBtn, delBtn);
+      right.append(upBtn, downBtn, dupBtn, delBtn);
       head.append(left, right);
     } else {
       head.append(left);
@@ -1515,32 +1563,16 @@ export class SpellsTab {
         cue.pitch = v;
         this.onDirty();
       }));
-      const sfxLoopVal = cue.loop === true ? 0 : (cue.loop ?? 1);
-      grid.appendChild(makeNumberField("Loop Count (0 = until release)", sfxLoopVal, 0, 1, (v) => {
-        if (v === null || v === 1) delete cue.loop;
-        else cue.loop = Math.max(0, Math.floor(v));
+      grid.appendChild(makeNumberField("Max Playback Time (sec, optional)", cue.duration ?? "", 0, 0.1, (v) => {
+        if (v === null || v <= 0) delete cue.duration;
+        else cue.duration = v;
         this.onDirty();
-      }, true, 300));
-      grid.appendChild(makeNumberField("Loop Interval (sec, optional)", cue.loopInterval ?? "", 0, 0.05, (v) => {
-        if (v === null || v <= 0) delete cue.loopInterval;
-        else cue.loopInterval = v;
-        this.onDirty();
-      }, true, 5.0));
-      grid.appendChild(makeCheckboxField("Loop Until Hold Release", cue.loopUntilRelease === true, (v) => {
-        if (v) cue.loopUntilRelease = true;
-        else delete cue.loopUntilRelease;
-        this.onDirty();
-      }));
+      }, true));
       grid.appendChild(makeCheckboxField("Stop On Hold Release", cue.stopOnRelease === true, (v) => {
         if (v) cue.stopOnRelease = true;
         else delete cue.stopOnRelease;
         this.onDirty();
       }));
-      grid.appendChild(makeNumberField("Max Loop Guard (default 60)", cue.maxLoops ?? "", 1, 1, (v) => {
-        if (v === null || v === 60) delete cue.maxLoops;
-        else cue.maxLoops = Math.max(1, Math.min(300, Math.floor(v)));
-        this.onDirty();
-      }, true, 300));
     }
 
     if (t === "stamina") {

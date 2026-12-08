@@ -261,7 +261,7 @@ local function ApplyUtilitySpellActorSpeedups(utilComp, curActor, mult, state, p
 
     if curActor then
         pcall(function()
-            local inst = curActor.SpellInstance
+            local inst = curActor.AbilityInstance or curActor.SpellInstance
             local graph = inst and inst.Graph
             if not graph then return end
             local function scanModules(modArr)
@@ -752,7 +752,7 @@ function UtilitySpells.ApplySpeedIfActive(config, state, pawn, debugLogFn)
         end
     end)
     pcall(function()
-        local ca = utilComp.CurrentSpellActor
+        local ca = utilComp.CurrentAbilityActor or utilComp.CurrentSpellActor
         if ca and ca:IsValid() then
             curActor = ca
             isUtilityActive = true
@@ -1115,14 +1115,22 @@ end
 
 function UtilitySpells.InstallHooks(state, debugLogFn)
     if not state or state._UtilitySpellHookInstalled then return false end
-    -- AUtilitySpell StartingDuration/EndingDuration scaling is now performed on the Game Thread
-    -- via CDO pre-scaling in ApplySpeedIfActive (and restored when idle), eliminating any
-    -- synchronous NotifyOnNewObject UObject mutation risk.
-    state._UtilitySpellHookInstalled = true
-    if debugLogFn then
-        debugLogFn("UtilitySpells initialized (Game-Thread CDO pre-scaling active; NotifyOnNewObject disabled)")
+    if type(NotifyOnNewObject) ~= "function" then return false end
+    -- AUtilitySpell is an AActor spawned on the Game Thread; scaling synchronously here
+    -- runs BEFORE AActor::FinishSpawning / AUtilitySpell::BeginPlay schedules its StartingDuration timer.
+    -- OnNewUtilitySpell checks state._ActiveUtilitySpeed in pure Lua first so idle/async/CDO
+    -- spawns bail out without touching the UObject.
+    local ok = pcall(NotifyOnNewObject, "/Script/Dominion.UtilitySpell", function(obj)
+        pcall(UtilitySpells.OnNewUtilitySpell, state, obj, debugLogFn)
+    end)
+    if ok then
+        state._UtilitySpellHookInstalled = true
+        if debugLogFn then
+            debugLogFn("Installed pre-BeginPlay NotifyOnNewObject hook on /Script/Dominion.UtilitySpell")
+        end
+        return true
     end
-    return true
+    return false
 end
 
 return UtilitySpells

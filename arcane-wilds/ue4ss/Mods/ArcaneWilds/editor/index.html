@@ -42,6 +42,12 @@
         <span>SFX: <strong id="stat-sfx">0</strong></span>
         <span>Anims: <strong id="stat-montages">0</strong></span>
       </div>
+      <div class="game-version-checker" id="game-version-checker" style="display:inline-flex;align-items:center;gap:6px;" title="Only resolve fallback asset snapshots matching the active game version">
+        <select id="game-version-select" class="input" style="height:28px;padding:2px 8px;font-size:12px;width:auto;" aria-label="Game version snapshot">
+          <option value="auto">Game: Auto (Detected)</option>
+        </select>
+        <span id="game-version-status" class="status-pill" title="Fallback snapshot status">Checking…</span>
+      </div>
       <button id="btn-header-import-bundle" class="btn btn-ghost btn-sm" title="Import a full Arcane Wilds config bundle (or any individual JSON)">
         ↓ Import Bundle
       </button>

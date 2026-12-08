@@ -53,8 +53,8 @@
           "chainRadius": 650,
           "preferUnique": true,
           "damage": [
-            65,
-            125
+            35,
+            65
           ],
           "class": "Magical",
           "force": 260,
@@ -71,7 +71,7 @@
     },
     "StormOfArmadyl": {
       "enabled": true,
-      "displayName": "Storm of Armadyl (Custom)",
+      "displayName": "Storm of Armadyl",
       "description": "Fires an Air Bolt and erupts a windstorm AoE on impact. Replicating the Storm of Armadyl effect from Runescape.",
       "requiredMagicLevel": 77,
       "scaleWithStaff": true,
@@ -92,6 +92,10 @@
         "range": 2500,
         "cone": 45
       },
+      "runeCostScalingSkill": "Magic",
+      "runeCostMaxRefundPct": 25,
+      "costScalingSkill": "Magic",
+      "costMaxRefundPct": 25,
       "cues": [
         {
           "type": "spell",
@@ -298,6 +302,8 @@
       "overlapPolicy": "replace",
       "continuous": true,
       "holdInterval": 0.35,
+      "runeCostScalingSkill": "Magic",
+      "runeCostMaxRefundPct": 50,
       "cues": [
         {
           "type": "anim",
@@ -309,12 +315,23 @@
             "left": "AM_PlayerM_Dodge_Surge_Lf",
             "default": "back"
           },
-          "rate": 1.0
+          "rate": 1
         },
         {
           "type": "stamina",
           "at": "@0.00",
-          "cost": 12
+          "cost": 10
+        },
+        {
+          "type": "surge",
+          "at": "@0.00",
+          "direction": "input",
+          "speed": 0,
+          "liftZ": 50,
+          "duration": 0.25,
+          "gravityScale": 0,
+          "airOnly": false,
+          "distance": 1150
         }
       ]
     },
@@ -360,16 +377,18 @@
       ]
     },
     "AirSurgeHold": {
+      "costScalingSkill": "Magic",
+      "costMaxRefundPct": 50,
+      "continuous": true,
       "enabled": true,
-      "displayName": "Air Surge Hold (Glide Dash)",
+      "displayName": "Air Surge Hold (Hover)",
       "description": "Continuous mid-air surge spell for holding Dodge. Uses AM_PlayerM_AirDash (no root motion, so zero camera/player jolt) + smooth surge velocity and stamina drain.",
       "baseSpell": null,
       "category": "Custom",
-      "speed": 1.0,
+      "speed": 1,
       "timelineDuration": "auto",
       "overlapPolicy": "replace",
-      "continuous": true,
-      "holdInterval": 0.35,
+      "holdInterval": 0.5,
       "cues": [
         {
           "type": "surge",
@@ -378,7 +397,7 @@
           "speed": 1800,
           "liftZ": 0,
           "duration": 0.35,
-          "gravityScale": 0.0,
+          "gravityScale": 0,
           "loopInterval": 0.35,
           "airOnly": true
         },
@@ -386,14 +405,18 @@
           "type": "anim",
           "at": "@0.00",
           "asset": "AM_PlayerM_AirDash",
-          "rate": 1.0
+          "rate": 1
         },
         {
           "type": "stamina",
           "at": "@0.00",
           "cost": 6
         }
-      ]
+      ],
+      "runeCost": {
+        "type": "air",
+        "count": 1
+      }
     },
     "DemoDoubleFireImpactEffect": {
       "enabled": true,

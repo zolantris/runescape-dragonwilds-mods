@@ -128,12 +128,51 @@ local function ScanClassAssetPaths(className, kind)
     return results
 end
 
+-- Detect the active game version for catalog snapshotting so assets from
+-- different game versions (e.g. pre-luminance vs luminance) are never mixed.
+function AssetCatalog.DetectGameVersion(opts)
+    if type(opts) == "table" and type(opts.gameVersion) == "string" and Trim(opts.gameVersion) ~= "" then
+        return Trim(opts.gameVersion)
+    end
+    -- Prefer the real engine/build version string from UE5 KismetSystemLibrary
+    if type(StaticFindObject) == "function" then
+        local okK, kLib = pcall(StaticFindObject, "/Script/Engine.Default__KismetSystemLibrary")
+        if okK and IsValidUObject(kLib) and kLib.GetEngineVersion then
+            local okV, ver = pcall(function() return kLib:GetEngineVersion() end)
+            if okV and ver ~= nil then
+                local s = Trim(tostring(ver))
+                if s ~= "" then
+                    return s
+                end
+            end
+        end
+    end
+    if type(FindAllOf) == "function" then
+        local okMod, modSpells = pcall(FindAllOf, "ModularAbilityData")
+        if okMod and type(modSpells) == "table" and #modSpells > 0 then
+            return "luminance"
+        end
+        local okLeg, legSpells = pcall(FindAllOf, "DominionSpellData")
+        if okLeg and type(legSpells) == "table" and #legSpells > 0 then
+            return "pre-luminance"
+        end
+    end
+    return "unknown"
+end
+
 -- Build a merged, sorted, schema-versioned catalog table from runtime state + existing file.
 function AssetCatalog.BuildCatalog(opts)
     opts = opts or {}
     local existing = opts.existingCatalog
     if not existing and opts.existingPath then
         existing = AssetCatalog.LoadExistingCatalog(opts.existingPath)
+    end
+    local gameVersion = AssetCatalog.DetectGameVersion(opts)
+    if type(existing) == "table" then
+        local prevVer = Trim(tostring(existing.gameVersion or ""))
+        if prevVer ~= "" and prevVer ~= "unknown" and gameVersion ~= "unknown" and prevVer:lower() ~= gameVersion:lower() then
+            existing = nil
+        end
     end
 
     local catSet = {}
@@ -425,6 +464,7 @@ function AssetCatalog.BuildCatalog(opts)
         schemaVersion = SchemaMigrator.GetCurrentVersion("detected_catalog"),
         format = SchemaMigrator.GetFormatId("detected_catalog"),
         modVersion = tostring(opts.modVersion or "1.0.0"),
+        gameVersion = gameVersion,
         generatedAt = generatedAt,
         categories = Json.AsArray(categories),
         spells = Json.AsArray(spellsList),
