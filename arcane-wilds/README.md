@@ -154,6 +154,15 @@ See [`scripts/README.md`](../scripts/README.md) and [`unreal-engine/README.md`](
 ## Changelog
 
 <!-- CHANGELOG:START -->
+### v1.4.0 ([Docs](https://github.com/zolantris/runescape-dragonwilds-mods/blob/ArcaneWilds-v1.4.0/arcane-wilds/README.md))
+_Changes since [ArcaneWilds-v1.3.1](https://github.com/zolantris/runescape-dragonwilds-mods/releases/tag/ArcaneWilds-v1.3.1)_
+
+- **2026-12-08** - feat: Luminance support and ensure stability of mod (#29) ([5598b09](https://github.com/zolantris/runescape-dragonwilds-mods/commit/5598b0959a7aa7fca29f28b3a6c77ee2398e4da1))
+- **2026-12-08** - fix(arcane-wilds): fix utility magic speedup not applying ([6500964](https://github.com/zolantris/runescape-dragonwilds-mods/commit/65009643d89e2b7cd670ac7e094a9b3c4f503725))
+- **2026-12-08** - refactor(arcane-wilds): convert arcane-wilds to typescript and update workflows ([68d8249](https://github.com/zolantris/runescape-dragonwilds-mods/commit/68d8249ca2c5a20ef0cfd1e9a4460e271a0b4a00))
+- **2026-12-08** - feat(arcane-wilds): add comprehensive testing, coverage, and performance improvements for Arcane Wilds ([63fcd8b](https://github.com/zolantris/runescape-dragonwilds-mods/commit/63fcd8beae43cfa260f949babd39d24221cef35d))
+- **2026-12-04** - chore(scripts): update release script and mod version ([26ef830](https://github.com/zolantris/runescape-dragonwilds-mods/commit/26ef830026e51a1afe5452ab4bfafda10c6455ce))
+
 ### v1.3.1 ([Docs](https://github.com/zolantris/runescape-dragonwilds-mods/blob/ArcaneWilds-v1.3.1/arcane-wilds/README.md))
 _Changes since [ArcaneWilds-v1.3.0](https://github.com/zolantris/runescape-dragonwilds-mods/releases/tag/ArcaneWilds-v1.3.0)_
 
