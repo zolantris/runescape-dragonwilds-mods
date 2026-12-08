@@ -1,4 +1,4 @@
-# Arcane Wilds (`ArcaneWilds` v1.4.0)
+# Arcane Wilds (`ArcaneWilds` v1.4.1)
 
 **Arcane Wilds** rips off the training wheels for *RuneScape: Dragonwilds*. Cast combat and **near-instant utility spells** on the move, unlock **Agility-scaled multi-jumps and air dashes**, bind **KB/M and controller Quick-Cast hotkeys** for both combat and utility magic, weave high-speed cross-element combos, and build your own custom spells in a live visual editor—all with **zero vanilla asset overrides**.
 
@@ -154,6 +154,12 @@ See [`scripts/README.md`](../scripts/README.md) and [`unreal-engine/README.md`](
 ## Changelog
 
 <!-- CHANGELOG:START -->
+### v1.4.1 ([Docs](https://github.com/zolantris/runescape-dragonwilds-mods/blob/ArcaneWilds-v1.4.1/arcane-wilds/README.md))
+_Changes since [ArcaneWilds-v1.4.0](https://github.com/zolantris/runescape-dragonwilds-mods/releases/tag/ArcaneWilds-v1.4.0)_
+
+- **2026-12-08** - chore(arcane-wilds): update version to 1.4.1 ([06d5148](https://github.com/zolantris/runescape-dragonwilds-mods/commit/06d5148bfb560f32a3e1faa955235c72672e52cf))
+- **2026-12-08** - refactor(arcane-wilds): update rune cost and effects for AirSurge ([23978b4](https://github.com/zolantris/runescape-dragonwilds-mods/commit/23978b4b8778644841e90bd28cad24880d080b2a))
+
 ### v1.4.0 ([Docs](https://github.com/zolantris/runescape-dragonwilds-mods/blob/ArcaneWilds-v1.4.0/arcane-wilds/README.md))
 _Changes since [ArcaneWilds-v1.3.1](https://github.com/zolantris/runescape-dragonwilds-mods/releases/tag/ArcaneWilds-v1.3.1)_
 

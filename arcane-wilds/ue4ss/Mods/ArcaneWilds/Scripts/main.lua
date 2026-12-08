@@ -7,7 +7,7 @@
 --   equipment_runes.lua -> Equipped rune/staff/Ancient Magicks detection & inventory rune deduction
 --   combat_engine.lua   -> Weighted macro state machine, montage pacing clamps & auto-attack triggering
 
-local MOD_VERSION = "1.4.0"
+local MOD_VERSION = "1.4.1"
 local MOD_DIR = debug.getinfo(1, "S").source:match("^@?(.*[\\/])Scripts[\\/]") or "ue4ss\\Mods\\ArcaneWilds\\"
 local SCRIPTS_DIR = MOD_DIR .. "Scripts\\"
 
