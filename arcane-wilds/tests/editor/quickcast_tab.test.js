@@ -7,7 +7,7 @@ import {
   parseKeysArray,
   detectQuickCastConflicts,
   QuickCastTab,
-} from "../../ue4ss/Mods/ArcaneWilds/editor/js/quickcast_tab.js";
+} from "../../ue4ss/Mods/ArcaneWilds/editor/src/quickcast_tab.js";
 
 function makeCatalogStore() {
   return {

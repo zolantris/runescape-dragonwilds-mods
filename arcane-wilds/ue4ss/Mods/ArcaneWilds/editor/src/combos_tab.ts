@@ -21,7 +21,7 @@ function normalizeStages(rule) {
 }
 
 export function cleanRuleForSave(rule) {
-  const out = {};
+  const out: Record<string, any> = {};
   if (rule.name && rule.name.trim() !== "") out.name = rule.name.trim();
   if (rule.description && rule.description.trim() !== "") out.description = rule.description.trim();
   out.enabled = rule.enabled !== false;
@@ -30,7 +30,7 @@ export function cleanRuleForSave(rule) {
   if (Array.isArray(rule.stages) && rule.stages.length > 0) {
     out.stages = rule.stages.map((st) => {
       const cleanSpells = (st.spells || []).map((s) => String(s || "").trim()).filter(Boolean);
-      const stageOut = {};
+      const stageOut: Record<string, any> = {};
       if (st.category && st.category.trim() !== "") {
         stageOut.category = st.category.trim();
       }
@@ -132,6 +132,18 @@ export function buildCustomSpellFromCombo(rule, catalogStore) {
 }
 
 export class CombosTab {
+  containerEl: any;
+  searchInputEl: any;
+  disableAllDefaultsEl: any;
+  catalogStore: any;
+  getDefaultRules: any;
+  getUserCombosState: any;
+  onDirty: any;
+  onCreateCustomSpell: any;
+  onConvertComboToSpell: any;
+  filterText: string;
+  expandedIndex: any;
+
   constructor({
     containerEl,
     searchInputEl,
@@ -396,8 +408,8 @@ export class CombosTab {
         toggle.disabled = uState.disableAllDefaults === true;
         toggle.title = "Enable / Disable this built-in combo";
         toggle.addEventListener("change", () => {
-          const disArr = new Set((uState.disabledDefaultIds || []).map((x) => String(x)));
-          const enArr = new Set((uState.enabledDefaultIds || []).map((x) => String(x)));
+          const disArr = new Set<string>((uState.disabledDefaultIds || []).map((x) => String(x)));
+          const enArr = new Set<string>((uState.enabledDefaultIds || []).map((x) => String(x)));
           for (const x of [...disArr]) { if (x.toLowerCase() === keyLower) disArr.delete(x); }
           for (const x of [...enArr]) { if (x.toLowerCase() === keyLower) enArr.delete(x); }
 

@@ -1,0 +1,16 @@
+{
+  "compilerOptions": {
+    "target": "ES2022",
+    "module": "ESNext",
+    "moduleResolution": "bundler",
+    "rootDir": "arcane-wilds/ue4ss/Mods/ArcaneWilds/editor/src",
+    "outDir": "arcane-wilds/ue4ss/Mods/ArcaneWilds/editor/dist",
+    "strict": false,
+    "skipLibCheck": true,
+    "sourceMap": true,
+    "lib": ["ES2022", "DOM", "DOM.Iterable"]
+  },
+  "include": [
+    "arcane-wilds/ue4ss/Mods/ArcaneWilds/editor/src/**/*.ts"
+  ]
+}

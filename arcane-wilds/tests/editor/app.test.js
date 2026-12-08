@@ -192,7 +192,7 @@ describe("app.js controller", () => {
     const { fn, calls } = createConnectedFetchMock();
     globalThis.fetch = fn;
 
-    await import("../../ue4ss/Mods/ArcaneWilds/editor/js/app.js");
+    await import("../../ue4ss/Mods/ArcaneWilds/editor/src/app.js");
     await flushPromises();
 
     // Connected badge & hidden standalone banner
@@ -307,7 +307,7 @@ describe("app.js controller", () => {
     });
     globalThis.fetch = fn;
 
-    await import("../../ue4ss/Mods/ArcaneWilds/editor/js/app.js");
+    await import("../../ue4ss/Mods/ArcaneWilds/editor/src/app.js");
     await flushPromises();
 
     document.getElementById("btn-save-spells").click();
@@ -342,7 +342,7 @@ describe("app.js controller", () => {
 
     globalThis.fetch = createStandaloneFetchMock();
 
-    await import("../../ue4ss/Mods/ArcaneWilds/editor/js/app.js");
+    await import("../../ue4ss/Mods/ArcaneWilds/editor/src/app.js");
     await flushPromises();
 
     expect(document.getElementById("standalone-banner").classList.contains("hidden")).toBe(false);
@@ -378,25 +378,26 @@ describe("app.js controller", () => {
     );
     Object.defineProperty(fileInput, "files", { value: [validFile], configurable: true });
     fileInput.dispatchEvent(new Event("change"));
-    await flushPromises();
-
-    const toastsAfter = [...document.querySelectorAll(".toast")].map((t) => t.textContent);
-    expect(toastsAfter.some((t) => t.includes("Loaded detected_catalog.json"))).toBe(true);
+    await vi.waitFor(() => {
+      const toastsAfter = [...document.querySelectorAll(".toast")].map((t) => t.textContent);
+      expect(toastsAfter.some((t) => t.includes("Loaded detected_catalog.json"))).toBe(true);
+    });
 
     // Upload invalid catalog file -> error toast
     const badFile = new File(["{not valid json"], "bad.json", { type: "application/json" });
     Object.defineProperty(fileInput, "files", { value: [badFile], configurable: true });
     fileInput.dispatchEvent(new Event("change"));
-    await flushPromises();
-    const toastsBad = [...document.querySelectorAll(".toast")].map((t) => t.textContent);
-    expect(toastsBad.some((t) => t.includes("Failed to load catalog"))).toBe(true);
+    await vi.waitFor(() => {
+      const toastsBad = [...document.querySelectorAll(".toast")].map((t) => t.textContent);
+      expect(toastsBad.some((t) => t.includes("Failed to load catalog"))).toBe(true);
+    });
   });
 
   it("imports full bundle in merge & replace modes, skips built-in spell collisions, and applies QC presets", async () => {
     const { fn, calls } = createConnectedFetchMock();
     globalThis.fetch = fn;
 
-    await import("../../ue4ss/Mods/ArcaneWilds/editor/js/app.js");
+    await import("../../ue4ss/Mods/ArcaneWilds/editor/src/app.js");
     await flushPromises();
 
     // Open Import Bundle modal, paste a full bundle with a built-in collision ("BuiltInBolt")
@@ -497,7 +498,7 @@ describe("app.js controller", () => {
       return jsonResponse({}, { ok: false, status: 404 });
     });
 
-    await import("../../ue4ss/Mods/ArcaneWilds/editor/js/app.js");
+    await import("../../ue4ss/Mods/ArcaneWilds/editor/src/app.js");
     await flushPromises();
     expect(document.getElementById("standalone-banner").classList.contains("hidden")).toBe(false);
 
@@ -524,7 +525,7 @@ describe("app.js controller", () => {
     });
     globalThis.fetch = fn;
 
-    await import("../../ue4ss/Mods/ArcaneWilds/editor/js/app.js");
+    await import("../../ue4ss/Mods/ArcaneWilds/editor/src/app.js");
     await flushPromises();
 
     document.getElementById("btn-reload-config").click();
@@ -547,7 +548,7 @@ describe("app.js controller", () => {
       return jsonResponse({}, { ok: false, status: 404 });
     });
 
-    await import("../../ue4ss/Mods/ArcaneWilds/editor/js/app.js");
+    await import("../../ue4ss/Mods/ArcaneWilds/editor/src/app.js");
     await flushPromises();
 
     // Standalone exports for all individual kinds + empty bundle
@@ -578,7 +579,7 @@ describe("app.js controller", () => {
     });
     globalThis.fetch = fn;
 
-    await import("../../ue4ss/Mods/ArcaneWilds/editor/js/app.js");
+    await import("../../ue4ss/Mods/ArcaneWilds/editor/src/app.js");
     await flushPromises();
 
     // Reset with DELETE failures (caught gracefully)
@@ -743,7 +744,7 @@ describe("app.js controller", () => {
     });
     globalThis.fetch = fn;
 
-    await import("../../ue4ss/Mods/ArcaneWilds/editor/js/app.js");
+    await import("../../ue4ss/Mods/ArcaneWilds/editor/src/app.js");
     await flushPromises();
 
     // Query param ?tab=combos activated combos tab
@@ -833,7 +834,7 @@ describe("app.js controller", () => {
       return jsonResponse({}, { ok: false, status: 404 });
     });
 
-    await import("../../ue4ss/Mods/ArcaneWilds/editor/js/app.js");
+    await import("../../ue4ss/Mods/ArcaneWilds/editor/src/app.js");
     await flushPromises();
 
     // Catalog file input: empty files list (no-op) & non-object JSON (mig.error)
@@ -889,7 +890,7 @@ describe("app.js controller", () => {
     });
     globalThis.fetch = fn;
 
-    await import("../../ue4ss/Mods/ArcaneWilds/editor/js/app.js");
+    await import("../../ue4ss/Mods/ArcaneWilds/editor/src/app.js");
     await flushPromises();
 
     // Missing jsonViewModal guard
@@ -904,5 +905,26 @@ describe("app.js controller", () => {
     Object.defineProperty(fileInput, "files", { value: [emptyFile], configurable: true });
     fileInput.dispatchEvent(new Event("change"));
     await flushPromises();
+
+    // URL hash / popstate tab sync
+    window.location.hash = "#spells";
+    window.dispatchEvent(new Event("hashchange"));
+    window.location.hash = "#unknown_tab";
+    window.dispatchEvent(new PopStateEvent("popstate"));
+    await flushPromises();
+  });
+
+  it("covers disconnected config save, open user dir, and refresh catalog guards", async () => {
+    globalThis.fetch = vi.fn(async () => jsonResponse({}, 404));
+
+    await import("../../ue4ss/Mods/ArcaneWilds/editor/src/app.js");
+    await flushPromises();
+
+    document.getElementById("btn-save-config")?.click();
+    document.getElementById("btn-open-user-dir")?.click();
+    document.getElementById("btn-refresh-catalog")?.click();
+    await flushPromises();
+
+    expect(document.getElementById("toast-container").textContent).toContain("local editor server");
   });
 });

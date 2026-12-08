@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { ConfigTab, coerceSettingValue, valuesEqual } from "../../ue4ss/Mods/ArcaneWilds/editor/js/config_tab.js";
+import { ConfigTab, coerceSettingValue, valuesEqual } from "../../ue4ss/Mods/ArcaneWilds/editor/src/config_tab.js";
 
 describe("ConfigTab rendering & value coercion", () => {
   let containerEl;

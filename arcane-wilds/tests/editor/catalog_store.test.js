@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach } from "vitest";
-import { CatalogStore } from "../../ue4ss/Mods/ArcaneWilds/editor/js/catalog_store.js";
+import { CatalogStore } from "../../ue4ss/Mods/ArcaneWilds/editor/src/catalog_store.js";
 
 describe("CatalogStore", () => {
   let store;

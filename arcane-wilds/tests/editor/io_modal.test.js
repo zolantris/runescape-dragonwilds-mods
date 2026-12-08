@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { ImportModal } from "../../ue4ss/Mods/ArcaneWilds/editor/js/io_modal.js";
+import { ImportModal } from "../../ue4ss/Mods/ArcaneWilds/editor/src/io_modal.js";
 
 function createModalFixture(onApplyImport = vi.fn()) {
   const modalEl = document.createElement("div");

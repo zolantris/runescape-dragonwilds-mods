@@ -4,7 +4,7 @@ import {
   getBuiltInPresets,
   previewQuickCastPreset,
   QuickCastPresetsModal,
-} from "../../ue4ss/Mods/ArcaneWilds/editor/js/qc_presets_modal.js";
+} from "../../ue4ss/Mods/ArcaneWilds/editor/src/qc_presets_modal.js";
 
 function createModalFixture(overrides = {}) {
   document.body.innerHTML = `

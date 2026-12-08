@@ -16,6 +16,8 @@ import {
   migrateDocument,
   buildExportEnvelope,
 } from "./schema_migrator.js";
+import { saveWebDraft as persistWebDraft, loadWebDraft as restoreWebDraft } from "./web_draft.js";
+import { initJsonViewer } from "./json_viewer.js";
 
 const state = {
   connected: false,
@@ -162,7 +164,7 @@ function syncUrlTab(tab, { replace = false } = {}) {
 function switchTab(tab, { updateUrl = true, replaceUrl = false } = {}) {
   const resolvedTab = VALID_TABS.has(tab) ? tab : DEFAULT_TAB;
   state.activeTab = resolvedTab;
-  const tabs = [
+  const tabs: Array<[string, HTMLElement, HTMLElement]> = [
     ["combos", el.tabBtnCombos, el.panelCombos],
     ["spells", el.tabBtnSpells, el.panelSpells],
     ["utility", el.tabBtnUtility, el.panelUtility],
@@ -396,76 +398,12 @@ const importModal = new ImportModal({
   },
 });
 
-const WEB_DRAFT_STORAGE_KEY = "arcane_wilds_web_draft_v1";
-
 function saveWebDraft() {
-  if (state.connected) return;
-  try {
-    const payload = {
-      userSpells: state.userSpells,
-      userCombos: state.userCombos,
-      userQuickCast: {
-        overrideDefaults: state.userQuickCast.overrideDefaults === true,
-        disableAllDefaults: state.userQuickCast.disableAllDefaults === true,
-        disabledDefaults: state.userQuickCast.disabledDefaults,
-        bindings: state.userQuickCast.bindings,
-      },
-      userUtilitySpeeds: {
-        globalSpeed: state.userUtilitySpeeds.globalSpeed,
-        speeds: state.userUtilitySpeeds.speeds,
-        effectSpeeds: state.userUtilitySpeeds.effectSpeeds,
-      },
-      modConfigValues: state.modConfig.values,
-    };
-    window.localStorage.setItem(WEB_DRAFT_STORAGE_KEY, JSON.stringify(payload));
-  } catch {
-    // Ignore storage errors (private mode / quota)
-  }
+  persistWebDraft(state);
 }
 
 function loadWebDraft() {
-  try {
-    const raw = window.localStorage.getItem(WEB_DRAFT_STORAGE_KEY);
-    if (!raw) return false;
-    const saved = JSON.parse(raw);
-    if (saved?.userSpells) {
-      state.userSpells.disabledDefaults = Array.isArray(saved.userSpells.disabledDefaults) ? saved.userSpells.disabledDefaults : [];
-      state.userSpells.enabledDefaults = Array.isArray(saved.userSpells.enabledDefaults) ? saved.userSpells.enabledDefaults : [];
-      state.userSpells.spells = saved.userSpells.spells && typeof saved.userSpells.spells === "object" ? saved.userSpells.spells : {};
-    }
-    if (saved?.userCombos) {
-      state.userCombos.disableAllDefaults = saved.userCombos.disableAllDefaults === true;
-      state.userCombos.disabledDefaultIds = Array.isArray(saved.userCombos.disabledDefaultIds) ? saved.userCombos.disabledDefaultIds : [];
-      state.userCombos.enabledDefaultIds = Array.isArray(saved.userCombos.enabledDefaultIds) ? saved.userCombos.enabledDefaultIds : [];
-      state.userCombos.rules = Array.isArray(saved.userCombos.rules) ? saved.userCombos.rules : [];
-    }
-    if (saved?.userQuickCast) {
-      state.userQuickCast.overrideDefaults = saved.userQuickCast.overrideDefaults === true;
-      state.userQuickCast.disableAllDefaults = saved.userQuickCast.disableAllDefaults === true;
-      state.userQuickCast.disabledDefaults = Array.isArray(saved.userQuickCast.disabledDefaults) ? saved.userQuickCast.disabledDefaults : [];
-      state.userQuickCast.bindings = Array.isArray(saved.userQuickCast.bindings) ? saved.userQuickCast.bindings : [];
-    }
-    if (saved?.userUtilitySpeeds && typeof saved.userUtilitySpeeds === "object") {
-      state.userUtilitySpeeds.globalSpeed =
-        typeof saved.userUtilitySpeeds.globalSpeed === "number" && saved.userUtilitySpeeds.globalSpeed > 0
-          ? saved.userUtilitySpeeds.globalSpeed
-          : 1.0;
-      state.userUtilitySpeeds.speeds =
-        saved.userUtilitySpeeds.speeds && typeof saved.userUtilitySpeeds.speeds === "object"
-          ? saved.userUtilitySpeeds.speeds
-          : {};
-      state.userUtilitySpeeds.effectSpeeds =
-        saved.userUtilitySpeeds.effectSpeeds && typeof saved.userUtilitySpeeds.effectSpeeds === "object"
-          ? saved.userUtilitySpeeds.effectSpeeds
-          : {};
-    }
-    if (saved?.modConfigValues && typeof saved.modConfigValues === "object") {
-      state.modConfig.values = { ...state.modConfig.values, ...saved.modConfigValues };
-    }
-    return true;
-  } catch {
-    return false;
-  }
+  return restoreWebDraft(state);
 }
 
 async function fetchJsonText(url) {
@@ -1134,89 +1072,7 @@ document.getElementById("btn-header-import-bundle")?.addEventListener("click", (
 document.getElementById("btn-header-export-bundle")?.addEventListener("click", () => exportAndReveal("bundle"));
 
 // --- View / Copy JSON Modal (available on every tab) ---
-let currentJsonViewFilename = "export.json";
-const jsonViewModal = document.getElementById("json-view-modal");
-const jsonViewTitle = document.getElementById("json-view-title");
-const jsonViewText = document.getElementById("json-view-text");
-
-function buildJsonForTab(kind) {
-  if (kind === "mod_config") {
-    return {
-      title: "Mod Settings (config.txt values)",
-      filename: "config_settings.json",
-      text: JSON.stringify(state.modConfig.values, null, 2),
-    };
-  }
-  if (kind === "user_spells") {
-    const env = buildExportEnvelope("user_spells", {
-      disabledDefaults: state.userSpells.disabledDefaults,
-      spells: state.userSpells.spells,
-    }, state.modVersion);
-    return { title: "user_spells.json", filename: "user_spells.json", text: JSON.stringify(env, null, 2) };
-  }
-  if (kind === "user_combos") {
-    const env = buildExportEnvelope("user_combos", {
-      disableAllDefaults: state.userCombos.disableAllDefaults,
-      disabledDefaultIds: state.userCombos.disabledDefaultIds,
-      rules: state.userCombos.rules.map(cleanRuleForSave),
-    }, state.modVersion);
-    return { title: "user_combos.json", filename: "user_combos.json", text: JSON.stringify(env, null, 2) };
-  }
-  if (kind === "user_quick_cast") {
-    const env = buildExportEnvelope("user_quick_cast", {
-      overrideDefaults: state.userQuickCast.overrideDefaults === true,
-      disableAllDefaults: state.userQuickCast.disableAllDefaults === true,
-      disabledDefaults: state.userQuickCast.disabledDefaults,
-      bindings: state.userQuickCast.bindings,
-    }, state.modVersion);
-    return { title: "user_quick_cast.json", filename: "user_quick_cast.json", text: JSON.stringify(env, null, 2) };
-  }
-  const env = buildExportEnvelope("user_utility_spells", {
-    globalSpeed: state.userUtilitySpeeds.globalSpeed,
-    speeds: state.userUtilitySpeeds.speeds,
-    effectSpeeds: state.userUtilitySpeeds.effectSpeeds,
-  }, state.modVersion);
-  return { title: "user_utility_spells.json", filename: "user_utility_spells.json", text: JSON.stringify(env, null, 2) };
-}
-
-function openJsonViewer(kind) {
-  if (!jsonViewModal || !jsonViewText) return;
-  const { title, filename, text } = buildJsonForTab(kind);
-  currentJsonViewFilename = filename;
-  if (jsonViewTitle) jsonViewTitle.textContent = `View JSON — ${title}`;
-  jsonViewText.value = text;
-  jsonViewModal.classList.remove("hidden");
-  jsonViewText.focus();
-  jsonViewText.select();
-}
-
-function closeJsonViewer() {
-  jsonViewModal?.classList.add("hidden");
-}
-
-document.getElementById("json-view-close")?.addEventListener("click", closeJsonViewer);
-document.getElementById("json-view-done")?.addEventListener("click", closeJsonViewer);
-jsonViewModal?.addEventListener("click", (e) => { if (e.target === jsonViewModal) closeJsonViewer(); });
-document.getElementById("json-view-copy")?.addEventListener("click", async () => {
-  try {
-    await navigator.clipboard.writeText(jsonViewText.value);
-    toast(`Copied ${currentJsonViewFilename} to clipboard!`, "success");
-  } catch {
-    jsonViewText.select();
-    document.execCommand("copy");
-    toast(`Copied ${currentJsonViewFilename} to clipboard!`, "success");
-  }
-});
-document.getElementById("json-view-download")?.addEventListener("click", () => {
-  downloadJsonFile(currentJsonViewFilename, jsonViewText.value);
-  toast(`Downloaded ${currentJsonViewFilename}.`, "info");
-});
-
-document.getElementById("btn-view-json-combos")?.addEventListener("click", () => openJsonViewer("user_combos"));
-document.getElementById("btn-view-json-spells")?.addEventListener("click", () => openJsonViewer("user_spells"));
-document.getElementById("btn-view-json-util")?.addEventListener("click", () => openJsonViewer("user_utility_spells"));
-document.getElementById("btn-view-json-qc")?.addEventListener("click", () => openJsonViewer("user_quick_cast"));
-document.getElementById("btn-view-json-config")?.addEventListener("click", () => openJsonViewer("mod_config"));
+initJsonViewer({ state, toast, downloadJsonFile });
 
 const configTab = new ConfigTab({
   containerEl: document.getElementById("config-list"),
@@ -1225,7 +1081,7 @@ const configTab = new ConfigTab({
   modeBadgeEl: document.getElementById("config-mode-badge"),
   getState: () => state.modConfig,
   getSpellNames: () => {
-    const names = new Set();
+    const names = new Set<string>();
     for (const k of Object.keys(state.userSpells.spells)) names.add(k);
     for (const k of Object.keys(state.defaults.spells)) names.add(k);
     return Array.from(names).sort((a, b) => a.localeCompare(b));
@@ -1349,7 +1205,7 @@ el.btnRefreshCatalog.addEventListener("click", async () => {
 
 el.btnLoadCatalogFile.addEventListener("click", () => el.fileInputCatalog.click());
 el.fileInputCatalog.addEventListener("change", () => {
-  const file = el.fileInputCatalog.files?.[0];
+  const file = (el.fileInputCatalog as HTMLInputElement).files?.[0];
   if (!file) return;
   const reader = new FileReader();
   reader.onload = () => {

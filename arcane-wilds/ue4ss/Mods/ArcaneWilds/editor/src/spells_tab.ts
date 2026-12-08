@@ -1,148 +1,49 @@
 // Arcane Wilds - Spells Tab (Custom Spell & Timeline Cue Builder)
 
 import { createCombobox } from "./combobox.js";
+import {
+  CUE_TYPES,
+  DAMAGE_CLASSES,
+  DAMAGE_SCALING_MODES,
+  OVERLAP_POLICIES,
+  RUNE_ELEMENTS,
+  ANIM_SLOTS,
+  SPATIAL_TARGET_OPTIONS,
+  validateCueTarget,
+  validateSpellTargets,
+  createDefaultCue,
+} from "./spells/spell_constants.js";
+import {
+  formatVecOrNum,
+  parseVecOrNum,
+  parseVec3,
+  makeSectionCard,
+  makeBtn,
+  makeTextField,
+  makeNumberField,
+  makeSpatialTargetField,
+  makeSelectField,
+  makeCheckboxField,
+  escapeHtml,
+} from "./spells/spell_fields.js";
 
-const CUE_TYPES = [
-  "stamina",
-  "surge",
-  "vfx",
-  "sfx",
-  "spell",
-  "custom_spell",
-  "hit",
-  "chainstrike",
-  "anim",
-  "weaponAnim",
-  "targetAnim",
-  "actor",
-  "decal",
-  "shake",
-];
-
-const DAMAGE_CLASSES = ["Magical", "Melee", "Ranged", "None"];
-const DAMAGE_SCALING_MODES = ["", "full", "staff", "magic", "none"];
-const OVERLAP_POLICIES = ["replace", "parallel", "ignore"];
-const RUNE_ELEMENTS = ["", "air", "fire", "water", "earth", "blood", "death", "chaos", "law", "nature", "astral"];
-const ANIM_SLOTS = ["auto", "FullBody", "Spine", "RightArm", "LeftArm", "Legs", "Pelvis", "Head", "Curves"];
-
-export const SPATIAL_TARGET_OPTIONS = [
-  { value: "", label: "(Default)" },
-  { value: "player", label: "player — Caster" },
-  { value: "impact", label: "impact — Spell Impact / Fallback" },
-  { value: "lock", label: "lock — Locked / Aimed Enemy" },
-  { value: "hit_targets", label: "hit_targets — Enemies Hit by Previous Cue" },
-  { value: "targets", label: "targets — Nearby Enemies" },
-  { value: "nearest_enemy", label: "nearest_enemy — Nearest Enemy" },
-  { value: "weapon_right", label: "weapon_right — Right Weapon" },
-  { value: "weapon_left", label: "weapon_left — Left Weapon" },
-  { value: "world", label: "world — World Space" },
-  { value: "2d", label: "2d — Non-Spatial / 2D" },
-  { value: "forward:", label: "forward:<dist> — In Front of Player" },
-  { value: "actor:", label: "actor:<id> — Spawned Actor Cue" },
-];
-
-const STATIC_SPATIAL_TARGETS = new Set([
-  "player",
-  "impact",
-  "lock",
-  "locked",
-  "lockon",
-  "auto_target",
-  "aim",
-  "crosshair",
-  "look",
-  "aimed_enemy",
-  "hit_targets",
-  "hit_area",
-  "targets",
-  "nearest_enemy",
-  "weapon_right",
-  "weapon_left",
-  "weapon",
-  "world",
-  "2d",
-]);
-
-const TARGET_ALIAS_TO_CANONICAL = {
-  locked: "lock",
-  lockon: "lock",
-  auto_target: "lock",
-  aim: "lock",
-  crosshair: "lock",
-  look: "lock",
-  aimed_enemy: "lock",
-  hit_area: "hit_targets",
-  weapon: "weapon_right",
-};
-
-export function validateCueTarget(raw) {
-  if (raw === undefined || raw === null || String(raw).trim() === "") {
-    return { valid: true, mode: "", param: "", canonical: "" };
-  }
-  const str = String(raw).trim();
-  const lower = str.toLowerCase();
-
-  if (STATIC_SPATIAL_TARGETS.has(lower)) {
-    const canonical = TARGET_ALIAS_TO_CANONICAL[lower] || lower;
-    return { valid: true, mode: canonical, param: "", canonical };
-  }
-
-  const fwdMatch = lower.match(/^forward:(-?\d+(?:\.\d+)?)$/);
-  if (fwdMatch) {
-    return { valid: true, mode: "forward:", param: fwdMatch[1], canonical: `forward:${fwdMatch[1]}` };
-  }
-  if (lower.startsWith("forward:")) {
-    return {
-      valid: false,
-      mode: "forward:",
-      param: str.slice(8),
-      error: "forward:<dist> requires a valid number (e.g. forward:250).",
-    };
-  }
-
-  const actorMatch = str.match(/^actor:([A-Za-z0-9_-]+)$/i);
-  if (actorMatch) {
-    return { valid: true, mode: "actor:", param: actorMatch[1], canonical: `actor:${actorMatch[1]}` };
-  }
-  if (lower.startsWith("actor:")) {
-    return {
-      valid: false,
-      mode: "actor:",
-      param: str.slice(6),
-      error: "actor:<id> requires a non-empty cue ID (letters, numbers, _ or -).",
-    };
-  }
-
-  return {
-    valid: false,
-    mode: "__invalid__",
-    param: str,
-    error: `Unknown target "${str}". Select a valid spatial target from the dropdown.`,
-  };
-}
-
-export function validateSpellTargets(spellsMap) {
-  const errors = [];
-  if (!spellsMap || typeof spellsMap !== "object") return errors;
-  for (const [spellId, def] of Object.entries(spellsMap)) {
-    if (!def || !Array.isArray(def.cues)) continue;
-    def.cues.forEach((cue, idx) => {
-      if (!cue || cue.target === undefined || cue.target === null || String(cue.target).trim() === "") return;
-      const res = validateCueTarget(cue.target);
-      if (!res.valid) {
-        errors.push({
-          spellId,
-          cueIndex: idx,
-          target: cue.target,
-          message: `Spell "${spellId}" cue #${idx + 1}: ${res.error}`,
-        });
-      }
-    });
-  }
-  return errors;
-}
+export { SPATIAL_TARGET_OPTIONS, validateCueTarget, validateSpellTargets };
 
 export class SpellsTab {
+  listEl: any;
+  editorEl: any;
+  searchInputEl: any;
+  catalogStore: any;
+  getDefaultSpells: any;
+  getUserSpellsState: any;
+  onDirty: any;
+  onWarn: any;
+  selectedId: any;
+  selectedLayer: any;
+  filterText: string;
+  viewMode: string;
+  spellModeOverrides: any;
+
   constructor({
     listEl,
     editorEl,
@@ -308,7 +209,7 @@ export class SpellsTab {
 
   getCustomSpellOptions() {
     const merged = this.getAllMergedSpells();
-    return Object.values(merged)
+    return (Object.values(merged) as any[])
       .sort((a, b) => a.id.localeCompare(b.id))
       .map(({ id, def }) => ({
         value: id,
@@ -325,7 +226,7 @@ export class SpellsTab {
     };
 
     const adj = new Map();
-    Object.entries(merged).forEach(([keyLower, { def }]) => {
+    (Object.entries(merged) as Array<[string, any]>).forEach(([keyLower, { def }]) => {
       const refs = [];
       const cues = Array.isArray(def?.cues) ? def.cues : [];
       cues.forEach((cue, idx) => {
@@ -521,8 +422,8 @@ export class SpellsTab {
         chk.title = "Enable / Disable this built-in mod spell";
         chk.addEventListener("click", (e) => e.stopPropagation());
         chk.addEventListener("change", () => {
-          const disSet = new Set((uState.disabledDefaults || []).map((x) => String(x)));
-          const enSet = new Set((uState.enabledDefaults || []).map((x) => String(x)));
+          const disSet = new Set<string>((uState.disabledDefaults || []).map((x) => String(x)));
+          const enSet = new Set<string>((uState.enabledDefaults || []).map((x) => String(x)));
           for (const x of [...disSet]) { if (x.toLowerCase() === idLower) disSet.delete(x); }
           for (const x of [...enSet]) { if (x.toLowerCase() === idLower) enSet.delete(x); }
           if (chk.checked && !shippedEnabled) {
@@ -672,8 +573,8 @@ export class SpellsTab {
   }
 
   renderSpellGuiForm(id, def, { readOnly = false, spells = {} } = {}) {
-    const formHost = readOnly ? document.createElement("fieldset") : document.createDocumentFragment();
-    if (readOnly) {
+    const formHost: HTMLFieldSetElement | DocumentFragment = readOnly ? document.createElement("fieldset") : document.createDocumentFragment();
+    if (formHost instanceof HTMLFieldSetElement) {
       formHost.disabled = true;
       formHost.className = "readonly-fieldset";
     }
@@ -1933,286 +1834,4 @@ export class SpellsTab {
     }));
     return f;
   }
-}
-
-function createDefaultCue(type) {
-  switch (type) {
-    case "vfx":
-      return { type: "vfx", at: "@0.00", asset: "lightning", target: "impact", scale: 1.0, duration: 0.8 };
-    case "sfx":
-      return { type: "sfx", at: "@0.00", asset: "lightning", target: "player", volume: 1.0, pitch: 1.0 };
-    case "stamina":
-      return { type: "stamina", at: "@0.00", cost: 10 };
-    case "surge":
-      return { type: "surge", at: "@0.00", direction: "input", speed: 1400, liftZ: 0, duration: 0.25, gravityScale: 0.0, airOnly: true };
-    case "spell":
-      return { type: "spell", id: "proj", at: "@0.00", asset: "DA_Spell_Primary_Air_01", trackImpact: true, impactTimeout: 1.8 };
-    case "custom_spell":
-      return { type: "custom_spell", at: "@0.00", asset: "" };
-    case "hit":
-      return { type: "hit", at: "@0.10", target: "impact", radius: 350, damage: [65, 125], class: "Magical", force: 260 };
-    case "chainstrike":
-      return { type: "chainstrike", at: "@0.00", asset: "lightning", maxStrikes: 5, interval: 0.35, chainRadius: 650, damage: [65, 125], class: "Magical", sfx: "lightning" };
-    case "anim":
-    case "weaponAnim":
-    case "targetAnim":
-      return { type, at: "@0.00", asset: "AM_Spell_Primary_Air_01", rate: 1.0, slot: "FullBody" };
-    default:
-      return { type, at: "@0.00", asset: "" };
-  }
-}
-
-function formatVecOrNum(val) {
-  if (val === undefined || val === null) return "";
-  if (Array.isArray(val)) return val.join(", ");
-  return String(val);
-}
-
-function parseVecOrNum(str) {
-  const s = (str || "").trim();
-  if (!s) return undefined;
-  if (s.includes(",")) {
-    const parts = s.split(",").map((x) => parseFloat(x.trim())).filter((n) => !Number.isNaN(n));
-    return parts.length ? parts : undefined;
-  }
-  const n = parseFloat(s);
-  return Number.isNaN(n) ? undefined : n;
-}
-
-function parseVec3(str) {
-  const s = (str || "").trim();
-  if (!s) return undefined;
-  const parts = s.split(",").map((x) => parseFloat(x.trim()));
-  if (parts.length === 0 || parts.some((n) => Number.isNaN(n))) return undefined;
-  return [parts[0] || 0, parts[1] || 0, parts[2] || 0];
-}
-
-function makeSectionCard(title) {
-  const card = document.createElement("div");
-  card.className = "section-card";
-  const h = document.createElement("h3");
-  h.textContent = title;
-  card.appendChild(h);
-  return card;
-}
-
-function makeBtn(text, cls, onClick) {
-  const b = document.createElement("button");
-  b.type = "button";
-  b.className = `btn ${cls}`;
-  b.textContent = text;
-  b.addEventListener("click", onClick);
-  return b;
-}
-
-function makeTextField(label, value, onChange) {
-  const f = document.createElement("div");
-  f.className = "field";
-  f.innerHTML = `<label>${escapeHtml(label)}</label>`;
-  const inp = document.createElement("input");
-  inp.type = "text";
-  inp.className = "input";
-  inp.value = String(value ?? "");
-  inp.addEventListener("input", () => onChange(inp.value));
-  f.appendChild(inp);
-  return f;
-}
-
-function makeNumberField(label, value, min, step, onChange, allowBlank = false, max = undefined) {
-  const f = document.createElement("div");
-  f.className = "field";
-  f.innerHTML = `<label>${escapeHtml(label)}</label>`;
-  const inp = document.createElement("input");
-  inp.type = "number";
-  inp.className = "input";
-  inp.value = value === "" || value === undefined || value === null ? "" : String(value);
-  if (min !== undefined) inp.min = String(min);
-  if (max !== undefined) inp.max = String(max);
-  if (step !== undefined) inp.step = String(step);
-  inp.addEventListener("input", () => {
-    if (allowBlank && inp.value.trim() === "") {
-      onChange(null);
-      return;
-    }
-    let n = parseFloat(inp.value);
-    if (!Number.isNaN(n)) {
-      if (min !== undefined && n < min) n = min;
-      if (max !== undefined && n > max) n = max;
-      onChange(n);
-    }
-  });
-  f.appendChild(inp);
-  return f;
-}
-
-function makeSpatialTargetField(cue, def, onChange) {
-  const f = document.createElement("div");
-  f.className = "field";
-  f.innerHTML = `<label>Target</label>`;
-
-  const parsed = validateCueTarget(cue.target);
-
-  const sel = document.createElement("select");
-  sel.className = "select";
-
-  if (parsed.mode === "__invalid__") {
-    const invOpt = document.createElement("option");
-    invOpt.value = "__invalid__";
-    invOpt.textContent = `⚠ Invalid: "${parsed.param}"`;
-    invOpt.selected = true;
-    sel.appendChild(invOpt);
-  }
-
-  SPATIAL_TARGET_OPTIONS.forEach((o) => {
-    const opt = document.createElement("option");
-    opt.value = o.value;
-    opt.textContent = o.label;
-    if (o.value === parsed.mode) opt.selected = true;
-    sel.appendChild(opt);
-  });
-
-  const paramWrap = document.createElement("div");
-  paramWrap.className = "target-param-wrap";
-
-  const errEl = document.createElement("div");
-  errEl.className = "field-error";
-
-  const actorCueIds = (Array.isArray(def?.cues) ? def.cues : [])
-    .filter((c) => c && c.type === "actor" && typeof c.id === "string" && c.id.trim() !== "")
-    .map((c) => c.id.trim());
-
-  function updateValidationUI(val) {
-    const check = validateCueTarget(val);
-    sel.classList.toggle("select-invalid", !check.valid && check.mode === "__invalid__");
-    const paramInput = paramWrap.querySelector("input, select");
-    if (paramInput) {
-      paramInput.classList.toggle("input-invalid", !check.valid);
-    }
-    errEl.textContent = check.valid ? "" : (check.error || "Invalid target.");
-    errEl.style.display = check.valid ? "none" : "block";
-  }
-
-  function renderParamControl(mode, initialParam) {
-    paramWrap.innerHTML = "";
-    if (mode === "forward:") {
-      const inp = document.createElement("input");
-      inp.type = "number";
-      inp.className = "input";
-      inp.step = "25";
-      inp.placeholder = "Distance in cm (e.g. 250)";
-      inp.value = initialParam !== "" ? initialParam : "250";
-      inp.addEventListener("input", () => {
-        const raw = inp.value.trim();
-        const combined = `forward:${raw}`;
-        onChange(combined);
-        updateValidationUI(combined);
-      });
-      paramWrap.appendChild(inp);
-      paramWrap.style.display = "block";
-    } else if (mode === "actor:") {
-      const inp = document.createElement("input");
-      inp.type = "text";
-      inp.className = "input";
-      inp.placeholder = actorCueIds.length ? `Actor cue ID (e.g. ${actorCueIds[0]})` : "Actor cue ID (e.g. orb1)";
-      inp.value = initialParam || actorCueIds[0] || "";
-      if (actorCueIds.length) {
-        const listId = `actor-ids-${Math.random().toString(36).slice(2, 8)}`;
-        const dl = document.createElement("datalist");
-        dl.id = listId;
-        actorCueIds.forEach((aid) => {
-          const opt = document.createElement("option");
-          opt.value = aid;
-          dl.appendChild(opt);
-        });
-        inp.setAttribute("list", listId);
-        paramWrap.appendChild(dl);
-      }
-      inp.addEventListener("input", () => {
-        const raw = inp.value.trim();
-        const combined = `actor:${raw}`;
-        onChange(combined);
-        updateValidationUI(combined);
-      });
-      paramWrap.appendChild(inp);
-      paramWrap.style.display = "block";
-    } else {
-      paramWrap.style.display = "none";
-    }
-  }
-
-  sel.addEventListener("change", () => {
-    const mode = sel.value;
-    if (mode === "__invalid__") return;
-    // Remove temporary invalid option once user picks a valid mode
-    const invOpt = sel.querySelector('option[value="__invalid__"]');
-    if (invOpt) invOpt.remove();
-
-    if (mode === "forward:") {
-      const dist = parsed.mode === "forward:" && parsed.param ? parsed.param : "250";
-      renderParamControl("forward:", dist);
-      const val = `forward:${dist}`;
-      onChange(val);
-      updateValidationUI(val);
-    } else if (mode === "actor:") {
-      const aid = parsed.mode === "actor:" && parsed.param ? parsed.param : (actorCueIds[0] || "");
-      renderParamControl("actor:", aid);
-      const val = `actor:${aid}`;
-      onChange(val);
-      updateValidationUI(val);
-    } else {
-      renderParamControl(mode, "");
-      onChange(mode);
-      updateValidationUI(mode);
-    }
-  });
-
-  renderParamControl(parsed.mode, parsed.param);
-  f.append(sel, paramWrap, errEl);
-  updateValidationUI(cue.target);
-  return f;
-}
-
-function makeSelectField(label, value, options, onChange) {
-  const f = document.createElement("div");
-  f.className = "field";
-  f.innerHTML = `<label>${escapeHtml(label)}</label>`;
-  const sel = document.createElement("select");
-  sel.className = "select";
-  options.forEach((o) => {
-    const opt = document.createElement("option");
-    const optVal = typeof o === "object" && o !== null ? o.value : o;
-    const optLabel = typeof o === "object" && o !== null ? o.label : (o === "" ? "(Default / None)" : o);
-    opt.value = optVal;
-    opt.textContent = optLabel;
-    if (optVal === value) opt.selected = true;
-    sel.appendChild(opt);
-  });
-  sel.addEventListener("change", () => onChange(sel.value));
-  f.appendChild(sel);
-  return f;
-}
-
-function makeCheckboxField(label, checked, onChange) {
-  const f = document.createElement("div");
-  f.className = "field";
-  f.innerHTML = `<label>&nbsp;</label>`;
-  const wrap = document.createElement("label");
-  wrap.className = "field-inline";
-  const chk = document.createElement("input");
-  chk.type = "checkbox";
-  chk.checked = checked;
-  chk.addEventListener("change", () => onChange(chk.checked));
-  const lbl = document.createElement("span");
-  lbl.textContent = label;
-  wrap.append(chk, lbl);
-  f.appendChild(wrap);
-  return f;
-}
-
-function escapeHtml(str) {
-  return String(str ?? "")
-    .replaceAll("&", "&amp;")
-    .replaceAll("<", "&lt;")
-    .replaceAll(">", "&gt;")
-    .replaceAll('"', "&quot;");
 }

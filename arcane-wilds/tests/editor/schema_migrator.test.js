@@ -9,7 +9,7 @@ import {
   detectKind,
   migrateDocument,
   buildExportEnvelope,
-} from "../../ue4ss/Mods/ArcaneWilds/editor/js/schema_migrator.js";
+} from "../../ue4ss/Mods/ArcaneWilds/editor/src/schema_migrator.js";
 
 describe("schema_migrator", () => {
   describe("stripJsonc & parseJsonc", () => {

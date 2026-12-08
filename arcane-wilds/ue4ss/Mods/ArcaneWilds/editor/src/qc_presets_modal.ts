@@ -16,7 +16,7 @@ function escapeHtml(str) {
 }
 
 function cleanBindingForPreset(b) {
-  const out = {
+  const out: Record<string, any> = {
     enabled: b.enabled !== false,
     modifier: normalizeMod(b.modifier || "BLOCK"),
     keys: parseKeysArray(b.keys),
@@ -29,7 +29,7 @@ function cleanBindingForPreset(b) {
     const cleanUps = b.upgrades
       .filter((u) => u && String(u.target || "").trim())
       .map((u) => {
-        const uObj = { target: String(u.target).trim() };
+        const uObj: Record<string, any> = { target: String(u.target).trim() };
         if (u.requiredMagicLevel != null && Number(u.requiredMagicLevel) > 0) {
           uObj.requiredMagicLevel = Number(u.requiredMagicLevel);
         }
@@ -224,6 +224,22 @@ function formatTargetSummary(b) {
 }
 
 export class QuickCastPresetsModal {
+  modalEl: any;
+  titleEl: any;
+  bodyEl: any;
+  footerEl: any;
+  getState: any;
+  getUserPresets: any;
+  onApplyPreset: any;
+  onSaveUserPresets: any;
+  activeView: string;
+  selectedPresetId: any;
+  loadMode: string;
+  disableDefaultsOnApply: boolean;
+  saveName: string;
+  saveDescription: string;
+  saveIncludeDefaults: boolean;
+
   constructor({
     modalEl,
     titleEl,

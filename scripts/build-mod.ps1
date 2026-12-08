@@ -328,6 +328,21 @@ if ($builtPakFiles.Count -eq 0 -and (Test-Path $staticPaksDir)) {
     $builtPakFiles += @(Get-ChildItem -Path $staticPaksDir -File | Where-Object { $_.Extension -in ".pak", ".utoc", ".ucas" } | ForEach-Object { $_.FullName })
 }
 
+# Compile TypeScript Spell Studio editor (editor/src -> editor/dist) if present so release archives ship prebuilt JS
+$editorSrcDir = Join-Path $srcModDir "editor\src"
+if (Test-Path -LiteralPath $editorSrcDir -PathType Container) {
+    Write-Host "[Editor] Building TypeScript Spell Studio (npm run build:editor)..." -ForegroundColor Cyan
+    Push-Location $repoRoot
+    try {
+        & npm run build:editor
+        if ($LASTEXITCODE -ne 0) {
+            throw "TypeScript editor build failed (Exit Code: $LASTEXITCODE)."
+        }
+    } finally {
+        Pop-Location
+    }
+}
+
 $stageRoot = Join-Path $env:TEMP "rsdw-build-$modName"
 if (Test-Path $stageRoot) { Remove-Item $stageRoot -Recurse -Force }
 New-Item -ItemType Directory -Force -Path $stageRoot | Out-Null
@@ -354,9 +369,13 @@ if ($hasPak) {
     $archiveInputPath = Join-Path $stageRoot "ue4ss"
 }
 
-# Strip local snapshots, logs, runtime layout overrides, exports, backups, dev config overlays, and detected catalogs from release archive
+# Strip local snapshots, logs, runtime layout overrides, exports, backups, dev config overlays, detected catalogs, and raw TS sources from release archive
 Get-ChildItem -Path $stageRoot -Recurse -Include "snapshots","exports","*.log","*.bak","panel_layouts.lua","detected_catalog.json","config.dev.txt" |
     Remove-Item -Recurse -Force -ErrorAction SilentlyContinue
+$stagedEditorSrc = Join-Path $stagedModDir "editor\src"
+if (Test-Path -LiteralPath $stagedEditorSrc -PathType Container) {
+    Remove-Item -LiteralPath $stagedEditorSrc -Recurse -Force
+}
 
 # Apply dev config overlay (config.dev.txt -> staged config.txt) for non-production builds
 $srcDevConfig = Join-Path $srcModDir "config.dev.txt"

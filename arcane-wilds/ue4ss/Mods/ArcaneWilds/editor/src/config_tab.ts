@@ -63,6 +63,15 @@ const SPELL_PICKER_KEYS = new Set([
 ]);
 
 export class ConfigTab {
+  containerEl: any;
+  searchEl: any;
+  badgeEl: any;
+  modeBadgeEl: any;
+  getState: any;
+  getSpellNames: any;
+  onDirty: any;
+  filterText: string;
+
   constructor({ containerEl, searchEl, badgeEl, modeBadgeEl, getState, getSpellNames, onDirty }) {
     this.containerEl = containerEl;
     this.searchEl = searchEl;
@@ -281,7 +290,7 @@ export class ConfigTab {
       }
     };
 
-    let syncControlVisual = () => {};
+    let syncControlVisual: (v?: any) => void = () => {};
 
     if (setting.type === "toggle") {
       const toggleLabel = document.createElement("label");
