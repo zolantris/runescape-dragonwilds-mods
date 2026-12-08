@@ -2375,4 +2375,74 @@ T.Suite("combat_engine coverage", function()
             T.AssertFalse(state.HasMagicWeaponEquipped)
         end)
     end)
+
+    T.Test("regression: unarmed or non-magic weapon falls back to worn armor power level and ignores non-magic DamageMultiplier", function()
+        Mock.Reset()
+        ProgressionScaling.ClearCache()
+
+        WithUserdataMocks(function()
+            local headData = MakeUObj("WearableEquipmentData /Game/ITEM_Helm_T5.ITEM_Helm_T5", { PowerLevel = 5 })
+            local bodyData = MakeUObj("WearableEquipmentData /Game/ITEM_Body_T5.ITEM_Body_T5", { PowerLevel = 5 })
+            local legsData = MakeUObj("WearableEquipmentData /Game/ITEM_Legs_T5.ITEM_Legs_T5", { PowerLevel = 5 })
+            local headItem = MakeUObj("WearableEquipment /Game/HeadItem", { ItemData = headData })
+            local bodyItem = MakeUObj("WearableEquipment /Game/BodyItem", { ItemData = bodyData })
+            local legsItem = MakeUObj("WearableEquipment /Game/LegsItem", { ItemData = legsData })
+
+            local slots = { [0] = headItem, [1] = bodyItem, [2] = legsItem }
+            local loadout = MakeUObj("LoadoutComponent /Game/Loadout", {
+                GetEquipmentFromSlot = function(_, s) return slots[s] end,
+                GetPowerLevel = function() return 2 end
+            })
+            local pc = MakeUObj("DominionPlayerController /Game/PC", {
+                GetLoadout = function() return loadout end
+            })
+
+            -- Case 1: Holding a non-magic tool/unarmed item with DamageMultiplier = 0.25 -> MUST use Tier 5 armor (5.4x), NOT 0.25x!
+            local toolData = MakeUObj("HeldEquipmentData /Game/ITEM_Torch.ITEM_Torch", {
+                AmmoType = 0,
+                DamageMultiplier = 0.25,
+                PowerLevel = 1
+            })
+            local eqComp = MakeUObj("PlayerEquipmentComponent /Game/Eq", {
+                GetHeldEquipmentDataRight = function() return toolData end
+            })
+            local pawn = MakeUObj("DominionPlayerCharacter /Game/Pawn", {
+                Controller = pc,
+                GetPlayerEquipmentComponent = function() return eqComp end
+            })
+
+            local multTool, brkTool = ProgressionScaling.ComputeDamageMultiplier({}, pc, pawn, { shortName = "WaterBlast" }, { dmgScale = "staff" })
+            T.AssertNear(multTool, 5.4, 0.001)
+            T.AssertNear(brkTool.weaponMult, 1.0, 0.001)
+            T.AssertEq(brkTool.tierSource, "equipmentPowerLevel")
+
+            -- Case 2: Holding a Tier 5 Sword (DamageMultiplier = 5.4, non-magic) -> MUST NOT double-multiply (5.4 * 5.4); uses armor 5.4x!
+            local swordData = MakeUObj("HeldEquipmentData /Game/ITEM_Sword_T5.ITEM_Sword_T5", {
+                AmmoType = 2,
+                DamageMultiplier = 5.4,
+                PowerLevel = 5
+            })
+            eqComp.GetHeldEquipmentDataRight = function() return swordData end
+            local multSword, brkSword = ProgressionScaling.ComputeDamageMultiplier({}, pc, pawn, { shortName = "WaterBlast" }, { dmgScale = "staff" })
+            T.AssertNear(multSword, 5.4, 0.001)
+            T.AssertNear(brkSword.weaponMult, 1.0, 0.001)
+
+            -- Case 3: Empty Loadout slots, falls back to PlayerEquipmentComponent.Current*Wearable (PowerLevel = 4 -> 4.1x)
+            slots = {}
+            loadout.GetPowerLevel = function() return 0 end
+            eqComp.GetHeldEquipmentDataRight = function() return nil end
+            eqComp.CurrentHeadWearable = MakeUObj("WearableEquipmentData /Game/Helm_T4", { PowerLevel = 4 })
+            eqComp.CurrentBodyWearable = MakeUObj("WearableEquipmentData /Game/Body_T4", { PowerLevel = 4 })
+            local multWearable, brkWearable = ProgressionScaling.ComputeDamageMultiplier({}, pc, pawn, { shortName = "WaterBlast" }, { dmgScale = "staff" })
+            T.AssertNear(multWearable, 4.1, 0.001)
+            T.AssertEq(brkWearable.tierSource, "equipmentPowerLevel")
+
+            -- Case 4: Truly naked & unarmed (no armor, no weapon) -> NoStaffDamageMultiplier (0.50x)
+            eqComp.CurrentHeadWearable = nil
+            eqComp.CurrentBodyWearable = nil
+            local multNaked, brkNaked = ProgressionScaling.ComputeDamageMultiplier({}, pc, pawn, { shortName = "WaterBlast" }, { dmgScale = "staff" })
+            T.AssertNear(multNaked, 0.50, 0.001)
+            T.AssertEq(brkNaked.tierSource, "unarmedFallback")
+        end)
+    end)
 end)

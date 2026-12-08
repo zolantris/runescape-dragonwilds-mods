@@ -1,4 +1,4 @@
-name: Lua Tests & Coverage
+name: Tests & Coverage
 
 on:
   pull_request:
@@ -8,6 +8,10 @@ on:
     paths:
       - "**/*.lua"
       - "**/*.json"
+      - "**/*.js"
+      - "package.json"
+      - "package-lock.json"
+      - "vitest.config.js"
       - "scripts/validate_json.py"
       - ".github/workflows/arcane-wilds-tests.yml"
   workflow_dispatch:
@@ -69,3 +73,58 @@ jobs:
           done
 
           exit "$failed"
+
+  js-tests:
+    name: JS Rendering Tests & Coverage
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - name: Detect JS changes
+        id: changes
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            echo "js=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          if [ "${{ github.event_name }}" = "pull_request" ]; then
+            BASE_REF="origin/${{ github.base_ref }}"
+            CHANGED=$(git diff --name-only "${BASE_REF}...HEAD")
+          else
+            BEFORE="${{ github.event.before }}"
+            if [ -z "$BEFORE" ] || [ "$BEFORE" = "0000000000000000000000000000000000000000" ]; then
+              echo "js=true" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+            CHANGED=$(git diff --name-only "${BEFORE}...HEAD")
+          fi
+
+          if echo "$CHANGED" | grep -Eq '(^|/)(package\.json|package-lock\.json|vitest\.config\.js)$|\.js$'; then
+            echo "JS changes detected; running Vitest suite."
+            echo "js=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "No JS changes in delta; skipping npm ci and Vitest."
+            echo "js=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Setup Node.js
+        if: steps.changes.outputs.js == 'true'
+        uses: actions/setup-node@v4
+        with:
+          node-version: "lts/*"
+          cache: "npm"
+
+      - name: Install dependencies
+        if: steps.changes.outputs.js == 'true'
+        run: npm ci
+
+      - name: Run Vitest tests with coverage
+        if: steps.changes.outputs.js == 'true'
+        run: npm run test:coverage

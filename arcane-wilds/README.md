@@ -1,4 +1,4 @@
-# Arcane Wilds (`ArcaneWilds` v1.3.1)
+# Arcane Wilds (`ArcaneWilds` v1.4.0)
 
 **Arcane Wilds** rips off the training wheels for *RuneScape: Dragonwilds*. Cast combat and **near-instant utility spells** on the move, unlock **Agility-scaled multi-jumps and air dashes**, bind **KB/M and controller Quick-Cast hotkeys** for both combat and utility magic, weave high-speed cross-element combos, and build your own custom spells in a live visual editor—all with **zero vanilla asset overrides**.
 

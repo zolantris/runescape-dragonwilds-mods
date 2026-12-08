@@ -52,17 +52,25 @@ function CombatEngine.IsPlayerDead(pawn)
     return dead
 end
 
+local function SafeIsValid(obj)
+    if not obj then return false end
+    local t = type(obj)
+    if t ~= "userdata" and t ~= "table" then return false end
+    local ok, valid = pcall(function() return obj.IsValid and obj:IsValid() == true end)
+    return ok and valid == true
+end
+
 -- Returns (hasTag, canQuery) for combatMagic.CastingTag on GameplayTagsComponent.
 -- canQuery is true when the component exposes a tag-presence or tag-count query method.
 function CombatEngine.HasStuckCastingTag(combatMagic)
-    if not combatMagic or not combatMagic:IsValid() then
+    if not SafeIsValid(combatMagic) then
         return false, false
     end
     local hasTag, canQuery = false, false
     pcall(function()
         local castingTag = combatMagic.CastingTag
         local tagsComp = combatMagic.GameplayTagsComponent
-        if castingTag == nil or not tagsComp or not tagsComp:IsValid() then
+        if castingTag == nil or not SafeIsValid(tagsComp) then
             return
         end
         if tagsComp.GetTagCount then
@@ -545,14 +553,19 @@ function CombatEngine.EnforceCastingLockoutGuard(config, state, pawn, combatMagi
 
     -- Ongoing safety sweep: if holding a non-magic weapon (e.g. melee) with no active spell actor
     -- or mod cast state, drain any lingering CastingTag so primary/secondary melee attacks never lock out.
+    -- Throttle to 2Hz so we don't marshal FGameplayTag structs through UE4SS at 40Hz (especially on launch).
     if not hasMagicWeapon and not hasModCastState and curActor == nil then
-        local hasStuckTag, canQuery = CombatEngine.HasStuckCastingTag(combatMagic)
-        if canQuery and hasStuckTag then
-            CombatEngine.ClearStuckCastingLockout(combatMagic, pawn, debugLogFn, "stuck-casting-tag-non-magic", true)
-            if logFn then
-                logFn("Casting lockout guard triggered (stuck-casting-tag-non-magic) -> cleared lingering CastingTag")
+        local lastTagCheck = tonumber(state._LastNonMagicTagSweepAt) or 0
+        if (curTime - lastTagCheck) >= 0.5 then
+            state._LastNonMagicTagSweepAt = curTime
+            local hasStuckTag, canQuery = CombatEngine.HasStuckCastingTag(combatMagic)
+            if canQuery and hasStuckTag then
+                CombatEngine.ClearStuckCastingLockout(combatMagic, pawn, debugLogFn, "stuck-casting-tag-non-magic", true)
+                if logFn then
+                    logFn("Casting lockout guard triggered (stuck-casting-tag-non-magic) -> cleared lingering CastingTag")
+                end
+                return true, "stuck-casting-tag-non-magic"
             end
-            return true, "stuck-casting-tag-non-magic"
         end
     end
 
@@ -975,32 +988,35 @@ function CombatEngine.InstallVanillaCastDamageGuardHook(state, debugLogFn)
     local fnPath = "/Script/Dominion.PlayerMagicComponent:Multicast_SendPayloadForSpellCasting"
     local okReg, errReg = pcall(function()
         RegisterHook(fnPath, function(selfObj)
-            -- In multiplayer co-op, Multicast_SendPayloadForSpellCasting fires for EVERY player's
-            -- UPlayerMagicComponent. Ignore remote players so they never interfere with the local player.
-            local localCM = state._LocalCombatMagic
-            if localCM and selfObj then
-                local okMatch, isLocal = pcall(function()
-                    local a = selfObj.get and selfObj:get() or selfObj
-                    return SpellActorKey(a) == SpellActorKey(localCM)
-                end)
-                if okMatch and not isLocal then
+            pcall(function()
+                -- In multiplayer co-op, Multicast_SendPayloadForSpellCasting fires for EVERY player's
+                -- UPlayerMagicComponent. Ignore remote players so they never interfere with the local player.
+                local localCM = state._LocalCombatMagic
+                if localCM and selfObj then
+                    local okMatch, isLocal = pcall(function()
+                        if not localCM:IsValid() then return true end
+                        local a = selfObj.get and selfObj:get() or selfObj
+                        return SpellActorKey(a) == SpellActorKey(localCM)
+                    end)
+                    if okMatch and not isLocal then
+                        return
+                    end
+                end
+                local now = os.clock()
+                local pending = tonumber(state._PendingModMulticastCount) or 0
+                local lastAt = tonumber(state._PendingModMulticastAt) or 0
+                if pending > 0 and (now - lastAt) <= 0.25 then
+                    state._PendingModMulticastCount = pending - 1
                     return
                 end
-            end
-            local now = os.clock()
-            local pending = tonumber(state._PendingModMulticastCount) or 0
-            local lastAt = tonumber(state._PendingModMulticastAt) or 0
-            if pending > 0 and (now - lastAt) <= 0.25 then
-                state._PendingModMulticastCount = pending - 1
-                return
-            end
-            state._PendingModMulticastCount = 0
-            if SpellScanner.HasModifiedSpellDamage and SpellScanner.HasModifiedSpellDamage() then
-                local restored = SpellScanner.RestoreAllSpellDamage()
-                if debugLogFn and restored > 0 then
-                    debugLogFn(string.format("Vanilla cast detected -> restored %d scaled spell damage module(s)", restored))
+                state._PendingModMulticastCount = 0
+                if SpellScanner.HasModifiedSpellDamage and SpellScanner.HasModifiedSpellDamage() then
+                    local restored = SpellScanner.RestoreAllSpellDamage()
+                    if debugLogFn and restored > 0 then
+                        debugLogFn(string.format("Vanilla cast detected -> restored %d scaled spell damage module(s)", restored))
+                    end
                 end
-            end
+            end)
         end)
     end)
     if okReg then

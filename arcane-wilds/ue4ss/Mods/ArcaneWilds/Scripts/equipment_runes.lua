@@ -1105,7 +1105,7 @@ function EquipmentRunes.InstallEquipmentSwapHooks(state, combatMagic, logFn, deb
     for _, fnPath in ipairs(hookTargets) do
         local okReg, errReg = pcall(function()
             RegisterHook(fnPath, function(selfObj)
-                OnEquipmentChangedCallback(selfObj, state, combatMagic, debugLogFn, fnPath)
+                pcall(OnEquipmentChangedCallback, selfObj, state, combatMagic, debugLogFn, fnPath)
             end)
         end)
         if logFn then

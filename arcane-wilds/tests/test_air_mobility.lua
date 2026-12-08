@@ -234,6 +234,7 @@ T.Suite("AirMobility - Forward Direction & Air Surge", function()
             EnableMultiJump = true,
             AirJumpMaxCount = 5,
             EnableAirSurge = true,
+            AirSurgeSkipFirstAirPress = false,
             AirSurgeKey = "B",
             AirSurgeSpeed = 1400.0,
             AirSurgeDuration = 0.25,
@@ -278,6 +279,7 @@ T.Suite("AirMobility - Forward Direction & Air Surge", function()
         local cfg = {
             EnableAirSurge = true,
             AirSurgeAirOnly = true,
+            AirSurgeSkipFirstAirPress = false,
             AirSurgeKey = "B,GP_B",
             AirSurgeSpeed = 1400.0,
             AirSurgeDuration = 0.25,
@@ -339,7 +341,7 @@ T.Suite("AirMobility - Forward Direction & Air Surge", function()
             isFalling = true,
             keysDown = { LeftAlt = true },
         })
-        local cfg = { EnableAirSurge = true, AirSurgeAirOnly = true, AirSurgeKey = "AUTO", AirSurgeSpeed = 1400, AirSurgeDuration = 0.25, AirSurgeCooldown = 0.35 }
+        local cfg = { EnableAirSurge = true, AirSurgeAirOnly = true, AirSurgeSkipFirstAirPress = false, AirSurgeKey = "AUTO", AirSurgeSpeed = 1400, AirSurgeDuration = 0.25, AirSurgeCooldown = 0.35 }
         T.AssertTrue(AirMobility.Tick(10.5, cfg, state, pc, pawn))
         T.AssertEq(#launches, 1)
     end)
@@ -386,6 +388,67 @@ T.Suite("AirMobility - Timeline Surge Cue", function()
         T.AssertNear(cue.params.gravityScale, 0.0, 1e-6)
         T.AssertEq(cue.params.direction, "input")
         T.AssertTrue(cue.params.airOnly)
+    end)
+
+    T.Test("Camera-aimed surge follows ControlRotation pitch+yaw and clamps to minPitch/maxPitch", function()
+        Mock.Reset()
+        local cue, err = TimelineParser.ParseJsonCue({
+            type = "surge",
+            at = "@0.00",
+            speed = 1000,
+            duration = 0.25,
+            direction = "camera",
+            minPitch = -30,
+            maxPitch = 60,
+        })
+        T.AssertNil(err)
+        T.AssertEq(cue.params.direction, "camera")
+        T.AssertNear(cue.params.minPitch, -30, 1e-6)
+        T.AssertNear(cue.params.maxPitch, 60, 1e-6)
+
+        local pitchVal, yawVal = 30.0, 0.0
+        local pawn, pc, mc = MakePawnAndPC({ controlYaw = 0, isFalling = true })
+        pc.GetControlRotation = function() return { Pitch = pitchVal, Yaw = yawVal, Roll = 0.0 } end
+        local state = {}
+
+        -- 1) Looking up +30 deg (within default [-45, 45])
+        T.AssertTrue(AirMobility.ExecuteSurgeCue(1.0, {
+            speed = 1000, dur = 0.25, gravityScale = 0.0, direction = "camera", preserveMomentum = false,
+        }, state, pc, pawn))
+        T.AssertNear(mc.Velocity.X, math.cos(math.rad(30)) * 1000, 1e-2)
+        T.AssertNear(mc.Velocity.Y, 0.0, 1e-2)
+        T.AssertNear(mc.Velocity.Z, math.sin(math.rad(30)) * 1000, 1e-2)
+
+        -- 2) Looking steeply down (UE5 wrapped 290 deg = -70 deg) -> clamped to default -45 deg
+        pitchVal = 290.0
+        T.AssertTrue(AirMobility.ExecuteSurgeCue(2.0, {
+            speed = 1000, dur = 0.25, gravityScale = 0.0, direction = "camera", preserveMomentum = false,
+        }, state, pc, pawn))
+        T.AssertNear(mc.Velocity.X, math.cos(math.rad(-45)) * 1000, 1e-2)
+        T.AssertNear(mc.Velocity.Z, math.sin(math.rad(-45)) * 1000, 1e-2)
+
+        -- 3) Custom bounds: minPitch=0 (no diving), maxPitch=60
+        pitchVal = 340.0 -- -20 deg -> clamped to 0 deg
+        T.AssertTrue(AirMobility.ExecuteSurgeCue(3.0, {
+            speed = 1000, dur = 0.25, gravityScale = 0.0, direction = "camera",
+            minPitch = 0, maxPitch = 60, preserveMomentum = false,
+        }, state, pc, pawn))
+        T.AssertNear(mc.Velocity.X, 1000.0, 1e-2)
+        T.AssertNear(mc.Velocity.Z, 0.0, 1e-2)
+
+        pitchVal = 75.0 -- +75 deg -> clamped to +60 deg
+        T.AssertTrue(AirMobility.ExecuteSurgeCue(4.0, {
+            speed = 1000, dur = 0.25, gravityScale = 0.0, direction = "camera",
+            minPitch = 60, maxPitch = 0, preserveMomentum = false, -- swapped bounds auto-normalized
+        }, state, pc, pawn))
+        T.AssertNear(mc.Velocity.X, math.cos(math.rad(60)) * 1000, 1e-2)
+        T.AssertNear(mc.Velocity.Z, math.sin(math.rad(60)) * 1000, 1e-2)
+
+        -- 4) Missing controller falls back to horizontal forward (pitch = 0)
+        T.AssertTrue(AirMobility.ExecuteSurgeCue(5.0, {
+            speed = 1000, dur = 0.25, gravityScale = 0.0, direction = "camera", preserveMomentum = false,
+        }, state, nil, pawn))
+        T.AssertNear(mc.Velocity.Z, 0.0, 1e-2)
     end)
 
     T.Test("ExecuteSurgeCue launches in requested cardinal direction, respects airOnly, and suspends/restores gravity", function()
@@ -452,6 +515,7 @@ T.Suite("AirMobility - Timeline Surge Cue", function()
                 AirSurgeSpeed = 1400,
                 AirSurgeDuration = 0.2,
                 AirSurgeCooldown = 0.2,
+                AirSurgeSkipFirstAirPress = false,
             }
             local maxCharges, agiLvl = AirMobility.ComputeMaxAirSurges(cfg, pc, pawn)
             T.AssertEq(maxCharges, 3)
@@ -511,6 +575,7 @@ T.Suite("AirMobility - Timeline Surge Cue", function()
                 AirSurgeBaseCharges = 1,
                 AirSurgeAgilityLevelsPerCharge = 20,
                 AirSurgeKey = "LeftControl",
+                AirSurgeSkipFirstAirPress = false,
                 AirSurgeCooldown = 0.2,
             }
             local firedSpells = {}
@@ -691,30 +756,35 @@ T.Suite("AirMobility - Timeline Surge Cue", function()
         T.AssertEq(resetCalls, 2)
     end)
 
-    T.Test("regression: quick tap + release with EnableHoldAirSurge=true does NOT cancel surge gravity early", function()
+    T.Test("regression: quick tap + release with EnableHoldAirSurge=true fires tap on release (<150ms) and hold (>=150ms) fires hover only", function()
         Mock.Reset()
         local pawn, pc, mc, _, _, keysDown = MakePawnAndPC({ actorYaw = 0, gravityScale = 1.5, isFalling = true, keysDown = { LeftControl = true } })
         local state = {}
         local cfg = {
             EnableAirSurge = true,
             EnableHoldAirSurge = true,
+            AirSurgeSkipFirstAirPress = false,
             AirSurgeSpell = "MyAirSurgeDirectional",
-            AirSurgeHoldSpell = "MyAirSurgeDirectional",
+            AirSurgeHoldSpell = "MyAirSurgeHover",
             AirSurgeKey = "LeftControl",
             AirSurgeCooldown = 0.1,
         }
-        local triggerFn = function()
+        local firedSpells = {}
+        local triggerFn = function(name)
+            table.insert(firedSpells, name)
             return AirMobility.ExecuteSurgeCue(10.0, { speed = 1400, liftZ = 500, dur = 2.0, gravityScale = 0.0, direction = "forward" }, state, pc, pawn)
         end
 
-        -- Tap at t=10.0
-        T.AssertTrue(AirMobility.Tick(10.0, cfg, state, pc, pawn, nil, triggerFn))
-        T.AssertNear(mc.GravityScale, 0.0, 1e-6)
+        -- Press at t=10.0 -> deferred (does NOT fire tap or hover yet)
+        T.AssertFalse(AirMobility.Tick(10.0, cfg, state, pc, pawn, nil, triggerFn))
+        T.AssertEq(#firedSpells, 0)
         T.AssertFalse(state._HoldSurgeActive)
 
-        -- Release at t=10.05 (< 0.20s hold threshold) -> GravityScale MUST stay 0.0 for full 2.0s!
+        -- Release at t=10.05 (< 150ms) -> IMMEDIATELY fires tap Air Surge, GravityScale stays 0.0 for full 2.0s!
         keysDown.LeftControl = false
-        AirMobility.Tick(10.05, cfg, state, pc, pawn, nil, triggerFn)
+        T.AssertTrue(AirMobility.Tick(10.05, cfg, state, pc, pawn, nil, triggerFn))
+        T.AssertEq(#firedSpells, 1)
+        T.AssertEq(firedSpells[1], "MyAirSurgeDirectional")
         T.AssertNear(mc.GravityScale, 0.0, 1e-6)
 
         -- Still 0.0 at t=11.5, restored to 1.5 after t=12.0
@@ -722,6 +792,56 @@ T.Suite("AirMobility - Timeline Surge Cue", function()
         T.AssertNear(mc.GravityScale, 0.0, 1e-6)
         AirMobility.Tick(12.1, cfg, state, pc, pawn, nil, triggerFn)
         T.AssertNear(mc.GravityScale, 1.5, 1e-6)
+
+        -- Now press and hold >= 150ms -> fires ONLY Hover, never tap!
+        firedSpells = {}
+        keysDown.LeftControl = true
+        T.AssertFalse(AirMobility.Tick(13.0, cfg, state, pc, pawn, nil, triggerFn))
+        T.AssertEq(#firedSpells, 0)
+        T.AssertTrue(AirMobility.Tick(13.16, cfg, state, pc, pawn, nil, triggerFn))
+        T.AssertEq(#firedSpells, 1)
+        T.AssertEq(firedSpells[1], "MyAirSurgeHover")
+        -- Releasing after hold does NOT fire tap Air Surge
+        keysDown.LeftControl = false
+        AirMobility.Tick(13.20, cfg, state, pc, pawn, nil, triggerFn)
+        T.AssertEq(#firedSpells, 1)
+    end)
+
+    T.Test("AirSurgeSkipFirstAirPress skips 1st air tap for built-in air dodge and fires on 2nd tap", function()
+        Mock.Reset()
+        local isFalling = true
+        local pawn, pc, _, _, _, keysDown = MakePawnAndPC({ actorYaw = 0, isFalling = true, keysDown = { LeftControl = true } })
+        pawn.CharacterMovement.IsFalling = function() return isFalling end
+        local state = {}
+        local cfg = {
+            EnableAirSurge = true,
+            EnableHoldAirSurge = false,
+            AirSurgeSpell = "AirSurgeDirectional",
+            AirSurgeKey = "LeftControl",
+            AirSurgeCooldown = 0.1,
+        }
+        local fired = 0
+        local triggerFn = function() fired = fired + 1; return true end
+
+        -- 1st air press -> skipped so built-in air dodge runs cleanly
+        T.AssertFalse(AirMobility.Tick(1.0, cfg, state, pc, pawn, nil, triggerFn))
+        T.AssertEq(fired, 0)
+
+        -- 2nd air press -> fires AirSurge
+        keysDown.LeftControl = false
+        AirMobility.Tick(1.1, cfg, state, pc, pawn, nil, triggerFn)
+        keysDown.LeftControl = true
+        T.AssertTrue(AirMobility.Tick(1.3, cfg, state, pc, pawn, nil, triggerFn))
+        T.AssertEq(fired, 1)
+
+        -- Landing resets counter so 1st press after next jump is skipped again
+        keysDown.LeftControl = false
+        isFalling = false
+        AirMobility.Tick(1.5, cfg, state, pc, pawn, nil, triggerFn)
+        isFalling = true
+        keysDown.LeftControl = true
+        T.AssertFalse(AirMobility.Tick(1.8, cfg, state, pc, pawn, nil, triggerFn))
+        T.AssertEq(fired, 1)
     end)
 end)
 

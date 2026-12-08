@@ -38,3 +38,8 @@ _site/
 
 # Extracted UE5 crash summaries
 .crash-logs/
+
+# Node.js / Vitest
+node_modules/
+coverage/
+coverage-*/

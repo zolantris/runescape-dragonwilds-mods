@@ -4,7 +4,7 @@
     "id": "AgilityAddsStamina",
     "name": "Agility Adds Stamina",
     "author": "Community",
-    "version": "1.0.0",
+    "version": "1.0.1",
     "description": "Grants configurable runtime-only Max Stamina bonus based on your Agility skill level without modifying character save files."
   },
   "config": {

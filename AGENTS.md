@@ -34,9 +34,62 @@ This monorepo contains modular **UE4SS** Lua mods for *RuneScape: Dragonwilds* (
    - Ensure new features and modified branches are covered by tests and do not regress coverage on touched modules.
    - Standard LCOV output is supported via `-LcovPath <path>` (e.g. `arcane-wilds/tests/coverage.lcov`, gitignored) and floor enforcement via `-MinCoverage <percent>`.
 
+## Mandatory JS / Editor Testing & Coverage Requirements
+
+1. **Tests Required for All JS / Editor Changes**
+   - Every new feature, rendering change, state transition, or bug fix in the Spell Studio web editor (`arcane-wilds/ue4ss/Mods/ArcaneWilds/editor/js/`) **must** include Vitest rendering/unit tests under `arcane-wilds/tests/editor/*.test.js` (running in `happy-dom`).
+   - Before finishing any JS or editor change, run the Vitest suite with coverage and confirm **zero failures**:
+     ```powershell
+     npm run test:coverage
+     ```
+
+2. **Coverage Targets (All Test Types: Lua & JS)**
+   - **Hard minimum of 90% coverage (global and per-file)** across all test types (Lua `--min-coverage 90 --min-file-coverage 90`, and JS `perFile: true` with `lines`, `functions`, `statements`, and `branches` at `90` in `vitest.config.js`).
+   - **Target 95%+ coverage**: Always aim for **95%+** coverage on every new and modified file so the suite stays comfortably above the 90% floor rather than hovering at the limit.
+
+## Crash Prevention & Defensive UE4SS Lua Rules
+
+Mods must **never** risk crashing the game. Treat every UE4SS `UObject`, hook parameter, nested property, and external/config value as potentially `nil`, undefined, or stale/GC'd:
+
+1. **Never Access Undefined, `nil`, or Invalid Values Blindly**
+   - Always check `val ~= nil` (and `IsValidUObject(obj)` for any UE4SS `UObject`) before indexing properties, chaining lookups (`a.b.c`), or calling methods (`obj:Fn()`).
+   - Wrap UE4SS `UProperty` reads/writes, `UFunction` calls, and `FindFirstOf`/`FindAllOf`/`StaticFindObject` lookups in `pcall`.
+   - **Warn if expected, then bail out safely**: When a value is expected to be present (e.g., player pawn, controller, component, spell/data asset, hook context, or required config field) and is `nil`, undefined, or invalid, log a clear warning (rate-limited if inside a tick/loop) and return early—never attempt to dereference it or pass it onward.
+
+2. **Re-Validate Cached & Deferred `UObject`s Before Native Calls**
+   - Any `UObject` stored across ticks or passed into `ExecuteInGameThread` / `ExecuteWithDelay` can be garbage-collected before use.
+   - Always re-verify `IsValidUObject(obj)` immediately before passing any `UObject` as an argument to native UE5 `UFunction`s (e.g., `ApplyRadialDamage`, `ApplyGameplayEffect`, `SetAttacksDisabled`, `SetMovementDisabled`), because `pcall` cannot catch a native C++ access violation caused by a dangling `UObject*`.
+
+3. **Thread Safety & Hook/Callback Guards**
+   - **Never** read/write `UObject` properties or call `UFunction`s synchronously inside `NotifyOnNewObject`, `RegisterKeyBind`, `LoopAsync`, or `ExecuteWithDelay`—defer all UE5 object work to `ExecuteInGameThread`.
+   - Wrap the body of every `RegisterHook`, `NotifyOnNewObject`, and `ExecuteInGameThread` callback in `pcall` so unhandled Lua errors never escape into UE4SS C++ hooks.
+   - Avoid mutating shared UE5 assets (`UAnimMontage.RateScale`, root-motion flags, `UNiagaraSystem` / `UNiagaraEffectType` scalability structs) while they may be actively evaluated on parallel Anim/Niagara threads.
+
+## Performance & Stutter Prevention Rules
+
+UE4SS Lua runs directly on the Unreal **Game Thread** whenever inside `ExecuteInGameThread` or hooks. Every millisecond spent in Lua stalls frame rendering and causes visible hitching/stuttering:
+
+1. **Never Call `FindAllOf` or `FindFirstOf` in High-Frequency Ticks or Per-Strike Loops**
+   - `FindAllOf` scans the entire `GUObjectArray` and is one of the primary causes of Game Thread hitches.
+   - Cache stable singletons (such as `DominionPlayerController`, `PlayerController`, `UWorld`, and resolved `UDataAsset`/`UNiagaraSystem` objects) and re-validate with `IsValidUObject(obj)` instead of calling `FindFirstOf` every tick.
+   - For multi-hit/barrage abilities (e.g., `chainstrike`), cache discovered nearby actors (`FindAllOf("DominionAICharacter")`) with a short TTL (e.g., `0.5s`) and refresh live positions on the cached valid actors rather than rescanning `GUObjectArray` on every strike.
+   - Throttle periodic world/player scans (`FindAllOf("DominionPlayerCharacter")`, `SpellScanner.ScanAndPatchSpells`) to long intervals (`5s–15s+`) once initial world discovery succeeds.
+
+2. **Avoid Synchronous Disk I/O & Redundant Re-Parsing on the Game Thread**
+   - Never read/parse config or JSON files every frame or sub-second (`< 1.5s`) on the Game Thread.
+   - Skip rebuilding registries or re-parsing JSON/combo rules when the underlying file contents or discovered spell summary have not changed.
+
+3. **Cap Concurrent Spawned VFX & Avoid Redundant Asset Mutations**
+   - When spawning Niagara systems repeatedly (barrages, rapid casts), cap concurrent active VFX components (e.g., deactivate/destroy the oldest beyond 4) so uncapped particle emitters do not stack and tank GPU/CPU frame times.
+   - Apply one-time asset-level setup once per asset/barrage rather than on every spawned instance.
+
+4. **Never Latch Temporary Movement/Speed States as Permanent Baselines**
+   - When guarding `CharacterMovement.MaxWalkSpeed` or `MovementSpeedMultiplier` against cast slowdowns, always track the **lowest** normal walking speed (never overwriting the baseline with higher sprint or buff speeds, and capping `MovementSpeedMultiplier` baseline at `1.0`) so ending a cast never locks the player into an unrealistically fast walk/run animation.
+
 ## Repository Conventions
 
 - Use `.\mod.ps1` for testing, building, deploying, and releasing mods (`.\mod.ps1 help` for all commands).
+- **Web GUI / Spell Studio Sync**: Whenever you add, rename, or modify any JSON schema field (`schemas/*.schema.json`), spell property, cue property, combo rule field, or quick-cast option in `arcane-wilds`, you **must** also update the Spell Studio web GUI (`arcane-wilds/ue4ss/Mods/ArcaneWilds/editor/`) in the same change so the editor stays in sync with the schema and runtime.
 - Keep mods strictly offline-testable under Lua 5.4 with zero external LuaRocks dependencies so both Windows (`winget install DEVCOM.Lua`) and GitHub Actions CI run identically.
 - **Standard Mod README Structure**: Every mod's `<mod>/README.md` must follow the same structure as `arcane-wilds/README.md`:
   1. An H1 heading in the format `# <Display Name> (\`<ModName>\` vX.Y.Z)` so `build-mod.ps1`, `update-changelog.ps1`, and `export-nexus-description.ps1` can automatically sync the version.

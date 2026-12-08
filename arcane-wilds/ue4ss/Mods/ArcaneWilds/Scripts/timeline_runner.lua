@@ -14,6 +14,7 @@ local CachedSkillDataByName = {}
 local LoggedMismatchWarnings = {}
 local UncappedNiagaraSystems = {}
 local NormalizeUeAssetPath
+local ApplyNiagaraTransform
 local ApplyNiagaraScaleAndParams
 local UncapNiagaraAssetAndComponent
 
@@ -389,7 +390,9 @@ local function PlayAnimOnMesh(mesh, pawnForSlots, animObj, isMontage, cueParams,
     local startTime = math.max(0.0, tonumber(cueParams.start) or 0.0)
     local blendIn   = math.max(0.0, tonumber(cueParams.blendIn) or 0.10)
     local blendOut  = math.max(0.0, tonumber(cueParams.blendOut) or 0.15)
-    local loopCount = math.max(1, math.floor(tonumber(cueParams.loop) or 1))
+    local loopInfinite = (cueParams.loopInfinite == true or cueParams.loopUntilRelease == true)
+    local maxLoops = math.max(1, math.min(300, math.floor(tonumber(cueParams.maxLoops) or 60)))
+    local loopCount = loopInfinite and maxLoops or math.max(1, math.min(maxLoops, math.floor(tonumber(cueParams.loop) or 1)))
     local stopAll   = (cueParams.stopAll == true)
     local slotStr   = cueParams.slot
 
@@ -1064,7 +1067,7 @@ end
 -- Pick the next target for a ChainStrike barrage:
 -- Prefers alive, LOS-visible enemies with the LOWEST hit count (other unhit enemies first),
 -- wrapping back to already-hit / primary enemy when no other enemies remain!
-local function PickNextChainStrikeTarget(pawn, csChain)
+local function PickNextChainStrikeTarget(pawn, csChain, now)
     local pawnLow = SafeObjName(pawn):lower()
     -- Strike #1 always targets primaryActor if alive
     if csChain.firedStrikes == 0 then
@@ -1082,7 +1085,32 @@ local function PickNextChainStrikeTarget(pawn, csChain)
     end
     if not IsNonZeroWorldLoc(anchorLoc) then return nil, nil end
 
-    local nearby = FindNearbyEnemyTargets(pawn, anchorLoc, MakeRot(0, 0, 0), csChain.chainRadius, nil, nil)
+    -- Cache nearby AI actors for 0.5s across strikes in the same barrage to avoid
+    -- running a full FindAllOf("DominionAICharacter") GUObjectArray scan on every strike.
+    local tNow = tonumber(now) or os.clock()
+    local nearby = csChain._cachedNearby
+    if not nearby or (tNow - (csChain._cachedNearbyAt or -999)) >= 0.5 then
+        nearby = FindNearbyEnemyTargets(pawn, anchorLoc, MakeRot(0, 0, 0), csChain.chainRadius, nil, nil)
+        csChain._cachedNearby = nearby
+        csChain._cachedNearbyAt = tNow
+    else
+        local refreshed = {}
+        local rSq = (tonumber(csChain.chainRadius) or 400.0) ^ 2
+        for _, e in ipairs(nearby) do
+            if IsEnemyAliveAndTargetable(e.actor, pawn, pawnLow) then
+                local loc = select(1, GetActorLocAndRot(e.actor))
+                if IsNonZeroWorldLoc(loc) then
+                    local dx = loc.X - anchorLoc.X
+                    local dy = loc.Y - anchorLoc.Y
+                    local dz = loc.Z - anchorLoc.Z
+                    if (dx * dx + dy * dy + dz * dz) <= rSq then
+                        table.insert(refreshed, { actor = e.actor, loc = loc })
+                    end
+                end
+            end
+        end
+        nearby = refreshed
+    end
     local candidates = {}
     local seen = {}
 
@@ -1135,7 +1163,7 @@ end
 local function FireSingleChainStrike(tlInst, cue, cueState, pawn, customSpells, debugLogFn, now)
     local ch = cueState.chainState
     if not ch then return false end
-    local targetActor, targetLoc = PickNextChainStrikeTarget(pawn, ch)
+    local targetActor, targetLoc = PickNextChainStrikeTarget(pawn, ch, now)
     if not IsValidUObject(targetActor) or not IsNonZeroWorldLoc(targetLoc) then
         return false
     end
@@ -1186,17 +1214,40 @@ local function FireSingleChainStrike(tlInst, cue, cueState, pawn, customSpells, 
     end
 
     -- Spawn scaled lightning / strike VFX directly on the struck enemy
+    -- Cap concurrent active VFX per barrage to avoid stacking uncapped Niagara systems and tanking FPS.
     if IsValidUObject(ch.vfxObj) then
-        UncapNiagaraAssetAndComponent(ch.vfxObj, nil)
-        local nsLib = StaticFindObject("/Script/Niagara.Default__NiagaraFunctionLibrary")
-        if IsValidUObject(nsLib) and HasUFunc(nsLib, "SpawnSystemAtLocation") then
-            local strikeLoc = LocalOffsetToWorld(targetLoc, MakeRot(0, 0, 0), p.offset)
+        if not ch._vfxAssetUncapped then
+            UncapNiagaraAssetAndComponent(ch.vfxObj, nil)
+            ch._vfxAssetUncapped = true
+        end
+        local maxConcurrentVfx = 4
+        while ch.spawnedVfx and #ch.spawnedVfx >= maxConcurrentVfx do
+            local oldest = table.remove(ch.spawnedVfx, 1)
+            if oldest and IsValidUObject(oldest.comp) then
+                pcall(function()
+                    if oldest.comp.DeactivateImmediate then oldest.comp:DeactivateImmediate()
+                    elseif oldest.comp.Deactivate then oldest.comp:Deactivate() end
+                end)
+                pcall(function()
+                    if oldest.comp.K2_DestroyComponent then oldest.comp:K2_DestroyComponent(oldest.comp) end
+                end)
+            end
+        end
+        local okNs, nsLib = pcall(StaticFindObject, "/Script/Niagara.Default__NiagaraFunctionLibrary")
+        if okNs and IsValidUObject(nsLib) and HasUFunc(nsLib, "SpawnSystemAtLocation") then
+            local _, pawnRot = GetActorLocAndRot(pawn)
+            local strikeLoc = LocalOffsetToWorld(targetLoc, pawnRot, p.offset)
+            local strikeRot = p.rot and AddRot(pawnRot, p.rot) or MakeRot(0, math.random(0, 359), 0)
             local okV, comp = pcall(function()
-                return nsLib:SpawnSystemAtLocation(pawn, ch.vfxObj, strikeLoc, MakeRot(0, math.random(0, 359), 0), ch.vfxScale, true, true, 0, false)
+                return nsLib:SpawnSystemAtLocation(pawn, ch.vfxObj, strikeLoc, strikeRot, ch.vfxScale, true, false, 0, false)
             end)
             if okV and IsValidUObject(comp) then
-                UncapNiagaraAssetAndComponent(ch.vfxObj, comp)
+                UncapNiagaraAssetAndComponent(nil, comp)
+                ApplyNiagaraTransform(comp, strikeLoc, strikeRot, false)
                 ApplyNiagaraScaleAndParams(comp, ch.vfxScale, p, false)
+                if HasUFunc(comp, "Activate") then
+                    pcall(function() comp:Activate(true) end)
+                end
                 cueState.vfxComps = cueState.vfxComps or {}
                 table.insert(cueState.vfxComps, comp)
                 table.insert(ch.spawnedVfx, { comp = comp, expireAt = now + ch.vfxDur })
@@ -1206,8 +1257,8 @@ local function FireSingleChainStrike(tlInst, cue, cueState, pawn, customSpells, 
 
     -- Play thunder / strike SFX at the struck enemy with slight pitch jitter
     if IsValidUObject(ch.sfxObj) then
-        local gpStatics = StaticFindObject("/Script/Engine.Default__GameplayStatics")
-        if IsValidUObject(gpStatics) then
+        local okGp, gpStatics = pcall(StaticFindObject, "/Script/Engine.Default__GameplayStatics")
+        if okGp and IsValidUObject(gpStatics) then
             local vol = tonumber(p.vol) or 0.95
             local basePitch = tonumber(p.pitch) or 1.0
             local pitch = basePitch * (0.94 + math.random() * 0.14)
@@ -1331,6 +1382,36 @@ UncapNiagaraAssetAndComponent = function(vfxObj, comp)
                 comp:SetForceSolo(true)
             end
         end)
+    end
+end
+
+-- Explicitly apply location and rotation on a spawned NiagaraComponent before activation.
+-- This guarantees transform/rotation take effect even when SpawnSystemAtLocation / SpawnSystemAttached
+-- ignores or resets them on certain UE5/UE4SS builds.
+ApplyNiagaraTransform = function(comp, loc, rot, isAttached)
+    if not IsValidUObject(comp) then return end
+    if isAttached then
+        if loc and rot and HasUFunc(comp, "K2_SetRelativeLocationAndRotation") then
+            pcall(function() comp:K2_SetRelativeLocationAndRotation(loc, rot, false, {}, true) end)
+            return
+        end
+        if loc and HasUFunc(comp, "K2_SetRelativeLocation") then
+            pcall(function() comp:K2_SetRelativeLocation(loc, false, {}, true) end)
+        end
+        if rot and HasUFunc(comp, "K2_SetRelativeRotation") then
+            pcall(function() comp:K2_SetRelativeRotation(rot, false, {}, true) end)
+        end
+    else
+        if loc and rot and HasUFunc(comp, "K2_SetWorldLocationAndRotation") then
+            pcall(function() comp:K2_SetWorldLocationAndRotation(loc, rot, false, {}, true) end)
+            return
+        end
+        if loc and HasUFunc(comp, "K2_SetWorldLocation") then
+            pcall(function() comp:K2_SetWorldLocation(loc, false, {}, true) end)
+        end
+        if rot and HasUFunc(comp, "K2_SetWorldRotation") then
+            pcall(function() comp:K2_SetWorldRotation(rot, false, {}, true) end)
+        end
     end
 end
 
@@ -1612,13 +1693,22 @@ local function ExecuteCueOnGameThread(tlInst, cue, cueState, config, state, pawn
     local scaleSpeed = (tlInst.timeline.scaleWithSpeed ~= false) and (p.scaleWithSpeed ~= false)
 
     -- Stamina cost: any cue may carry staminaCost; a dedicated "stamina" cue just applies it.
+    if state and state._IsHoldRepeatCast == true and p.instant == true then
+        cueState.expectedDur = 0.0
+        return
+    end
+
     local staminaCost = StaminaCost.NormalizeCost(p.staminaCost)
     if staminaCost then
-        local okSt, how = StaminaCost.Consume(pawn, staminaCost, debugLogFn)
+        local effectiveCost, refundSkill, refundLvl = StaminaCost.ApplySkillRefund(staminaCost, pawn, tlInst.entry, p)
+        local okSt, how = StaminaCost.Consume(pawn, effectiveCost, debugLogFn)
         if debugLogFn then
-            debugLogFn(string.format("Timeline [%s] Cue #%d (%s) stamina cost %s -> %s",
+            local suffix = (refundSkill and refundLvl)
+                and string.format(" (scaled from %s via %s Lv%d)", tostring(staminaCost), tostring(refundSkill), math.floor(refundLvl))
+                or ""
+            debugLogFn(string.format("Timeline [%s] Cue #%d (%s) stamina cost %s%s -> %s",
                 tostring(tlInst.spellName), tonumber(cue.index) or 0, tostring(cType),
-                tostring(staminaCost), okSt and tostring(how) or ("failed: " .. tostring(how))))
+                tostring(effectiveCost), suffix, okSt and tostring(how) or ("failed: " .. tostring(how))))
         end
     end
 
@@ -1635,7 +1725,7 @@ local function ExecuteCueOnGameThread(tlInst, cue, cueState, config, state, pawn
         if not pc then
             pcall(function() pc = FindFirstOf("PlayerController") end)
         end
-        AirMobility.ExecuteSurgeCue(now, p, state, pc, pawn, debugLogFn)
+        AirMobility.ExecuteSurgeCue(os.clock(), p, state, pc, pawn, debugLogFn)
         cueState.expectedDur = tonumber(p.dur) or 0.25
 
     elseif cType == "anim" then
@@ -1708,13 +1798,40 @@ local function ExecuteCueOnGameThread(tlInst, cue, cueState, config, state, pawn
         if targetStr == "player" then
             local mesh = nil
             pcall(function() mesh = pawn.Mesh end)
-            local mObj, _, durSec, isDyn = PlayAnimOnMesh(mesh, pawn, animObj, isMontage, p, effectiveRate, leaderInst, leaderMont, debugLogFn)
+            if p.disableRootMotion == true and state and IsValidUObject(mesh) then
+                pcall(function()
+                    local ai = mesh:GetAnimInstance()
+                    if IsValidUObject(ai) then
+                        if state._SavedRootMotionMode == nil and ai.RootMotionMode ~= nil then
+                            state._SavedRootMotionMode = ai.RootMotionMode
+                        end
+                        ai.RootMotionMode = 0
+                    end
+                end)
+            end
+            local mObj, animInst, durSec, isDyn = PlayAnimOnMesh(mesh, pawn, animObj, isMontage, p, effectiveRate, leaderInst, leaderMont, debugLogFn)
             cueState.montageObj = (not isDyn) and mObj or nil
             cueState.isDynamicMontage = isDyn
             cueState.targetKind = "player"
             cueState.expectedDur = (p.dur ~= nil) and (scaleSpeed and (p.dur / stageSpeed) or p.dur) or durSec
             if state and not isDyn and IsValidUObject(mObj) then
                 state.LastForcedMontageObj = mObj
+            end
+            if state and IsValidUObject(mObj) and (p.loopInfinite == true or p.loopUntilRelease == true or p.stopOnRelease == true or state._HoldSurgeActive == true) then
+                state._ActiveHoldAnims = state._ActiveHoldAnims or {}
+                table.insert(state._ActiveHoldAnims, {
+                    animInst = animInst,
+                    montage = mObj,
+                    blendOut = math.max(0.0, tonumber(p.blendOut) or 0.15),
+                    mesh = mesh,
+                    playRate = effectiveRate,
+                    startTime = math.max(0.0, tonumber(p.start) or 0.0),
+                    stopAll = (p.stopAll == true),
+                    loopInfinite = (p.loopInfinite == true or p.loopUntilRelease == true or state._HoldSurgeActive == true),
+                    maxLoops = math.max(1, math.min(300, math.floor(tonumber(p.maxLoops) or 60))),
+                    loopsDone = 1,
+                    isDynamic = isDyn,
+                })
             end
             if debugLogFn then
                 debugLogFn(string.format("Timeline [%s] Anim #%d (%s, slot=%s, rate=%.2fx, dur=%.2fs, dyn=%s)",
@@ -1836,11 +1953,15 @@ local function ExecuteCueOnGameThread(tlInst, cue, cueState, config, state, pawn
                 local relLoc = p.offset or MakeVec(0, 0, 0)
                 local relRot = p.rot or MakeRot(0, 0, 0)
                 local okV, comp = pcall(function()
-                    return nsLib:SpawnSystemAttached(vfxObj, attachComp, sockName, relLoc, relRot, 0, true, true, 0, false)
+                    return nsLib:SpawnSystemAttached(vfxObj, attachComp, sockName, relLoc, relRot, 0, true, false, 0, false)
                 end)
                 if okV and IsValidUObject(comp) then
                     UncapNiagaraAssetAndComponent(vfxObj, comp)
+                    ApplyNiagaraTransform(comp, relLoc, relRot, true)
                     ApplyNiagaraScaleAndParams(comp, scale, p, true)
+                    if HasUFunc(comp, "Activate") then
+                        pcall(function() comp:Activate(true) end)
+                    end
                     table.insert(cueState.vfxComps, comp)
                 elseif debugLogFn then
                     debugLogFn("Timeline [" .. tlInst.spellName .. "] SpawnSystemAttached failed: " .. tostring(comp))
@@ -1851,11 +1972,15 @@ local function ExecuteCueOnGameThread(tlInst, cue, cueState, config, state, pawn
         if #cueState.vfxComps == 0 and HasUFunc(nsLib, "SpawnSystemAtLocation") then
             for _, tf in ipairs(transforms) do
                 local okV, comp = pcall(function()
-                    return nsLib:SpawnSystemAtLocation(pawn, vfxObj, tf.loc, tf.rot, scale, true, true, 0, false)
+                    return nsLib:SpawnSystemAtLocation(pawn, vfxObj, tf.loc, tf.rot, scale, true, false, 0, false)
                 end)
                 if okV and IsValidUObject(comp) then
                     UncapNiagaraAssetAndComponent(vfxObj, comp)
+                    ApplyNiagaraTransform(comp, tf.loc, tf.rot, false)
                     ApplyNiagaraScaleAndParams(comp, scale, p, false)
+                    if HasUFunc(comp, "Activate") then
+                        pcall(function() comp:Activate(true) end)
+                    end
                     table.insert(cueState.vfxComps, comp)
                 elseif debugLogFn then
                     debugLogFn("Timeline [" .. tlInst.spellName .. "] SpawnSystemAtLocation failed: " .. tostring(comp))
@@ -1865,9 +1990,11 @@ local function ExecuteCueOnGameThread(tlInst, cue, cueState, config, state, pawn
 
         if debugLogFn then
             local firstLoc = transforms[1] and transforms[1].loc or MakeVec(0, 0, 0)
-            debugLogFn(string.format("Timeline [%s] VFX #%d -> %s (spawned=%d, target=%s, loc=[%.0f,%.0f,%.0f], scale=[%.2f,%.2f,%.2f])",
-                tlInst.spellName, cue.index, SafeObjName(vfxObj), #cueState.vfxComps, tostring(p.target or "player"),
-                firstLoc.X, firstLoc.Y, firstLoc.Z, scale.X, scale.Y, scale.Z))
+            local firstRot = transforms[1] and transforms[1].rot or MakeRot(0, 0, 0)
+            debugLogFn(string.format("Timeline [%s] VFX #%d -> %s (spawned=%d, attached=%s, target=%s, loc=[%.0f,%.0f,%.0f], rot=[%.1f,%.1f,%.1f], scale=[%.2f,%.2f,%.2f])",
+                tlInst.spellName, cue.index, SafeObjName(vfxObj), #cueState.vfxComps, tostring(wantsAttach and #transforms == 1),
+                tostring(p.target or "player"),
+                firstLoc.X, firstLoc.Y, firstLoc.Z, firstRot.Pitch, firstRot.Yaw, firstRot.Roll, scale.X, scale.Y, scale.Z))
         end
 
         cueState.expectedDur = (p.dur ~= nil) and (scaleSpeed and (p.dur / stageSpeed) or p.dur) or 0.0
@@ -1990,7 +2117,10 @@ local function ExecuteCueOnGameThread(tlInst, cue, cueState, config, state, pawn
                 pcall(function()
                     local gpStatics = StaticFindObject("/Script/Engine.Default__GameplayStatics")
                     if IsValidUObject(gpStatics) and HasUFunc(gpStatics, "BeginDeferredActorSpawnFromClass") and HasUFunc(gpStatics, "FinishSpawningActor") then
-                        local xform = { Translation = tf.loc, Rotation = tf.rot, Scale3D = scale }
+                        local rot = tf.rot or {}
+                        local yawRad = math.rad((tonumber(rot.Yaw) or 0) * 0.5)
+                        local quat = { X = 0.0, Y = 0.0, Z = math.sin(yawRad), W = math.cos(yawRad) }
+                        local xform = { Translation = tf.loc, Rotation = quat, Scale3D = scale }
                         local a = gpStatics:BeginDeferredActorSpawnFromClass(pawn, actorClass, xform, 0, pawn)
                         if IsValidUObject(a) then
                             gpStatics:FinishSpawningActor(a, xform)
@@ -2546,7 +2676,9 @@ local function CleanupCueHandles(cue, cueState, isCancel, pawn)
             if IsValidUObject(comp) then
                 pcall(function()
                     if HasUFunc(comp, "Deactivate") then comp:Deactivate() end
-                    if isCancel and HasUFunc(comp, "K2_DestroyComponent") then comp:K2_DestroyComponent(comp) end
+                    if isCancel and comp.bAutoDestroy ~= true and HasUFunc(comp, "K2_DestroyComponent") then
+                        comp:K2_DestroyComponent(comp)
+                    end
                 end)
             end
         end
@@ -3021,8 +3153,8 @@ function TimelineRunner.Tick(now, config, state, pawn, combatMagic, customSpells
             local cs = item.cueState
             local ch = cs and cs.chainState
             if cs and cs.status == "active" and ch and ch.firedStrikes < ch.totalStrikes then
-                local okStrike = FireSingleChainStrike(item.tlInst, item.cue, cs, pawn, customSpells, debugLogFn, item.now)
-                if okStrike then
+                local okCall, okStrike = pcall(FireSingleChainStrike, item.tlInst, item.cue, cs, pawn, customSpells, debugLogFn, item.now)
+                if okCall and okStrike then
                     ch.nextStrikeAt = item.now + ch.interval
                 else
                     -- No valid alive LOS targets remain -> stop queuing further strikes cleanly
@@ -3551,6 +3683,99 @@ function TimelineRunner.ExportLoadedVfxFile(outPath, logFn, existingLookup)
         end
     end
     return lookup, totalCount, newlyAdded
+end
+
+local DEFAULT_MAX_HOLD_ANIM_LOOPS = 60
+
+-- Re-trigger any active hold montage when its current playback finishes, up to a strict
+-- max-loop safety guard (default 60). If the hold is no longer active, automatically
+-- cancels all tracked hold animations so nothing can ever loop indefinitely.
+function TimelineRunner.TickHoldAnimations(state, pawn)
+    if not state or not state._ActiveHoldAnims or #state._ActiveHoldAnims == 0 then return 0 end
+    if not IsValidUObject(pawn) then
+        state._ActiveHoldAnims = {}
+        return 0
+    end
+    if state._HoldSurgeActive == false then
+        TimelineRunner.StopHoldAnimations(state, pawn)
+        return 0
+    end
+    local replayed = 0
+    local remaining = {}
+    for _, rec in ipairs(state._ActiveHoldAnims) do
+        local keep = true
+        if rec.loopInfinite and not rec.isDynamic and IsValidUObject(rec.montage) then
+            local maxLoops = math.max(1, math.min(300, math.floor(tonumber(rec.maxLoops) or DEFAULT_MAX_HOLD_ANIM_LOOPS)))
+            local loopsDone = math.max(0, math.floor(tonumber(rec.loopsDone) or 0))
+            local animInst = rec.animInst
+            if not IsValidUObject(animInst) and IsValidUObject(rec.mesh) then
+                pcall(function() animInst = rec.mesh:GetAnimInstance() end)
+                rec.animInst = animInst
+            end
+            if loopsDone >= maxLoops then
+                if IsValidUObject(animInst) and HasUFunc(animInst, "Montage_Stop") then
+                    pcall(function() animInst:Montage_Stop(rec.blendOut or 0.15, rec.montage) end)
+                end
+                keep = false
+            elseif IsValidUObject(animInst) and HasUFunc(animInst, "Montage_IsPlaying") and HasUFunc(animInst, "Montage_Play") then
+                local okPlaying, isPlaying = pcall(function() return animInst:Montage_IsPlaying(rec.montage) end)
+                if okPlaying and not isPlaying then
+                    local okPlay = pcall(function()
+                        animInst:Montage_Play(rec.montage, rec.playRate or 1.0, 1, rec.startTime or 0.0, rec.stopAll == true)
+                    end)
+                    if okPlay then
+                        rec.loopsDone = loopsDone + 1
+                        replayed = replayed + 1
+                    end
+                end
+            end
+        end
+        if keep then
+            table.insert(remaining, rec)
+        end
+    end
+    state._ActiveHoldAnims = remaining
+    return replayed
+end
+
+-- Cleanly stop all tracked hold/looping animations (called when hold button is released or spell cancelled).
+function TimelineRunner.StopHoldAnimations(state, pawn)
+    if not state then return 0 end
+    local stopped = 0
+    if state._ActiveHoldAnims and #state._ActiveHoldAnims > 0 then
+        for _, rec in ipairs(state._ActiveHoldAnims) do
+            local animInst = rec.animInst
+            if not IsValidUObject(animInst) and IsValidUObject(rec.mesh) then
+                pcall(function() animInst = rec.mesh:GetAnimInstance() end)
+            end
+            if IsValidUObject(animInst) and IsValidUObject(rec.montage) and HasUFunc(animInst, "Montage_Stop") then
+                local okStop = pcall(function()
+                    animInst:Montage_Stop(rec.blendOut or 0.15, rec.montage)
+                end)
+                if okStop then stopped = stopped + 1 end
+            end
+            if IsValidUObject(pawn) and IsValidUObject(rec.montage) and HasUFunc(pawn, "StopAnimMontage") then
+                pcall(function()
+                    pawn:StopAnimMontage(rec.montage)
+                end)
+            end
+        end
+        state._ActiveHoldAnims = {}
+    end
+    if state._SavedRootMotionMode ~= nil and IsValidUObject(pawn) then
+        local savedMode = state._SavedRootMotionMode
+        state._SavedRootMotionMode = nil
+        pcall(function()
+            local mesh = pawn.Mesh
+            if IsValidUObject(mesh) and HasUFunc(mesh, "GetAnimInstance") then
+                local ai = mesh:GetAnimInstance()
+                if IsValidUObject(ai) then
+                    ai.RootMotionMode = savedMode
+                end
+            end
+        end)
+    end
+    return stopped
 end
 
 TimelineRunner.IsLockOnCurrentlyActive = IsLockOnCurrentlyActive

@@ -289,6 +289,19 @@ local function NormalizeJsonSpellDef(nameStr, raw, includeDisabled)
         end
     end
     if raw.stepAdvanceAt ~= nil then def.stepAdvanceAt = tonumber(raw.stepAdvanceAt) end
+    if raw.continuous ~= nil then def.continuous = ParseBool(raw.continuous, false) end
+    if raw.costScalingSkill ~= nil and Trim(tostring(raw.costScalingSkill)) ~= "" then
+        local sk = Trim(tostring(raw.costScalingSkill))
+        if sk:lower() ~= "none" then def.costScalingSkill = sk end
+    end
+    if raw.costMaxRefundPct ~= nil then
+        local pct = tonumber(raw.costMaxRefundPct)
+        if pct and pct > 0 then def.costMaxRefundPct = math.max(0.0, math.min(95.0, pct)) end
+    end
+    if raw.holdInterval ~= nil then
+        local hi = tonumber(raw.holdInterval)
+        if hi and hi > 0 then def.holdInterval = math.max(0.08, math.min(10.0, hi)) end
+    end
     if raw.cancelOnRelease ~= nil then def.cancelOnRelease = ParseBool(raw.cancelOnRelease, false) end
     if raw.overlapPolicy ~= nil and Trim(tostring(raw.overlapPolicy)) ~= "" then
         def.overlapPolicy = Trim(tostring(raw.overlapPolicy)):lower()
@@ -959,12 +972,14 @@ function CustomSpells.BuildCustomRegistryEntries(defs, spellRegistry, spellChain
                 end
             elseif def.runeCost and runeCache and runeCache[def.runeCost] then
                 local rObj = runeCache[def.runeCost]
-                table.insert(mergedCosts, {
-                    itemData = rObj,
-                    itemName = extractShortFn(safeGetNameFn(rObj)),
-                    runeType = def.runeCost,
-                    count = def.runeCount or 1
-                })
+                if rObj and rObj:IsValid() then
+                    table.insert(mergedCosts, {
+                        itemData = rObj,
+                        itemName = extractShortFn(safeGetNameFn(rObj)),
+                        runeType = def.runeCost,
+                        count = def.runeCount or 1
+                    })
+                end
             elseif baseEntry and baseEntry.costItems then
                 for _, c in ipairs(baseEntry.costItems) do
                     table.insert(mergedCosts, c)
@@ -1435,11 +1450,12 @@ local function ApplyDominionBlueprintDamage(targetActor, instigatorPawn, dmgAmou
     end
 
     -- Tier 1: Cooked IoStore Blueprint bridge (only primitives/pointers cross Lua -> UE boundary)
+    local safeInst = IsValidUObject(instigatorPawn) and instigatorPawn or nil
     local bridgeCDO = GetDamageBridgeCDO(entry)
     if dmgTypeTag and HasUFunc(bridgeCDO, "ApplyArcaneWildsTypedDamage") then
         local okB, resB = pcall(function()
             return bridgeCDO:ApplyArcaneWildsTypedDamage(
-                targetActor, instigatorPawn, amtNum, dmgClassByte, MakeFStringArg(dmgTypeTag), hitVec, instVec, forceVal, attackId)
+                targetActor, safeInst, amtNum, dmgClassByte, MakeFStringArg(dmgTypeTag), hitVec, instVec, forceVal, attackId)
         end)
         local dropped = DidHealthDrop()
         table.insert(traceParts, string.format("BPBridgeTyped(%s,ok=%s,res=%s,dropped=%s)",
@@ -1451,7 +1467,7 @@ local function ApplyDominionBlueprintDamage(targetActor, instigatorPawn, dmgAmou
     elseif HasUFunc(bridgeCDO, "ApplyArcaneWildsDamage") then
         local okB, resB = pcall(function()
             return bridgeCDO:ApplyArcaneWildsDamage(
-                targetActor, instigatorPawn, amtNum, dmgClassByte, hitVec, instVec, forceVal, attackId)
+                targetActor, safeInst, amtNum, dmgClassByte, hitVec, instVec, forceVal, attackId)
         end)
         local dropped = DidHealthDrop()
         table.insert(traceParts, string.format("BPBridge(ok=%s,res=%s,dropped=%s)", tostring(okB), tostring(resB), tostring(dropped)))
@@ -1565,13 +1581,13 @@ local function ApplyRolledImpactDamage(pawn, loc, minDmg, maxDmg, radius, entry,
         end
     end
 
-    if not hitAny then
+    if not hitAny and IsValidUObject(pawn) then
         pcall(function()
-            local pc = IsValidUObject(pawn) and pawn.Controller or nil
+            local pc = pawn.Controller
+            if pc ~= nil and not IsValidUObject(pc) then pc = nil end
             local gpStatics = StaticFindObject("/Script/Engine.Default__GameplayStatics")
             if IsValidUObject(gpStatics) and gpStatics.ApplyRadialDamage then
-                local ignoreList = {}
-                if IsValidUObject(pawn) then table.insert(ignoreList, pawn) end
+                local ignoreList = { pawn }
                 gpStatics:ApplyRadialDamage(pawn, rolledDmg, loc, rad, nil, ignoreList, pawn, pc, true, 0)
             end
         end)
@@ -1696,19 +1712,27 @@ end
 
 function CustomSpells.StopForcedMontage(state, pawn)
     if state then
-        if state._SavedRootMotionMode ~= nil and pawn and pawn:IsValid() then
-            local savedMode = state._SavedRootMotionMode
-            state._SavedRootMotionMode = nil
+        local forcedMont = state.LastForcedMontageObj
+        if pawn and pawn:IsValid() then
             pcall(function()
                 local mesh = pawn.Mesh
                 if mesh and mesh:IsValid() then
                     local animInst = mesh:GetAnimInstance()
                     if animInst and animInst:IsValid() then
-                        animInst.RootMotionMode = savedMode
+                        if forcedMont and forcedMont:IsValid() and animInst.Montage_Stop then
+                            animInst:Montage_Stop(0.15, forcedMont)
+                        end
+                        if forcedMont and forcedMont:IsValid() and pawn.StopAnimMontage then
+                            pawn:StopAnimMontage(forcedMont)
+                        end
+                        if state._SavedRootMotionMode ~= nil then
+                            animInst.RootMotionMode = state._SavedRootMotionMode
+                        end
                     end
                 end
             end)
         end
+        state._SavedRootMotionMode = nil
         state.LastForcedMontageObj = nil
     end
 end
@@ -2223,7 +2247,8 @@ function CustomSpells.ApplyGameplayEffectByName(targetActor, instigatorPawn, geN
             and HasUFunc(gComp, "InstantiateGameplayEffect") and HasUFunc(gComp, "ApplyGameplayEffect") then
             local okInst, handle = pcall(function() return gComp:InstantiateGameplayEffect(geObj, nil, true) end)
             if okInst and handle ~= nil then
-                local okApp, appRes = pcall(function() return gComp:ApplyGameplayEffect(instigatorPawn, instigatorPawn, handle, true) end)
+                local safeInst = IsValidUObject(instigatorPawn) and instigatorPawn or targetActor
+                local okApp, appRes = pcall(function() return gComp:ApplyGameplayEffect(safeInst, safeInst, handle, true) end)
                 applied = (okApp == true) and (appRes ~= false)
             end
         end
@@ -2437,7 +2462,8 @@ function CustomSpells.TickCrowdControl(nowOverride, debugLogFn)
 
             if rec.attackLocked and (isDead or now >= (rec.stunUntil or 0.0)) then
                 if HasUFunc(ai, "SetAttacksDisabled") then
-                    pcall(function() ai:SetAttacksDisabled(false, rec.locker) end)
+                    local safeLocker = IsValidUObject(rec.locker) and rec.locker or ai
+                    pcall(function() ai:SetAttacksDisabled(false, safeLocker) end)
                 end
                 rec.attackLocked = false
                 if debugLogFn and not isDead then
@@ -2447,7 +2473,8 @@ function CustomSpells.TickCrowdControl(nowOverride, debugLogFn)
 
             if rec.moveLocked and (isDead or (now >= (rec.stunUntil or 0.0) and now >= (rec.rootUntil or 0.0))) then
                 if HasUFunc(ai, "SetMovementDisabled") then
-                    pcall(function() ai:SetMovementDisabled(false, rec.locker) end)
+                    local safeLocker = IsValidUObject(rec.locker) and rec.locker or ai
+                    pcall(function() ai:SetMovementDisabled(false, safeLocker) end)
                 end
                 rec.moveLocked = false
                 if debugLogFn and not isDead then
@@ -2487,11 +2514,12 @@ function CustomSpells.ClearAllCrowdControl(debugLogFn)
     for key, rec in pairs(ActiveCrowdControl) do
         local ai = rec.actor
         if IsValidUObject(ai) then
+            local safeLocker = IsValidUObject(rec.locker) and rec.locker or ai
             if rec.attackLocked and HasUFunc(ai, "SetAttacksDisabled") then
-                pcall(function() ai:SetAttacksDisabled(false, rec.locker) end)
+                pcall(function() ai:SetAttacksDisabled(false, safeLocker) end)
             end
             if rec.moveLocked and HasUFunc(ai, "SetMovementDisabled") then
-                pcall(function() ai:SetMovementDisabled(false, rec.locker) end)
+                pcall(function() ai:SetMovementDisabled(false, safeLocker) end)
             end
             if rec.slowed then
                 pcall(function()

@@ -7,7 +7,7 @@
 --   equipment_runes.lua -> Equipped rune/staff/Ancient Magicks detection & inventory rune deduction
 --   combat_engine.lua   -> Weighted macro state machine, montage pacing clamps & auto-attack triggering
 
-local MOD_VERSION = "1.3.1"
+local MOD_VERSION = "1.4.0"
 local MOD_DIR = debug.getinfo(1, "S").source:match("^@?(.*[\\/])Scripts[\\/]") or "ue4ss\\Mods\\ArcaneWilds\\"
 local SCRIPTS_DIR = MOD_DIR .. "Scripts\\"
 
@@ -50,8 +50,10 @@ local UserPaths            = ConfigManager.BuildUserPaths(ConfigManager.ResolveU
 Paths.USER_DIR             = UserPaths.USER_DIR
 Paths.USER_SPELLS_PATH     = UserPaths.USER_SPELLS_PATH
 Paths.USER_COMBOS_PATH     = UserPaths.USER_COMBOS_PATH
-Paths.USER_QUICK_CAST_PATH = UserPaths.USER_QUICK_CAST_PATH
-Paths.USER_CONFIG_PATH     = UserPaths.USER_CONFIG_PATH
+Paths.USER_QUICK_CAST_PATH     = UserPaths.USER_QUICK_CAST_PATH
+Paths.USER_UTILITY_SPELLS_PATH = UserPaths.USER_UTILITY_SPELLS_PATH
+Paths.USER_UTILITY_SPEEDS_PATH = UserPaths.USER_UTILITY_SPEEDS_PATH
+Paths.USER_CONFIG_PATH         = UserPaths.USER_CONFIG_PATH
 
 local Config               = ConfigManager.CreateDefaultConfig()
 
@@ -146,15 +148,16 @@ local function RefreshSpells()
     ConfigManager.RebuildMergedRegistry(State)
     EquipmentRunes.DiscoverRuneItemAssets(State)
 
-    if summary ~= State.LastDetectedSummaryWritten then
+    local spellsChanged = (summary ~= State.LastDetectedSummaryWritten)
+    if spellsChanged then
         State.LastDetectedSummaryWritten = summary
         Config.DetectedSpellsSummary = summary
         ConfigManager.SaveConfigFile(Paths, Config)
     end
 
     -- Re-resolve both default combo_rules.json and persistent user_combos.json against
-    -- the newly discovered spell lookup without clobbering user rules or default toggles.
-    if State.LastValidComboRulesRaw then
+    -- the newly discovered spell lookup only when the discovered spell set changed.
+    if spellsChanged and State.LastValidComboRulesRaw then
         ConfigManager.LoadComboRulesFile(Paths, Config, State, nil, true, nil)
     end
     if Config.DebugMode and not State._LoggedInitialSpellMap and next(State.SpellRegistry) ~= nil then
@@ -172,11 +175,26 @@ local function RefreshSpells()
 end
 
 local function GetPlayerPawnAndComponents()
-    local pc = FindFirstOf("DominionPlayerController") or FindFirstOf("PlayerController")
-    if not pc or not pc:IsValid() then return nil, nil, nil, nil end
+    local pc = State._CachedPlayerController
+    local pcValid = false
+    if pc ~= nil then
+        local okV, v = pcall(function() return pc:IsValid() end)
+        pcValid = (okV and v == true)
+    end
+    if not pcValid then
+        pc = FindFirstOf("DominionPlayerController") or FindFirstOf("PlayerController")
+        if not pc or not pc:IsValid() then
+            State._CachedPlayerController = nil
+            return nil, nil, nil, nil
+        end
+    end
     local pawn = nil
     pcall(function() pawn = pc.Pawn end)
-    if not pawn or not pawn:IsValid() then return pc, nil, nil, nil end
+    if not pawn or not pawn:IsValid() then
+        State._CachedPlayerController = nil
+        return pc, nil, nil, nil
+    end
+    State._CachedPlayerController = pc
 
     local combatMagic = nil
     local actionPerformer = nil
@@ -206,7 +224,8 @@ local function RunDebugInspection()
     ConfigManager.LogParsedMacrosSpellMapping(Config, State, Log,
         "SHIFT+DebugHotkey: Combo Rules -> Direct Spell Asset Mapping")
     if pawn and pawn:IsValid() then
-        local targets = { combatMagic, actionPerformer, pawn.InputBuffer }
+        local okBuf, inputBuf = pcall(function() return pawn.InputBuffer end)
+        local targets = { combatMagic, actionPerformer, okBuf and inputBuf or nil }
         for _, obj in ipairs(targets) do
             if obj and obj:IsValid() then
                 Log("Component: " .. SpellScanner.SafeGetName(obj))
@@ -439,8 +458,26 @@ local function ResolveQuickCastEntry(spellName)
     return ConfigManager.ResolveQuickCastEntry(State, spellName)
 end
 
+local function GetHoldSpellConfig(entry)
+    if not entry or not entry.customDef then return false, nil end
+    if entry.customDef.continuous ~= true then return false, nil end
+    local holdIv = tonumber(entry.customDef.holdInterval)
+    if holdIv == nil then holdIv = 0.35 end
+    if holdIv <= 0 then holdIv = nil end
+    return true, holdIv
+end
+
+local function StopQuickCastHold(pawn, reason)
+    if not State.ActiveQuickCastHold then return end
+    State.ActiveQuickCastHold = nil
+    TimelineRunner.CancelTimelines(State, nil, reason or "hold-released", false)
+    TimelineRunner.StopHoldAnimations(State, pawn)
+    CustomSpells.StopForcedMontage(State, pawn)
+end
+
 local function PollQuickCastHotkeys(now, pc, pawn, combatMagic)
     if Config.EnableQuickCastHotkeys == false then
+        StopQuickCastHold(pawn, "quickcast-disabled")
         InputBlocker.Clear(State, Log, DebugLog)
         return false
     end
@@ -450,6 +487,7 @@ local function PollQuickCastHotkeys(now, pc, pawn, combatMagic)
     SyncQuickCastInputSuppression(pc)
 
     State._QuickCastPrevDown = State._QuickCastPrevDown or {}
+    State._QuickCastPendingTap = State._QuickCastPendingTap or {}
     local firedAny = false
 
     for idx, binding in ipairs(bindings) do
@@ -481,19 +519,63 @@ local function PollQuickCastHotkeys(now, pc, pawn, combatMagic)
             end
             local modOk = IsQuickCastModifierSatisfied(pc, effMod)
 
-            if anyDown and not wasDown and modOk and not firedAny then
+            -- Scalable Tap-vs-Hold split: when a binding defines `holdTarget`, pressing defers
+            -- the tap spell; releasing before `holdThresholdMs` (default 150ms) immediately fires
+            -- `target`, while holding >= `holdThresholdMs` fires `holdTarget` instead.
+            local holdTargetStr = binding.holdTarget and tostring(binding.holdTarget):gsub("^%s*(.-)%s*$", "%1") or ""
+            local hasHoldSplit = holdTargetStr ~= ""
+            local shouldFireNow = false
+            local splitOverrideTarget = nil
+            local pending = State._QuickCastPendingTap[idx]
+
+            if hasHoldSplit then
+                if anyDown and not wasDown and modOk and not firedAny then
+                    local thrSec = math.max(0.05, math.min(1.0, (tonumber(binding.holdThresholdMs) or 150.0) / 1000.0))
+                    State._QuickCastPendingTap[idx] = {
+                        pressedAt = now,
+                        thresholdSec = thrSec,
+                        tapTarget = targetStr,
+                        holdTarget = holdTargetStr,
+                        effMod = effMod,
+                        triggeredKey = triggeredKey,
+                    }
+                elseif anyDown and wasDown and pending and (now - pending.pressedAt) >= pending.thresholdSec and not firedAny then
+                    State._QuickCastPendingTap[idx] = nil
+                    shouldFireNow = true
+                    splitOverrideTarget = pending.holdTarget
+                    effMod = pending.effMod or effMod
+                    triggeredKey = pending.triggeredKey or triggeredKey
+                elseif not anyDown and wasDown and pending and not firedAny then
+                    State._QuickCastPendingTap[idx] = nil
+                    shouldFireNow = true
+                    splitOverrideTarget = pending.tapTarget
+                    effMod = pending.effMod or effMod
+                    triggeredKey = pending.triggeredKey or triggeredKey
+                end
+            else
+                State._QuickCastPendingTap[idx] = nil
+                shouldFireNow = anyDown and not wasDown and modOk and not firedAny
+            end
+
+            if shouldFireNow then
                 if (now - (State._LastQuickCastTime or 0)) >= 0.35 then
                     local prefix = (effMod and effMod ~= "NONE") and (effMod .. "+") or ""
                     local RuleParser = require("rule_parser")
-                    local effectiveTarget, effectiveIsCombo = ProgressionScaling.ResolveQuickCastTarget(
-                        Config, pc, pawn, State, binding,
-                        ConfigManager.ResolveQuickCastEntry,
-                        function(ruleText)
-                            local rs = ruleText:match(";$") and ruleText or (ruleText .. ";")
-                            return RuleParser.ParseWeightedMacros(rs, State.NameMapByCat, State.GlobalNameMap,
-                                State.DiscoveredLookup)
-                        end,
-                        ConfigManager.ResolveStepEntry)
+                    local effectiveTarget, effectiveIsCombo
+                    if splitOverrideTarget then
+                        effectiveTarget = splitOverrideTarget
+                        effectiveIsCombo = (splitOverrideTarget:find("@", 1, true) ~= nil) or (splitOverrideTarget:find("->", 1, true) ~= nil)
+                    else
+                        effectiveTarget, effectiveIsCombo = ProgressionScaling.ResolveQuickCastTarget(
+                            Config, pc, pawn, State, binding,
+                            ConfigManager.ResolveQuickCastEntry,
+                            function(ruleText)
+                                local rs = ruleText:match(";$") and ruleText or (ruleText .. ";")
+                                return RuleParser.ParseWeightedMacros(rs, State.NameMapByCat, State.GlobalNameMap,
+                                    State.DiscoveredLookup)
+                            end,
+                            ConfigManager.ResolveStepEntry)
+                    end
                     targetStr = effectiveTarget ~= "" and effectiveTarget or targetStr
                     if effectiveIsCombo then
                         local ruleStr = targetStr:match(";$") and targetStr or (targetStr .. ";")
@@ -614,6 +696,18 @@ local function PollQuickCastHotkeys(now, pc, pawn, combatMagic)
                                             tostring(entry.shortName or targetStr)))
                                         CombatEngine.TriggerSpellEntryForPlayer(Config, State, pawn, entry, DebugLog,
                                             combatMagic, true)
+                                        local isHold, holdIv = GetHoldSpellConfig(entry)
+                                        if isHold then
+                                            State.ActiveQuickCastHold = {
+                                                bindingIdx = idx,
+                                                entry = entry,
+                                                holdInterval = holdIv,
+                                                lastRepeatTime = now,
+                                                targetStr = targetStr,
+                                            }
+                                        elseif State.ActiveQuickCastHold then
+                                            StopQuickCastHold(pawn, "quickcast-replaced")
+                                        end
                                         firedAny = true
                                     end
                                 end
@@ -627,10 +721,44 @@ local function PollQuickCastHotkeys(now, pc, pawn, combatMagic)
                         end
                     end
                 end
+            elseif State.ActiveQuickCastHold and State.ActiveQuickCastHold.bindingIdx == idx then
+                local hold = State.ActiveQuickCastHold
+                if not anyDown then
+                    StopQuickCastHold(pawn, "hold-released")
+                elseif hold.holdInterval and hold.holdInterval > 0 and (now - (hold.lastRepeatTime or 0)) >= hold.holdInterval then
+                    local holdEntry = hold.entry
+                    local hasRunes, runeInfo = EquipmentRunes.HasSufficientRunesForSpellEntry(
+                        Config, State, pawn, holdEntry, DebugLog)
+                    local hasStamina, staminaInfo = true, nil
+                    if hasRunes then
+                        hasStamina, staminaInfo = StaminaCost.HasSufficientStaminaForSpellEntry(
+                            pawn, holdEntry, DebugLog)
+                    end
+                    if not hasRunes then
+                        ProgressionScaling.NotifyInsufficientRunes(Config, pc, pawn, holdEntry, runeInfo, Log)
+                        StopQuickCastHold(pawn, "hold-insufficient-runes")
+                    elseif not hasStamina then
+                        ProgressionScaling.NotifyInsufficientStamina(Config, pc, pawn, holdEntry, staminaInfo, Log)
+                        StopQuickCastHold(pawn, "hold-insufficient-stamina")
+                    else
+                        hold.lastRepeatTime = now
+                        State._LastQuickCastTime = now
+                        State.LastTriggeredSpellTime = now
+                        State._IsHoldRepeatCast = true
+                        pcall(CombatEngine.TriggerSpellEntryForPlayer, Config, State, pawn, holdEntry, DebugLog,
+                            combatMagic, true)
+                        State._IsHoldRepeatCast = false
+                        firedAny = true
+                    end
+                end
             end
         else
             State._QuickCastPrevDown[idx] = false
         end
+    end
+
+    if State.ActiveQuickCastHold and State.ActiveQuickCastHold.bindingIdx > #bindings then
+        StopQuickCastHold(pawn, "binding-removed")
     end
 
     return firedAny
@@ -696,10 +824,12 @@ local function BindDebugHotkey()
         local keyEnum = Key[normalized] or Key[upper] or Key.BackSlash or Key.OEM_5
         pcall(function()
             RegisterKeyBind(keyEnum, { ModifierKey.SHIFT }, function()
-                if State.BoundDebugKey ~= boundKey then return end
-                if Config.AllowDebugCommands then
-                    ExecuteInGameThread(function() RunDebugInspection() end)
-                end
+                pcall(function()
+                    if State.BoundDebugKey ~= boundKey then return end
+                    if Config.AllowDebugCommands then
+                        ExecuteInGameThread(function() pcall(RunDebugInspection) end)
+                    end
+                end)
             end)
         end)
     end
@@ -751,10 +881,12 @@ local function BindWebEditorHotkey()
         local keyEnum = Key[normalized] or Key[rawTrim:upper()] or Key.F9
         pcall(function()
             RegisterKeyBind(keyEnum, { ModifierKey.SHIFT }, function()
-                if State.BoundEditorKey ~= boundKey then return end
-                if Config.EnableWebEditorHotkey ~= false then
-                    ExecuteInGameThread(function() LaunchWebEditor() end)
-                end
+                pcall(function()
+                    if State.BoundEditorKey ~= boundKey then return end
+                    if Config.EnableWebEditorHotkey ~= false then
+                        ExecuteInGameThread(function() pcall(LaunchWebEditor) end)
+                    end
+                end)
             end)
         end)
     end
@@ -1074,7 +1206,7 @@ end
 -- inside a SINGLE serialized Game-Thread tick to prevent UE4SS Lua/UObject concurrency crashes (0xC0000005).
 local function RunMainGameThreadTick()
     local now = os.clock()
-    if (now - State.LastConfigPollTime) >= 0.30 then
+    if (now - State.LastConfigPollTime) >= 1.5 then
         State.LastConfigPollTime = now
         ConfigManager.LoadConfigFile(Paths, Config, State, Log, false)
         State.Enabled = Config.Enabled
@@ -1170,7 +1302,8 @@ local function RunMainGameThreadTick()
     end
     EquipmentRunes.EnsureEquipmentDelegates(pawn, combatMagic, State, DebugLog)
 
-    if (now - State.LastScanTime) >= 3.0 then
+    local spellScanInterval = (State.BaseSpellRegistry and next(State.BaseSpellRegistry) ~= nil) and 15.0 or 3.0
+    if (now - State.LastScanTime) >= spellScanInterval then
         State.LastScanTime = now
         RefreshSpells()
     end
@@ -1181,7 +1314,7 @@ local function RunMainGameThreadTick()
 
     -- Safety guard: auto-recover if the player unequips their magic weapon or if a cast times out
     CombatEngine.EnforceCastingLockoutGuard(Config, State, pawn, combatMagic, now, Log, DebugLog)
-    UtilitySpells.ApplySpeedForAllPlayers(Config, State, pawn, now)
+    UtilitySpells.ApplySpeedForAllPlayers(Config, State, pawn, now, DebugLog)
     if State._LastAirMobilityPawn ~= pawn then
         State._LastAirMobilityPawn = pawn
         State._AirMobilityWarmupUntil = now + 2.0
@@ -1192,8 +1325,11 @@ local function RunMainGameThreadTick()
             if not entry then return false end
             return CombatEngine.TriggerSpellEntryForPlayer(Config, State, pawn, entry, DebugLog, combatMagic) == true
         end, function()
+            TimelineRunner.CancelTimelines(State, nil, "hold-released", false)
+            TimelineRunner.StopHoldAnimations(State, pawn)
             CustomSpells.StopForcedMontage(State, pawn)
         end)
+        TimelineRunner.TickHoldAnimations(State, pawn)
     end
 
     local modDown = CombatEngine.IsModifierDown(Config, pc)
@@ -1322,10 +1458,12 @@ local function OnDeferredSpellRefreshDelay()
     end
 end
 
-NotifyOnNewObject("/Script/Dominion.DominionSpellData", function()
-    if State._PendingSpellScan then return end
-    State._PendingSpellScan = true
-    ExecuteWithDelay(400, OnDeferredSpellRefreshDelay)
+pcall(NotifyOnNewObject, "/Script/Dominion.DominionSpellData", function()
+    pcall(function()
+        if State._PendingSpellScan then return end
+        State._PendingSpellScan = true
+        ExecuteWithDelay(400, OnDeferredSpellRefreshDelay)
+    end)
 end)
 
 ConfigManager.LoadConfigFile(Paths, Config, State, Log, true)

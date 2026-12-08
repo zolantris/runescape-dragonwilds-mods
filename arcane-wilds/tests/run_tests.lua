@@ -5,7 +5,7 @@
 --   --coverage-details            Print missed line ranges per script file
 --   --lcov <path>                 Write standard LCOV report to <path>
 --   --coverage-markdown <path>    Write Markdown coverage table to <path>
---   --min-coverage <percent>      Fail if total line coverage is below <percent>
+--   --min-coverage <percent>      Fail if total line coverage is below <percent> (default: 90)
 --   --min-file-coverage <percent> Fail if any file's line coverage is below <percent>
 
 local thisPath = debug.getinfo(1, "S").source:match("^@?(.*)$")
@@ -22,7 +22,7 @@ local opts = {
     showMissed = false,
     lcovPath = nil,
     markdownPath = nil,
-    minCoverage = nil,
+    minCoverage = 90,
     minFileCoverage = nil,
 }
 
@@ -98,6 +98,7 @@ require("test_casting_lockout_guard")
 require("test_quick_cast_upgrades")
 require("test_spell_damage_scaler")
 require("test_multi_runes_and_damage_types")
+require("test_hold_spells")
 
 local coverageOk = true
 if collector then

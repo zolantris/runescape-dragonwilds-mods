@@ -100,24 +100,77 @@ function StaminaCost.Consume(pawn, amount, logFn)
     return false, "unsupported"
 end
 
+-- Scale a stamina cost down by the player's skill level and max refund percentage (at level 99),
+-- rounding up so costs decrease smoothly as the player levels.
+-- Formula: ceil(baseCost * (1 - (skillLevel / 99) * (maxRefundPct / 100)))
+function StaminaCost.ApplySkillRefund(baseCost, pawn, entry, cueParams)
+    local cost = StaminaCost.NormalizeCost(baseCost)
+    if not cost then return 0, nil, nil, nil end
+    if cueParams and cueParams.scaleCost == false then
+        return cost, nil, nil, nil
+    end
+
+    local def = entry and entry.customDef
+    local skillName = (cueParams and cueParams.costScalingSkill) or (def and def.costScalingSkill)
+    local maxRefundPct = (cueParams and cueParams.costMaxRefundPct)
+    if maxRefundPct == nil and def then
+        maxRefundPct = def.costMaxRefundPct
+    end
+
+    if type(skillName) ~= "string" then return cost, nil, nil, nil end
+    skillName = skillName:gsub("^%s*(.-)%s*$", "%1")
+    if skillName == "" or skillName:lower() == "none" then
+        return cost, nil, nil, nil
+    end
+
+    local pct = tonumber(maxRefundPct)
+    if not pct or pct <= 0 then
+        return cost, nil, nil, nil
+    end
+    pct = math.max(0.0, math.min(95.0, pct))
+
+    if not IsValid(pawn) then
+        return cost, skillName, nil, pct
+    end
+
+    local okPS, ProgressionScaling = pcall(require, "progression_scaling")
+    if not okPS or not ProgressionScaling or type(ProgressionScaling.GetPlayerSkillLevel) ~= "function" then
+        return cost, skillName, nil, pct
+    end
+
+    local okLvl, rawLvl = pcall(ProgressionScaling.GetPlayerSkillLevel, nil, pawn, skillName)
+    local skillLevel = okLvl and tonumber(rawLvl) or nil
+    if not skillLevel or skillLevel <= 0 then
+        return cost, skillName, nil, pct
+    end
+    skillLevel = math.max(1.0, math.min(99.0, skillLevel))
+
+    local refundFraction = (skillLevel / 99.0) * (pct / 100.0)
+    local scaled = math.max(0, math.ceil(cost * (1.0 - refundFraction)))
+    return scaled, skillName, skillLevel, pct
+end
+
 -- Resolve the stamina cost required to cast a spell entry.
 -- Sums explicit spell/cue stamina costs (e.g. `stamina` cues or `staminaCost` fields)
 -- and falls back to native `spellObj.StaminaCost` / `BaseStaminaCost` when present.
-function StaminaCost.ResolveSpellStaminaCost(entry)
+-- When `pawn` is provided, applies any configured skill-based cost refund.
+function StaminaCost.ResolveSpellStaminaCost(entry, pawn)
     if not entry then return 0 end
 
     local total = 0
     local def = entry.customDef
     local topCost = StaminaCost.NormalizeCost(entry.staminaCost or (def and def.staminaCost))
     if topCost then
-        total = total + topCost
+        total = total + StaminaCost.ApplySkillRefund(topCost, pawn, entry, nil)
     end
 
     if entry.timeline and type(entry.timeline.cues) == "table" then
         for _, cue in ipairs(entry.timeline.cues) do
             if cue and cue.enabled ~= false and type(cue.params) == "table" then
                 local c = StaminaCost.NormalizeCost(cue.params.staminaCost)
-                if c then total = total + c end
+                if c then
+                    total = total + StaminaCost.ApplySkillRefund(c, pawn, entry, cue.params)
+                end
             end
         end
     elseif def and type(def.jsonCues) == "table" then
@@ -128,7 +181,9 @@ function StaminaCost.ResolveSpellStaminaCost(entry)
                     raw = cue.cost
                 end
                 local c = StaminaCost.NormalizeCost(raw)
-                if c then total = total + c end
+                if c then
+                    total = total + StaminaCost.ApplySkillRefund(c, pawn, entry, cue)
+                end
             end
         end
     end
@@ -139,7 +194,7 @@ function StaminaCost.ResolveSpellStaminaCost(entry)
             if ok then
                 local c = StaminaCost.NormalizeCost(v)
                 if c then
-                    total = c
+                    total = StaminaCost.ApplySkillRefund(c, pawn, entry, nil)
                     break
                 end
             end
@@ -164,7 +219,7 @@ function StaminaCost.HasSufficientStaminaForSpellEntry(pawn, entry, debugLogFn)
         return true, nil
     end
 
-    local required = StaminaCost.ResolveSpellStaminaCost(entry)
+    local required = StaminaCost.ResolveSpellStaminaCost(entry, pawn)
     if (required > 0 and cur < required) or (required <= 0 and cur <= 0) then
         if debugLogFn then
             debugLogFn(string.format("Insufficient stamina for [%s]: need %.1f, have %.1f",

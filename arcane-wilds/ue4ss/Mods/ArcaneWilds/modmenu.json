@@ -4,7 +4,7 @@
     "id": "ArcaneWilds",
     "name": "Arcane Wilds",
     "author": "zolantris",
-    "version": "1.3.1",
+    "version": "1.4.0",
     "description": "Move-while-casting, Block/Modifier cross-element & Ancient Magicks chaining, notify-safe animation pacing, and rune-accurate casting."
   },
   "config": {
@@ -200,6 +200,13 @@
       "default": true
     },
     {
+      "key": "PreventUtilitySpellSlowdown",
+      "type": "toggle",
+      "label": "No Slowdown on Utility Magic Usage",
+      "description": "Prevents utility spells from slowing your movement speed during or after casting. Also fixes the stuck-slowdown bug that can occur when casting utility magic faster than normal animation speed.",
+      "default": true
+    },
+    {
       "key": "KeepGroundSmashAnchored",
       "type": "toggle",
       "label": "Anchor 4th Air Spell Movement",
@@ -390,6 +397,23 @@
       "label": "Hold Air Surge Looping Spell",
       "description": "Spell Studio spell looped while holding Air Surge (default: AirSurgeHold, which uses AM_PlayerM_AirDash with no root-motion jolt).",
       "default": "AirSurgeHold"
+    },
+    {
+      "key": "AirSurgeHoldThresholdMs",
+      "type": "slider",
+      "label": "Air Surge Hold Threshold (ms)",
+      "description": "How long (in milliseconds) to hold Dodge in mid-air before triggering Hover/Hold instead of Tap Air Surge (default: 150ms).",
+      "min": 50,
+      "max": 1000,
+      "step": 10,
+      "default": 150
+    },
+    {
+      "key": "AirSurgeSkipFirstAirPress",
+      "type": "toggle",
+      "label": "Skip 1st Air Dodge Press",
+      "description": "Ignore the first Dodge tap in mid-air so the game's built-in air dodge runs cleanly without stacking Air Surge on top.",
+      "default": true
     },
     {
       "key": "AirSurgeKey",
