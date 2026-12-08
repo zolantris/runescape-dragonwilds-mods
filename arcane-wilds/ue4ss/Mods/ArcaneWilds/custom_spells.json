@@ -28,7 +28,7 @@
       "clamp": true,
       "runeCost": {
         "type": "air",
-        "count": 2
+        "count": 20
       },
       "timelineDuration": "auto",
       "stepAdvanceAt": 0.85,
@@ -42,7 +42,7 @@
         {
           "type": "chainstrike",
           "at": "@0.00",
-          "asset": "lightning",
+          "asset": "/Game/Art/VFX/Library/Combat/Ranged/EnchantedBolts/Shock/NS_Shock_Explosion.NS_Shock_Explosion",
           "requireLock": false,
           "los": true,
           "skill": "magic",
@@ -65,7 +65,8 @@
             0.45
           ],
           "sfx": "lightning",
-          "duration": 0.9
+          "duration": 0.9,
+          "damageType": "Wind"
         }
       ]
     },
@@ -341,21 +342,20 @@
       "description": "Mid-air directional surge dodge with zero-gravity hover, directional dodge animation, and stamina cost. Fully customizable in Spell Studio.",
       "baseSpell": null,
       "category": "Custom",
-      "speed": 1.0,
+      "speed": 1,
       "timelineDuration": "auto",
       "overlapPolicy": "replace",
-      "continuous": true,
-      "holdInterval": 0.35,
       "cues": [
         {
           "type": "surge",
           "at": "@0.00",
-          "direction": "input",
-          "speed": 1400,
-          "liftZ": 0,
-          "duration": 0.25,
-          "gravityScale": 0.0,
-          "airOnly": true
+          "direction": "camera",
+          "speed": 2500,
+          "liftZ": 500,
+          "duration": 0.55,
+          "gravityScale": 0,
+          "airOnly": false,
+          "mode": "burst"
         },
         {
           "type": "anim",
@@ -367,14 +367,40 @@
             "left": "AM_PlayerM_Dodge_Surge_Lf",
             "default": "forward"
           },
-          "rate": 1.0
+          "rate": 1,
+          "instant": true,
+          "slot": "auto",
+          "enabled": false
         },
         {
           "type": "stamina",
           "at": "@0.00",
-          "cost": 12
+          "cost": 10
+        },
+        {
+          "type": "vfx",
+          "at": "@0.00",
+          "asset": "/ScornedWilderness/Art/VFX/AnimaElements/NS_VFX_Env_ElementalAnimaActive_Wind.NS_VFX_Env_ElementalAnimaActive_Wind",
+          "target": "impact",
+          "scale": [
+            5,
+            5,
+            5
+          ],
+          "duration": 0.8
+        },
+        {
+          "type": "sfx",
+          "at": "@0.00",
+          "asset": "/Game/Audio/SoundWaves/SFX/Player/Local/Pl_SurvivalSorcery/Windstep/AW_PI_Suso_WindstompGust_03.AW_PI_Suso_WindstompGust_03",
+          "target": "player",
+          "volume": 0.2,
+          "pitch": 0.2,
+          "stopOnRelease": true
         }
-      ]
+      ],
+      "costScalingSkill": "Magic",
+      "costMaxRefundPct": 75
     },
     "AirSurgeHold": {
       "costScalingSkill": "Magic",
@@ -394,29 +420,46 @@
           "type": "surge",
           "at": "@0.00",
           "direction": "forward",
-          "speed": 1800,
-          "liftZ": 0,
-          "duration": 0.35,
+          "speed": 0,
+          "liftZ": 50,
+          "duration": 5,
           "gravityScale": 0,
-          "loopInterval": 0.35,
-          "airOnly": true
+          "airOnly": true,
+          "velocity": {
+            "x": 50,
+            "y": 0,
+            "z": 0
+          }
         },
         {
-          "type": "anim",
+          "type": "vfx",
           "at": "@0.00",
-          "asset": "AM_PlayerM_AirDash",
-          "rate": 1
+          "asset": "/ScornedWilderness/Art/VFX/AnimaElements/NS_VFX_Env_ElementalAnimaActive_Wind.NS_VFX_Env_ElementalAnimaActive_Wind",
+          "target": "player",
+          "scale": 1,
+          "duration": 0.8
+        },
+        {
+          "type": "sfx",
+          "at": "@0.00",
+          "asset": "/Game/Audio/MetasoundSources/Player/SurvivalSorcery/Windstep/Pl_Suso_Windstep_Lift.Pl_Suso_Windstep_Lift",
+          "target": "player",
+          "volume": 1,
+          "pitch": 1,
+          "loopInterval": 0.5
         },
         {
           "type": "stamina",
           "at": "@0.00",
-          "cost": 6
+          "cost": 2
         }
       ],
       "runeCost": {
         "type": "air",
-        "count": 1
-      }
+        "count": 2
+      },
+      "runeCostScalingSkill": "Magic",
+      "runeCostMaxRefundPct": 50
     },
     "DemoDoubleFireImpactEffect": {
       "enabled": true,
