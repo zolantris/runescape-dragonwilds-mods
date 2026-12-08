@@ -148,6 +148,14 @@ export function detectQuickCastConflicts(qc) {
 }
 
 export class QuickCastTab {
+  containerEl: any;
+  modeBadgeEl: any;
+  catalogStore: any;
+  getState: any;
+  onDirty: any;
+  _conflictBannerEl: any;
+  _rowElements: any;
+
   constructor({ containerEl, modeBadgeEl, catalogStore, getState, onDirty }) {
     this.containerEl = containerEl;
     this.modeBadgeEl = modeBadgeEl;

@@ -3,6 +3,17 @@
 import { parseJsonc, detectKind, migrateDocument } from "./schema_migrator.js";
 
 export class ImportModal {
+  modalEl: any;
+  titleEl: any;
+  bodyEl: any;
+  footerEl: any;
+  onApplyImport: any;
+  expectedKind: any;
+  parsedResult: any;
+  confirmBtn: any;
+  mergeRadio: any;
+  previewBox: any;
+
   constructor({ modalEl, titleEl, bodyEl, footerEl, closeBtn, onApplyImport }) {
     this.modalEl = modalEl;
     this.titleEl = titleEl;

@@ -133,6 +133,15 @@ function formatReadableName(shortName) {
 }
 
 export class UtilityTab {
+  listEl: any;
+  searchEl: any;
+  globalSpeedEl: any;
+  badgeEl: any;
+  catalogStore: any;
+  getState: any;
+  onDirty: any;
+  filterText: string;
+
   constructor({ listEl, searchEl, globalSpeedEl, badgeEl, catalogStore, getState, onDirty }) {
     this.listEl = listEl;
     this.searchEl = searchEl;

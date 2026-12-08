@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
-import { createCombobox } from "../../ue4ss/Mods/ArcaneWilds/editor/js/combobox.js";
+import { createCombobox } from "../../ue4ss/Mods/ArcaneWilds/editor/src/combobox.js";
 
 describe("createCombobox rendering & interaction", () => {
   beforeEach(() => {

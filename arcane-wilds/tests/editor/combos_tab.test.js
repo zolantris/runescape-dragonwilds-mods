@@ -4,7 +4,7 @@ import {
   cleanRuleForSave,
   buildCustomSpellFromCombo,
   CombosTab,
-} from "../../ue4ss/Mods/ArcaneWilds/editor/js/combos_tab.js";
+} from "../../ue4ss/Mods/ArcaneWilds/editor/src/combos_tab.js";
 
 function makeCatalogStore() {
   return {

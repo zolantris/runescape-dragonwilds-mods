@@ -4,7 +4,7 @@ import {
   SPATIAL_TARGET_OPTIONS,
   validateCueTarget,
   validateSpellTargets,
-} from "../../ue4ss/Mods/ArcaneWilds/editor/js/spells_tab.js";
+} from "../../ue4ss/Mods/ArcaneWilds/editor/src/spells_tab.js";
 
 function createMockCatalogStore() {
   return {

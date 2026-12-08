@@ -9,8 +9,10 @@ on:
       - "**/*.lua"
       - "**/*.json"
       - "**/*.js"
+      - "**/*.ts"
       - "package.json"
       - "package-lock.json"
+      - "tsconfig.json"
       - "vitest.config.js"
       - "scripts/validate_json.py"
       - ".github/workflows/arcane-wilds-tests.yml"
@@ -106,11 +108,11 @@ jobs:
             CHANGED=$(git diff --name-only "${BEFORE}...HEAD")
           fi
 
-          if echo "$CHANGED" | grep -Eq '(^|/)(package\.json|package-lock\.json|vitest\.config\.js)$|\.js$'; then
-            echo "JS changes detected; running Vitest suite."
+          if echo "$CHANGED" | grep -Eq '(^|/)(package\.json|package-lock\.json|tsconfig\.json|vitest\.config\.js)$|\.(js|ts)$'; then
+            echo "JS/TS changes detected; running TypeScript check and Vitest suite."
             echo "js=true" >> "$GITHUB_OUTPUT"
           else
-            echo "No JS changes in delta; skipping npm ci and Vitest."
+            echo "No JS/TS changes in delta; skipping npm ci and Vitest."
             echo "js=false" >> "$GITHUB_OUTPUT"
           fi
 
@@ -124,6 +126,10 @@ jobs:
       - name: Install dependencies
         if: steps.changes.outputs.js == 'true'
         run: npm ci
+
+      - name: Run TypeScript typecheck
+        if: steps.changes.outputs.js == 'true'
+        run: npm run typecheck
 
       - name: Run Vitest tests with coverage
         if: steps.changes.outputs.js == 'true'

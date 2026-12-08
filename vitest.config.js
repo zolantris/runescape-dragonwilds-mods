@@ -7,7 +7,8 @@ export default defineConfig({
     coverage: {
       provider: "v8",
       reporter: ["text", "lcov", "json-summary"],
-      include: ["arcane-wilds/ue4ss/Mods/ArcaneWilds/editor/js/**/*.js"],
+      include: ["arcane-wilds/ue4ss/Mods/ArcaneWilds/editor/src/**/*.ts"],
+      exclude: ["arcane-wilds/ue4ss/Mods/ArcaneWilds/editor/src/types.ts"],
       thresholds: {
         perFile: true,
         lines: 90,

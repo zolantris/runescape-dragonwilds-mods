@@ -1,6 +1,12 @@
 // Arcane Wilds - Detected Asset Catalog Store (Spells, VFX, SFX, Montages + Custom Spells)
 
 export class CatalogStore {
+  catalog: any;
+  defaultSpells: Record<string, any>;
+  userSpells: Record<string, any>;
+  disabledDefaults: Set<string>;
+  enabledDefaults: Set<string>;
+
   constructor() {
     this.catalog = {
       schemaVersion: 1,
@@ -74,7 +80,7 @@ export class CatalogStore {
     for (const c of this.catalog.categories) {
       if (c) set.add(c);
     }
-    for (const sp of Object.values(this.getActiveCustomSpellsMap())) {
+    for (const sp of Object.values(this.getActiveCustomSpellsMap()) as any[]) {
       if (sp?.category) set.add(sp.category);
     }
     return [...set].sort((a, b) => a.localeCompare(b)).map((c) => ({
@@ -102,7 +108,7 @@ export class CatalogStore {
     };
 
     // 1. Active Built-in & User custom spells
-    for (const [id, def] of Object.entries(this.getActiveCustomSpellsMap())) {
+    for (const [id, def] of Object.entries(this.getActiveCustomSpellsMap()) as Array<[string, any]>) {
       push({
         value: id,
         label: def?.displayName ? `${id} (${def.displayName})` : id,

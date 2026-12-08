@@ -5,7 +5,7 @@ import {
   getUtilityAliases,
   hasDirectOverride,
   matchesUtilityFilter,
-} from "../../ue4ss/Mods/ArcaneWilds/editor/js/utility_tab.js";
+} from "../../ue4ss/Mods/ArcaneWilds/editor/src/utility_tab.js";
 
 describe("UtilityTab & helpers", () => {
   let listEl;
