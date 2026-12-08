@@ -329,6 +329,8 @@ local function ExtractUtilitySpellKeywords(spellShort)
 end
 
 -- Resolve a UClass's Class Default Object (CDO) safely on the Game Thread.
+-- UE4SS Lua does not expose UClass:GetCDO() on all builds, so fall back to
+-- StaticFindObject("<PackagePath>.Default__<ClassName>") derived from cls:GetFullName().
 local function ResolveCDOFromClass(cls)
     if not cls then return nil end
     local okV, valid = pcall(function() return cls:IsValid() end)
@@ -344,6 +346,21 @@ local function ResolveCDOFromClass(cls)
     if cdo then
         local okC, validC = pcall(function() return cdo:IsValid() end)
         if okC and validC then return cdo end
+    end
+    if type(StaticFindObject) == "function" then
+        local fullName = SpellScanner.SafeGetName(cls)
+        if fullName ~= "" then
+            local objPath = fullName:match("^%S+%s+(.+)$") or fullName
+            local pkgPath, clsName = objPath:match("^(.+)%.([^%.]+)$")
+            if pkgPath and clsName and clsName ~= "" then
+                local cdoPath = pkgPath .. ".Default__" .. clsName
+                local okF, found = pcall(StaticFindObject, cdoPath)
+                if okF and found then
+                    local okC, validC = pcall(function() return found:IsValid() end)
+                    if okC and validC then return found end
+                end
+            end
+        end
     end
     return nil
 end
@@ -394,32 +411,49 @@ local function FindUtilitySpellCDO(activeSpellShort, activeSpellObj, state, debu
     if needScan and type(FindAllOf) == "function" then
         cdos = {}
         local seenCDO = {}
+        local function addCDO(cdo)
+            if not cdo then return end
+            local cid = GetObjectIdentity(cdo)
+            if not seenCDO[cid] then
+                seenCDO[cid] = true
+                cdos[#cdos + 1] = cdo
+            end
+        end
+
         local ok, all = pcall(FindAllOf, "UtilitySpell")
         if ok and type(all) == "table" then
             for _, obj in ipairs(all) do
                 local okV, valid = pcall(function() return obj and obj:IsValid() end)
                 if okV and valid then
-                    local cdo = nil
                     if IsDefaultPlayerCDO(obj) then
-                        cdo = obj
+                        addCDO(obj)
                     else
                         local okCls, cls = pcall(function()
                             return type(obj.GetClass) == "function" and obj:GetClass() or nil
                         end)
                         if okCls and cls then
-                            cdo = ResolveCDOFromClass(cls)
-                        end
-                    end
-                    if cdo then
-                        local cid = GetObjectIdentity(cdo)
-                        if not seenCDO[cid] then
-                            seenCDO[cid] = true
-                            cdos[#cdos + 1] = cdo
+                            addCDO(ResolveCDOFromClass(cls))
                         end
                     end
                 end
             end
         end
+
+        -- Also scan loaded BlueprintGeneratedClass objects for BP_Magic_*_C classes so CDOs
+        -- are found even before the first instance spawns (FindAllOf("UtilitySpell") can skip CDOs).
+        local okBp, allBp = pcall(FindAllOf, "BlueprintGeneratedClass")
+        if okBp and type(allBp) == "table" then
+            for _, cls in ipairs(allBp) do
+                local okV, valid = pcall(function() return cls and cls:IsValid() end)
+                if okV and valid then
+                    local lowerCls = SpellScanner.SafeGetName(cls):lower()
+                    if lowerCls:find("bp_magic_", 1, true) ~= nil then
+                        addCDO(ResolveCDOFromClass(cls))
+                    end
+                end
+            end
+        end
+
         if type(state) == "table" then
             state._AllUtilitySpellCDOs = cdos
             state._LastUtilityCDOScanTime = nowT

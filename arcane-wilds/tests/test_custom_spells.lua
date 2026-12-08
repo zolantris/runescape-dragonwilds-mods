@@ -1110,6 +1110,34 @@ T.Suite("custom_spells + timeline_parser", function()
                 utilComp.SpellBeingPreparedOrCast = { SpellBeingPreparedOrCastData = rockData }
                 UtilitySpells.ApplySpeedIfActive({}, state, pawn, logFn)
                 T.AssertNear(rockCdo.StartingDuration, 1.5, 1e-6, "Live instance GetClass():GetCDO() should be pre-scaled")
+
+                -- Also resolves CDO from BlueprintGeneratedClass + StaticFindObject when GetCDO is absent
+                local growthCdo = Mock.MakeUObject(
+                    "BP_Magic_RapidGrowth_C /Game/Gameplay/UtilityMagic/BP_Magic_RapidGrowth.Default__BP_Magic_RapidGrowth_C", {
+                        StartingDuration = 3.0,
+                        EndingDuration = 0.6,
+                    })
+                local growthCls = Mock.MakeUObject(
+                    "BlueprintGeneratedClass /Game/Gameplay/UtilityMagic/BP_Magic_RapidGrowth.BP_Magic_RapidGrowth_C")
+                local origStaticFind = _G.StaticFindObject
+                _G.StaticFindObject = function(path)
+                    if path == "/Game/Gameplay/UtilityMagic/BP_Magic_RapidGrowth.Default__BP_Magic_RapidGrowth_C" then
+                        return growthCdo
+                    end
+                    return nil
+                end
+                _G.FindAllOf = function(cls)
+                    if cls == "BlueprintGeneratedClass" then return { growthCls } end
+                    return {}
+                end
+                state._LastUtilityCDOScanTime = -999
+                state.UtilitySpellSpeeds.usd_farming_rapidgrowth = 3.0
+                local growthData = Mock.MakeUObject(
+                    "UtilitySpellData /Game/Gameplay/UtilityMagic/USD_Farming_RapidGrowth.USD_Farming_RapidGrowth")
+                utilComp.SpellBeingPreparedOrCast = { SpellBeingPreparedOrCastData = growthData }
+                UtilitySpells.ApplySpeedIfActive({}, state, pawn, logFn)
+                _G.StaticFindObject = origStaticFind
+                T.AssertNear(growthCdo.StartingDuration, 1.0, 1e-6, "BlueprintGeneratedClass + StaticFindObject CDO should be pre-scaled")
             end)
 
             _G.NotifyOnNewObject = origNotify
