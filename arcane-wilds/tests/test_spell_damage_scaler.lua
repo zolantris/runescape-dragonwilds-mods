@@ -161,7 +161,9 @@ T.Suite("SpellDamageScaler - Per-Actor Damage Scaling & Multiplayer Isolation", 
 
         local state = {}
         T.AssertTrue(SpellDamageScaler.InstallHooks(state))
-        T.AssertEq(#registeredPaths, 3)
+        T.AssertEq(#registeredPaths, 5)
+        T.AssertNotNil(registeredCbs["/Script/Dominion.AbilityModule_Damage"])
+        T.AssertNotNil(registeredCbs["/Script/Dominion.AbilityModule_DamageByEquipment"])
         T.AssertNotNil(registeredCbs["/Script/Dominion.SpellModule_Damage"])
         T.AssertNotNil(registeredCbs["/Script/Dominion.SpellModule_DamageByEquipment"])
         T.AssertNotNil(registeredCbs["/Script/Dominion.SpellModule_WandDamage"])

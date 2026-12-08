@@ -1458,13 +1458,16 @@ local function OnDeferredSpellRefreshDelay()
     end
 end
 
-pcall(NotifyOnNewObject, "/Script/Dominion.DominionSpellData", function()
+local function OnSpellDataCreated()
     pcall(function()
         if State._PendingSpellScan then return end
         State._PendingSpellScan = true
         ExecuteWithDelay(400, OnDeferredSpellRefreshDelay)
     end)
-end)
+end
+
+pcall(NotifyOnNewObject, "/Script/Dominion.ModularAbilityData", OnSpellDataCreated)
+pcall(NotifyOnNewObject, "/Script/Dominion.DominionSpellData", OnSpellDataCreated)
 
 ConfigManager.LoadConfigFile(Paths, Config, State, Log, true)
 TimelineRunner.LoadVfxCatalogFile(Paths.DETECTED_VFX_PATH, State.VfxPathLookup)

@@ -172,7 +172,7 @@ Stamina = @0.00 | stamina=9
         T.AssertContains(raw, '"costMaxRefundPct"')
     end)
 
-    T.Test("ApplySkillRefund and ResolveSpellStaminaCost scale stamina down by skill level and max refund %, rounded up", function()
+    T.Test("ApplySkillRefund and ResolveSpellStaminaCost scale stamina down by skill level and max refund %, rounded to nearest int", function()
         Mock.Reset()
         local ProgressionScaling = require("progression_scaling")
         local origGetSkill = ProgressionScaling.GetPlayerSkillLevel
@@ -194,23 +194,96 @@ Stamina = @0.00 | stamina=9
                 },
             }
 
-            -- Lv 50 Agility, 50% max refund: ceil(20 * (1 - (50/99)*0.5)) = ceil(14.949) = 15; unscaled cue stays 10
+            -- Lv 50 Agility, 50% max refund: round(20 * (1 - (50/99)*0.5)) = round(14.949) = 15; unscaled cue stays 10
             mockLevel = 50
             T.AssertEq(StaminaCost.ApplySkillRefund(20, pawn, entry, {}), 15, "Lv 50 50% refund -> 15")
             T.AssertEq(StaminaCost.ApplySkillRefund(10, pawn, entry, { scaleCost = false }), 10, "scaleCost=false opts out")
             T.AssertEq(StaminaCost.ResolveSpellStaminaCost(entry, pawn), 25, "total = 15 + 10")
 
-            -- Lv 99 Agility, 50% max refund: ceil(20 * 0.5) = 10
+            -- Rounds down when fractional part < 0.5: Lv 60, 50% -> 10 * (1 - (60/99)*0.5) = 6.969 -> 7; Lv 45, 50% -> 10 * (1 - (45/99)*0.5) = 7.727 -> 8; Lv 30, 50% -> 10 * (1 - (30/99)*0.5) = 8.484 -> 8
+            mockLevel = 30
+            T.AssertEq(StaminaCost.ApplySkillRefund(10, pawn, entry, {}), 8, "8.484 rounds down to 8")
+
+            -- Lv 99 Agility, 50% max refund: round(20 * 0.5) = 10
             mockLevel = 99
             T.AssertEq(StaminaCost.ApplySkillRefund(20, pawn, entry, {}), 10, "Lv 99 50% refund -> 10")
 
-            -- Lv 1 Agility, 50% max refund: ceil(20 * (1 - (1/99)*0.5)) = ceil(19.898) = 20
+            -- Lv 99 Agility, 100% max refund -> 0 cost (skips deduction)
+            local freeAt99 = { shortName = "FreeDash", customDef = { costScalingSkill = "Agility", costMaxRefundPct = 100 } }
+            T.AssertEq(StaminaCost.ApplySkillRefund(20, pawn, freeAt99, {}), 0, "Lv 99 100% refund -> 0")
+            local consumed, reason = StaminaCost.Consume(pawn, 0)
+            T.AssertFalse(consumed, "0 stamina cost skips deduction")
+            T.AssertEq(reason, "no-cost")
+
+            -- Lv 1 Agility, 50% max refund: round(20 * (1 - (1/99)*0.5)) = round(19.898) = 20
             mockLevel = 1
             T.AssertEq(StaminaCost.ApplySkillRefund(20, pawn, entry, {}), 20, "Lv 1 50% refund -> 20")
 
             -- No scaling skill configured -> flat cost
             local flatEntry = { shortName = "Flat", customDef = {} }
             T.AssertEq(StaminaCost.ApplySkillRefund(20, pawn, flatEntry, {}), 20, "no skill -> flat cost")
+        end)
+        ProgressionScaling.GetPlayerSkillLevel = origGetSkill
+        if not ok then error(err) end
+    end)
+
+    T.Test("EquipmentRunes.ApplyRuneSkillRefund scales rune costs by Magic level, rounds to nearest int, and skips 0-cost deductions", function()
+        Mock.Reset()
+        local EquipmentRunes = require("equipment_runes")
+        local ProgressionScaling = require("progression_scaling")
+        local origGetSkill = ProgressionScaling.GetPlayerSkillLevel
+        local mockMagic = 50
+        local ok, err = pcall(function()
+            ProgressionScaling.GetPlayerSkillLevel = function(_, _, skillName)
+                if skillName == "Magic" then return mockMagic end
+                return 1
+            end
+            local pawn = MakePawn({})
+            local airRune = {
+                IsValid = function() return true end,
+                GetFullName = function() return "ItemData /Game/Items/Rune_Air.Rune_Air_C" end,
+                GetFName = function() return { ToString = function() return "Rune_Air_C" end } end,
+            }
+            local state = { RuneItemDataCache = { air = airRune } }
+            local entry = {
+                shortName = "WindBlast",
+                runeCosts = { { type = "air", count = 4 } },
+                customDef = {
+                    runeCostScalingSkill = "Magic",
+                    runeCostMaxRefundPct = 100,
+                },
+            }
+
+            -- Lv 50 Magic, 100% max refund: round(4 * (1 - 50/99)) = round(1.979) = 2
+            mockMagic = 50
+            T.AssertEq(EquipmentRunes.ApplyRuneSkillRefund(4, pawn, entry), 2, "Lv 50 100% refund on 4 runes -> 2")
+            local resolved50 = EquipmentRunes.ResolveSpellRuneCosts(state, entry, pawn)
+            T.AssertEq(#resolved50, 1)
+            T.AssertEq(resolved50[1].count, 2)
+
+            -- Lv 99 Magic, 100% max refund: round(4 * 0) = 0 -> omitted from resolved costs, skips check & deduction
+            mockMagic = 99
+            T.AssertEq(EquipmentRunes.ApplyRuneSkillRefund(4, pawn, entry), 0, "Lv 99 100% refund -> 0")
+            local resolved99 = EquipmentRunes.ResolveSpellRuneCosts(state, entry, pawn)
+            T.AssertEq(#resolved99, 0, "0-cost rune omitted from resolved costs")
+
+            local cfg = { ConsumeRunesOnSwappedCasts = true }
+            local hasEnough = EquipmentRunes.HasSufficientRunesForSpellEntry(cfg, state, pawn, entry)
+            T.AssertTrue(hasEnough, "0-cost spell passes rune check with empty inventory")
+            local consumedOk = EquipmentRunes.ConsumeRunesForSpellEntry(cfg, state, pawn, entry)
+            T.AssertTrue(consumedOk, "0-cost spell skips rune deduction cleanly")
+
+            -- Lv 1 Magic, 50% max refund on 1 rune: round(1 * (1 - (1/99)*0.5)) = round(0.995) = 1
+            local entry50 = {
+                shortName = "WindBolt",
+                runeCosts = { { type = "air", count = 1 } },
+                customDef = { runeCostScalingSkill = "Magic", runeCostMaxRefundPct = 50 },
+            }
+            mockMagic = 1
+            T.AssertEq(EquipmentRunes.ApplyRuneSkillRefund(1, pawn, entry50), 1, "Lv 1 50% refund on 1 rune -> 1")
+            -- Lv 99 Magic, 50% max refund on 1 rune: round(0.5) = 1; on 3 runes: round(1.5) = 2
+            mockMagic = 99
+            T.AssertEq(EquipmentRunes.ApplyRuneSkillRefund(3, pawn, entry50), 2, "Lv 99 50% refund on 3 runes -> 2")
         end)
         ProgressionScaling.GetPlayerSkillLevel = origGetSkill
         if not ok then error(err) end

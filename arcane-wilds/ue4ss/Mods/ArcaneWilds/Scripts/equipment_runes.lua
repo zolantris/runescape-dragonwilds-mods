@@ -787,7 +787,76 @@ function EquipmentRunes.FormatRuneDisplayName(runeTypeOrItemName)
     return titled
 end
 
-function EquipmentRunes.ResolveSpellRuneCosts(state, entry)
+-- Scale a rune cost down by the player's skill level (e.g. Magic) and max refund percentage (at level 99),
+-- rounding to the nearest integer (0 skips rune deduction).
+-- Formula: floor(baseCount * (1 - (skillLevel / 99) * (maxRefundPct / 100)) + 0.5)
+function EquipmentRunes.ApplyRuneSkillRefund(baseCount, pawn, entry)
+    local count = tonumber(baseCount)
+    if not count or count ~= count or count <= 0 then
+        return 0, nil, nil, nil
+    end
+    local roundedBase = math.max(0, math.floor(count + 0.5))
+
+    local def = entry and entry.customDef
+    local skillName = (entry and entry.runeCostScalingSkill) or (def and def.runeCostScalingSkill)
+    local maxRefundPct = (entry and entry.runeCostMaxRefundPct)
+    if maxRefundPct == nil and def then
+        maxRefundPct = def.runeCostMaxRefundPct
+    end
+
+    if type(skillName) ~= "string" then return roundedBase, nil, nil, nil end
+    skillName = skillName:gsub("^%s*(.-)%s*$", "%1")
+    if skillName == "" or skillName:lower() == "none" then
+        return roundedBase, nil, nil, nil
+    end
+
+    local pct = tonumber(maxRefundPct)
+    if not pct or pct <= 0 then
+        return roundedBase, nil, nil, nil
+    end
+    pct = math.max(0.0, math.min(100.0, pct))
+
+    if not pawn or not pcall(function() return pawn:IsValid() end) then
+        return roundedBase, skillName, nil, pct
+    end
+    local okValid, isValid = pcall(function() return pawn:IsValid() end)
+    if not okValid or not isValid then
+        return roundedBase, skillName, nil, pct
+    end
+
+    local okPS, ProgressionScaling = pcall(require, "progression_scaling")
+    if not okPS or not ProgressionScaling or type(ProgressionScaling.GetPlayerSkillLevel) ~= "function" then
+        return roundedBase, skillName, nil, pct
+    end
+
+    local okLvl, rawLvl = pcall(ProgressionScaling.GetPlayerSkillLevel, nil, pawn, skillName)
+    local skillLevel = okLvl and tonumber(rawLvl) or nil
+    if not skillLevel or skillLevel <= 0 then
+        return roundedBase, skillName, nil, pct
+    end
+    skillLevel = math.max(1.0, math.min(99.0, skillLevel))
+
+    local refundFraction = (skillLevel / 99.0) * (pct / 100.0)
+    local scaled = math.max(0, math.floor(count * (1.0 - refundFraction) + 0.5))
+    return scaled, skillName, skillLevel, pct
+end
+
+local function ApplyScalingToRuneCostList(costs, pawn, entry)
+    if not pawn or type(costs) ~= "table" or #costs == 0 then
+        return costs
+    end
+    local out = {}
+    for _, c in ipairs(costs) do
+        local scaled = EquipmentRunes.ApplyRuneSkillRefund(c.count, pawn, entry)
+        if scaled > 0 then
+            c.count = scaled
+            table.insert(out, c)
+        end
+    end
+    return out
+end
+
+function EquipmentRunes.ResolveSpellRuneCosts(state, entry, pawn)
     if not entry then return {} end
 
     -- Priority 1: Explicit multi-rune list on custom spell (entry.runeCosts or entry.customDef.runeCosts)
@@ -798,24 +867,26 @@ function EquipmentRunes.ResolveSpellRuneCosts(state, entry)
         for _, rc in ipairs(explicitList) do
             if type(rc) == "table" and rc.type and tostring(rc.type) ~= "" then
                 local key = tostring(rc.type):lower()
-                local cnt = math.max(1, math.floor(tonumber(rc.count) or 1))
-                local runeItem = state and state.RuneItemDataCache and state.RuneItemDataCache[key] or nil
-                if (not runeItem or not runeItem:IsValid()) and state and not triedDiscover then
-                    triedDiscover = true
-                    EquipmentRunes.DiscoverRuneItemAssets(state)
-                    runeItem = state.RuneItemDataCache and state.RuneItemDataCache[key] or nil
+                local cnt = math.max(0, math.floor((tonumber(rc.count) or 1) + 0.5))
+                if cnt > 0 then
+                    local runeItem = state and state.RuneItemDataCache and state.RuneItemDataCache[key] or nil
+                    if (not runeItem or not runeItem:IsValid()) and state and not triedDiscover then
+                        triedDiscover = true
+                        EquipmentRunes.DiscoverRuneItemAssets(state)
+                        runeItem = state.RuneItemDataCache and state.RuneItemDataCache[key] or nil
+                    end
+                    local validItem = (runeItem and runeItem:IsValid()) and runeItem or nil
+                    table.insert(resolved, {
+                        itemData = validItem,
+                        itemName = validItem and SpellScanner.ExtractShortObjectName(SpellScanner.SafeGetName(validItem)) or key,
+                        runeType = key,
+                        displayName = EquipmentRunes.FormatRuneDisplayName(validItem and SpellScanner.ExtractShortObjectName(SpellScanner.SafeGetName(validItem)) or key),
+                        count = cnt
+                    })
                 end
-                local validItem = (runeItem and runeItem:IsValid()) and runeItem or nil
-                table.insert(resolved, {
-                    itemData = validItem,
-                    itemName = validItem and SpellScanner.ExtractShortObjectName(SpellScanner.SafeGetName(validItem)) or key,
-                    runeType = key,
-                    displayName = EquipmentRunes.FormatRuneDisplayName(validItem and SpellScanner.ExtractShortObjectName(SpellScanner.SafeGetName(validItem)) or key),
-                    count = cnt
-                })
             end
         end
-        if #resolved > 0 then return resolved end
+        if #resolved > 0 then return ApplyScalingToRuneCostList(resolved, pawn, entry) end
     end
 
     -- Priority 2: Pre-resolved costItems from native spells or registered custom spells
@@ -823,21 +894,26 @@ function EquipmentRunes.ResolveSpellRuneCosts(state, entry)
         local validCosts = {}
         for _, cost in ipairs(entry.costItems) do
             if cost.itemData and cost.itemData:IsValid() then
-                local iName = cost.itemName or SpellScanner.ExtractShortObjectName(SpellScanner.SafeGetName(cost.itemData))
-                table.insert(validCosts, {
-                    itemData = cost.itemData,
-                    itemName = iName,
-                    runeType = cost.runeType,
-                    displayName = EquipmentRunes.FormatRuneDisplayName(cost.runeType or iName),
-                    count = math.max(1, math.floor(tonumber(cost.count) or 1))
-                })
+                local cnt = math.max(0, math.floor((tonumber(cost.count) or 1) + 0.5))
+                if cnt > 0 then
+                    local iName = cost.itemName or SpellScanner.ExtractShortObjectName(SpellScanner.SafeGetName(cost.itemData))
+                    table.insert(validCosts, {
+                        itemData = cost.itemData,
+                        itemName = iName,
+                        runeType = cost.runeType,
+                        displayName = EquipmentRunes.FormatRuneDisplayName(cost.runeType or iName),
+                        count = cnt
+                    })
+                end
             end
         end
-        if #validCosts > 0 then return validCosts end
+        if #validCosts > 0 then return ApplyScalingToRuneCostList(validCosts, pawn, entry) end
     end
 
     -- Priority 3: Lazy lookup for single custom spell explicit runeCost / runeCount
     if entry.runeCost and entry.runeCost ~= "" then
+        local cnt = math.max(0, math.floor((tonumber(entry.runeCount) or 1) + 0.5))
+        if cnt <= 0 then return {} end
         local key = tostring(entry.runeCost):lower()
         local runeItem = state and state.RuneItemDataCache and state.RuneItemDataCache[key] or nil
         if (not runeItem or not runeItem:IsValid()) and state then
@@ -845,15 +921,15 @@ function EquipmentRunes.ResolveSpellRuneCosts(state, entry)
             runeItem = state.RuneItemDataCache and state.RuneItemDataCache[key] or nil
         end
         local validItem = (runeItem and runeItem:IsValid()) and runeItem or nil
-        return {
+        return ApplyScalingToRuneCostList({
             {
                 itemData = validItem,
                 itemName = validItem and SpellScanner.ExtractShortObjectName(SpellScanner.SafeGetName(validItem)) or key,
                 runeType = key,
                 displayName = EquipmentRunes.FormatRuneDisplayName(validItem and SpellScanner.ExtractShortObjectName(SpellScanner.SafeGetName(validItem)) or key),
-                count = math.max(1, math.floor(tonumber(entry.runeCount) or 1))
+                count = cnt
             }
-        }
+        }, pawn, entry)
     end
 
     local catLower = (entry.categoryTag or ""):lower():gsub("_wand$", ""):gsub("_hold$", "")
@@ -865,7 +941,7 @@ function EquipmentRunes.ResolveSpellRuneCosts(state, entry)
 
     if runeItem and runeItem:IsValid() then
         local iName = SpellScanner.ExtractShortObjectName(SpellScanner.SafeGetName(runeItem))
-        return {
+        return ApplyScalingToRuneCostList({
             {
                 itemData = runeItem,
                 itemName = iName,
@@ -873,7 +949,7 @@ function EquipmentRunes.ResolveSpellRuneCosts(state, entry)
                 displayName = EquipmentRunes.FormatRuneDisplayName(catLower ~= "" and catLower or iName),
                 count = 1
             }
-        }
+        }, pawn, entry)
     end
 
     return {}
@@ -884,7 +960,7 @@ function EquipmentRunes.HasSufficientRunesForSpellEntry(config, state, pawn, ent
         return true, nil
     end
 
-    local costs = EquipmentRunes.ResolveSpellRuneCosts(state, entry)
+    local costs = EquipmentRunes.ResolveSpellRuneCosts(state, entry, pawn)
     if #costs == 0 then
         return true, nil
     end
@@ -950,9 +1026,9 @@ function EquipmentRunes.ConsumeRunesForSpellEntry(config, state, pawn, entry, de
         return true
     end
 
-    local costs = EquipmentRunes.ResolveSpellRuneCosts(state, entry)
+    local costs = EquipmentRunes.ResolveSpellRuneCosts(state, entry, pawn)
     for _, cost in ipairs(costs) do
-        if cost.itemData and cost.itemData:IsValid() then
+        if (cost.count or 0) > 0 and cost.itemData and cost.itemData:IsValid() then
             local ok = EquipmentRunes.ConsumeItemsFromInventory(pawn, cost.itemData, cost.count)
             if debugLogFn then
                 debugLogFn(string.format("Rune/Cost consume [%s]: %s x%d -> %s",

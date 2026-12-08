@@ -844,8 +844,12 @@ try {
                 } else {
                     Join-Path $ModDir "detected_catalog.json"
                 }
+                $fallbackFile = Join-Path $editorDir "data\fallback_catalog.json"
                 if (Test-Path -LiteralPath $catPath -PathType Leaf) {
                     $raw = Get-Content -LiteralPath $catPath -Raw -Encoding UTF8
+                    Write-JsonResponse $res 200 $raw
+                } elseif (Test-Path -LiteralPath $fallbackFile -PathType Leaf) {
+                    $raw = Get-Content -LiteralPath $fallbackFile -Raw -Encoding UTF8
                     Write-JsonResponse $res 200 $raw
                 } else {
                     $fallbackJson = Build-FallbackCatalog -BaseDir $ModDir

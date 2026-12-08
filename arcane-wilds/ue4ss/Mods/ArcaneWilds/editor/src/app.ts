@@ -111,6 +111,8 @@ const el = {
   statVfx: document.getElementById("stat-vfx"),
   statSfx: document.getElementById("stat-sfx"),
   statMontages: document.getElementById("stat-montages"),
+  gameVersionSelect: document.getElementById("game-version-select") as HTMLSelectElement | null,
+  gameVersionStatus: document.getElementById("game-version-status"),
   connectionBadge: document.getElementById("connection-badge"),
   schemaBadge: document.getElementById("schema-badge"),
   standaloneBanner: document.getElementById("standalone-banner"),
@@ -219,7 +221,48 @@ function updateCountsAndStats() {
   el.statVfx.textContent = String(stats.vfx);
   el.statSfx.textContent = String(stats.sfx);
   el.statMontages.textContent = String(stats.montages);
+  updateGameVersionUi();
 }
+
+function updateGameVersionUi() {
+  const snap = catalogStore.getSnapshotStatus();
+  if (el.gameVersionSelect) {
+    const prevVal = snap.selectedVersion || "auto";
+    el.gameVersionSelect.innerHTML = "";
+    const autoOpt = document.createElement("option");
+    autoOpt.value = "auto";
+    autoOpt.textContent = snap.detectedVersion
+      ? `Game: Auto (${snap.detectedVersion})`
+      : "Game: Auto (Detected)";
+    el.gameVersionSelect.appendChild(autoOpt);
+    for (const v of snap.availableVersions) {
+      const opt = document.createElement("option");
+      opt.value = v.version;
+      const tags = [];
+      if (v.isDetected) tags.push("detected");
+      if (v.hasFallback) tags.push("snapshot");
+      opt.textContent = tags.length ? `Game: ${v.label} (${tags.join(", ")})` : `Game: ${v.label}`;
+      el.gameVersionSelect.appendChild(opt);
+    }
+    el.gameVersionSelect.value = prevVal;
+  }
+  if (el.gameVersionStatus) {
+    el.gameVersionStatus.textContent = snap.matched
+      ? (snap.mode === "detected" ? `Live (${snap.effectiveVersion})` : `Snapshot (${snap.effectiveVersion})`)
+      : (snap.mode === "mismatch" ? `Mismatch (${snap.effectiveVersion})` : "No Snapshot");
+    el.gameVersionStatus.title = snap.message;
+    el.gameVersionStatus.className = "status-pill " + (snap.matched ? "status-connected" : "status-standalone");
+  }
+}
+
+el.gameVersionSelect?.addEventListener("change", () => {
+  catalogStore.setSelectedGameVersion(el.gameVersionSelect?.value || "auto");
+  updateCountsAndStats();
+  safeRenderTab("combos", () => combosTab.render());
+  safeRenderTab("spells", () => spellsTab.render());
+  safeRenderTab("utility", () => utilityTab.render());
+  safeRenderTab("quickcast", () => quickCastTab.render());
+});
 
 const combosTab = new CombosTab({
   containerEl: document.getElementById("combos-list"),
@@ -421,7 +464,9 @@ async function tryFetchJsonText(url) {
 }
 
 async function loadStaticDefaultsAndCatalog() {
-  const [catalogRaw, spellsRaw, combosRaw, qcRaw, utilRaw, versionRaw] = await Promise.all([
+  const [catalogLuminanceRaw, catalogOldRaw, catalogRaw, spellsRaw, combosRaw, qcRaw, utilRaw, versionRaw] = await Promise.all([
+    tryFetchJsonText("./data/fallback_catalog_luminance.json"),
+    tryFetchJsonText("./data/fallback_catalog_old.json"),
     tryFetchJsonText("./data/fallback_catalog.json"),
     tryFetchJsonText("./data/defaults_spells.json"),
     tryFetchJsonText("./data/defaults_combos.json"),
@@ -439,17 +484,24 @@ async function loadStaticDefaultsAndCatalog() {
     }
   }
 
-  if (catalogRaw) {
+  const fallbackSources = [
+    { raw: catalogOldRaw, defaultVer: "pre-luminance", label: "Pre-Luminance" },
+    { raw: catalogRaw, defaultVer: "pre-luminance", label: "Fallback" },
+    { raw: catalogLuminanceRaw, defaultVer: "luminance", label: "Luminance" },
+  ];
+  for (const src of fallbackSources) {
+    if (!src.raw) continue;
     try {
-      const mig = migrateDocument("detected_catalog", parseJsonc(catalogRaw));
+      const mig = migrateDocument("detected_catalog", parseJsonc(src.raw));
       if (!mig.error && mig.doc) {
-        catalogStore.setCatalog(mig.doc);
+        const snapVer = mig.doc.gameVersion || src.defaultVer;
+        catalogStore.registerFallbackSnapshot(snapVer, mig.doc, src.label);
         if (mig.doc.modVersion && mig.doc.modVersion !== "local-fallback") {
           state.modVersion = mig.doc.modVersion;
         }
       }
     } catch (err) {
-      console.warn("Static fallback catalog load failed:", err);
+      console.warn(`Static fallback catalog (${src.defaultVer}) load failed:`, err);
     }
   }
 

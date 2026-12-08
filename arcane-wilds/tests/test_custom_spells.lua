@@ -106,11 +106,11 @@ T.Suite("custom_spells + timeline_parser", function()
         T.AssertNear(sd.speed, 1.0)
         T.AssertEq(sd.overlapPolicy, "replace")
         T.AssertNotNil(sd.jsonCues)
-        T.AssertEq(#sd.jsonCues, 2)
+        T.AssertEq(#sd.jsonCues, 3)
         local sdTl, sdWarn = TimelineParser.BuildTimeline(sd)
         T.AssertNotNil(sdTl)
         T.AssertEq(#sdWarn, 0)
-        T.AssertEq(#sdTl.cues, 2)
+        T.AssertEq(#sdTl.cues, 3)
         T.AssertEq(sdTl.cues[1].type, "anim")
         T.AssertEq(sdTl.cues[1].asset, "AM_PlayerM_Dodge_Surge_Bck")
         T.AssertNotNil(sdTl.cues[1].directional)
@@ -120,7 +120,15 @@ T.Suite("custom_spells + timeline_parser", function()
         T.AssertEq(sdTl.cues[1].directional.left, "AM_PlayerM_Dodge_Surge_Lf")
         T.AssertNear(sdTl.cues[1].params.rate, 1.0)
         T.AssertEq(sdTl.cues[2].type, "stamina")
-        T.AssertEq(sdTl.cues[2].params.staminaCost, 12)
+        T.AssertEq(sdTl.cues[2].params.staminaCost, 10)
+        T.AssertEq(sdTl.cues[3].type, "surge")
+        T.AssertEq(sdTl.cues[3].params.direction, "input")
+        T.AssertNear(sdTl.cues[3].params.speed, 0)
+        T.AssertNear(sdTl.cues[3].params.liftZ, 50)
+        T.AssertNear(sdTl.cues[3].params.distance, 1150)
+        T.AssertNear(sdTl.cues[3].params.dur, 0.25)
+        T.AssertNear(sdTl.cues[3].params.gravityScale, 0)
+        T.AssertFalse(sdTl.cues[3].params.airOnly)
 
         -- FireSurgeCombo & WaterfallTsunami (multi-spell combo custom spells)
         local fsc = defs["firesurgecombo"]
@@ -163,8 +171,8 @@ T.Suite("custom_spells + timeline_parser", function()
         T.AssertNear(cs.params.interval, 0.4)
         T.AssertEq(cs.params.chainRadius, 650)
         T.AssertTrue(cs.params.preferUnique)
-        T.AssertEq(cs.params.dmgMin, 65)
-        T.AssertEq(cs.params.dmgMax, 125)
+        T.AssertEq(cs.params.dmgMin, 35)
+        T.AssertEq(cs.params.dmgMax, 65)
         T.AssertEq(cs.params.damageClass, "Magical")
         T.AssertEq(cs.params.force, 260)
         T.AssertNear(cs.params.stun, 0.75)
@@ -1013,19 +1021,21 @@ T.Suite("custom_spells + timeline_parser", function()
         end)
 
     T.Test(
-    "regression: UtilitySpells.InstallHooks avoids NotifyOnNewObject and ApplySpeedIfActive pre-scales & restores AUtilitySpell CDO on Game Thread",
+    "regression: UtilitySpells.InstallHooks scales AUtilitySpell synchronously before BeginPlay and ApplySpeedIfActive pre-scales & restores CDO",
         function()
             Mock.Reset()
             local UtilitySpells = require("utility_spells")
             UtilitySpells.ClearSnapshots()
 
-            local notifyCalls = 0
+            local capturedNotifyCb = nil
             local origNotify = _G.NotifyOnNewObject
             local origFindAllOf = _G.FindAllOf
 
             local ok, err = pcall(function()
-                _G.NotifyOnNewObject = function()
-                    notifyCalls = notifyCalls + 1
+                _G.NotifyOnNewObject = function(clsPath, cb)
+                    if clsPath == "/Script/Dominion.UtilitySpell" then
+                        capturedNotifyCb = cb
+                    end
                 end
 
                 local cdo = Mock.MakeUObject(
@@ -1045,8 +1055,20 @@ T.Suite("custom_spells + timeline_parser", function()
                 local logFn = function(msg) logs[#logs + 1] = msg end
 
                 T.AssertTrue(UtilitySpells.InstallHooks(state, logFn))
-                T.AssertEq(notifyCalls, 0, "InstallHooks must not register synchronous NotifyOnNewObject")
+                T.AssertNotNil(capturedNotifyCb, "InstallHooks must register NotifyOnNewObject on /Script/Dominion.UtilitySpell")
                 T.AssertFalse(UtilitySpells.InstallHooks(state, logFn), "Second InstallHooks call is a no-op")
+
+                -- Idle spawn (no _ActiveUtilitySpeed) must bail out before touching the UObject
+                local idleIsValidCalls = 0
+                local idleObj = {
+                    IsValid = function()
+                        idleIsValidCalls = idleIsValidCalls + 1
+                        return true
+                    end,
+                    StartingDuration = 3.702,
+                }
+                capturedNotifyCb(idleObj)
+                T.AssertEq(idleIsValidCalls, 0, "Idle NotifyOnNewObject must not touch UObject")
 
                 -- Active cast pre-scales CDO StartingDuration/EndingDuration on Game Thread
                 local furnaceData = Mock.MakeUObject(
@@ -1063,6 +1085,17 @@ T.Suite("custom_spells + timeline_parser", function()
                 T.AssertNear(cdo.EndingDuration, 1.0 / 3.0, 1e-6, "CDO EndingDuration should be pre-scaled")
                 T.AssertNear(cdo.EffectDuration, 1.0, 1e-6, "CDO EffectDuration must remain untouched")
                 T.AssertNear(cdo.SpeedBuffDuration, 30.0, 1e-6, "CDO SpeedBuffDuration must remain untouched")
+
+                -- Live spawned AUtilitySpell is scaled synchronously before BeginPlay
+                local liveFurnace = Mock.MakeUObject(
+                    "BP_Magic_FerociousFurnace_C /Game/Maps/World.BP_Magic_FerociousFurnace_C_PreBP", {
+                        CustomTimeDilation = 1.0,
+                        StartingDuration = 3.702,
+                        EndingDuration = 1.0,
+                    })
+                capturedNotifyCb(liveFurnace)
+                T.AssertNear(liveFurnace.StartingDuration, 3.702 / 3.0, 1e-6, "Live AUtilitySpell StartingDuration must be scaled before BeginPlay")
+                T.AssertNear(liveFurnace.CustomTimeDilation, 3.0, 1e-6, "Live AUtilitySpell CustomTimeDilation must be scaled before BeginPlay")
 
                 -- Ending the cast restores the CDO back to its original durations
                 utilComp.SpellBeingPreparedOrCast = nil

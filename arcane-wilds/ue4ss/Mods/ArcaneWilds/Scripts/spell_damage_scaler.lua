@@ -67,10 +67,13 @@ local function GetModuleOuterActor(modObj)
         end)
         if not IsValidUObj(outer) then return nil end
         local outerName = SafeName(outer)
-        if outerName:find("Default__", 1, true) or outerName:find("DominionSpellData", 1, true) then
+        if outerName:find("Default__", 1, true)
+            or outerName:find("DominionSpellData", 1, true)
+            or outerName:find("ModularAbilityData", 1, true) then
             return nil
         end
-        if outerName:find("DominionSpellActor", 1, true) then
+        if outerName:find("DominionSpellActor", 1, true)
+            or outerName:find("ModularAbilityActor", 1, true) then
             return outer
         end
         cur = outer
@@ -311,6 +314,8 @@ function SpellDamageScaler.ProcessPending(state, now, debugLogFn)
 end
 
 local DAMAGE_MODULE_CLASS_PATHS = {
+    "/Script/Dominion.AbilityModule_Damage",
+    "/Script/Dominion.AbilityModule_DamageByEquipment",
     "/Script/Dominion.SpellModule_Damage",
     "/Script/Dominion.SpellModule_DamageByEquipment",
     "/Script/Dominion.SpellModule_WandDamage"
