@@ -927,4 +927,115 @@ describe("app.js controller", () => {
 
     expect(document.getElementById("toast-container").textContent).toContain("local editor server");
   });
+
+  it("covers gameVersionSelect switching, gameVersionStatus pills, and configTab spell selector", async () => {
+    const { fn } = createConnectedFetchMock({
+      "GET /api/catalog": () =>
+        jsonResponse({
+          schemaVersion: 1,
+          format: "arcane-wilds.detected_catalog",
+          gameVersion: "0.99.0",
+          spells: [{ shortName: "DA_Spell_Primary_Air_01", category: "Air" }],
+        }),
+      "GET /api/config": () =>
+        jsonResponse({
+          schema: {
+            settings: [
+              { key: "AirSurgeSpell", label: "Air Surge Spell", type: "spell", default: "AirSurgeDirectional" },
+            ],
+          },
+          values: { AirSurgeSpell: "AirSurgeDirectional" },
+        }),
+    });
+    globalThis.fetch = vi.fn(async (url, opts) => {
+      if (url === "./data/fallback_catalog_old.json") {
+        return jsonResponse({
+          schemaVersion: 1,
+          format: "arcane-wilds.detected_catalog",
+          gameVersion: "0.10.2",
+          modVersion: "2.0.0",
+          spells: [{ shortName: "DA_Spell_Primary_Air_01", category: "Air" }],
+        });
+      }
+      if (url === "./data/fallback_catalog_luminance.json") {
+        return jsonResponse({
+          schemaVersion: 1,
+          format: "arcane-wilds.detected_catalog",
+          gameVersion: "0.11.0",
+          spells: [{ shortName: "DA_Spell_Primary_Air_01", category: "Air" }],
+        });
+      }
+      if (url === "./data/version.json") {
+        return jsonResponse({ modVersion: "2.0.1" });
+      }
+      return fn(url, opts);
+    });
+
+    await import("../../ue4ss/Mods/ArcaneWilds/editor/src/app.js");
+    await flushPromises();
+
+    const verSel = document.getElementById("game-version-select");
+    expect(verSel).not.toBeNull();
+    // Pick each available option and an empty value to exercise all gameVersionSelect & gameVersionStatus branches
+    const optValues = [...verSel.options].map((o) => o.value);
+    for (const v of [...optValues, ""]) {
+      verSel.value = v;
+      verSel.dispatchEvent(new Event("change", { bubbles: true }));
+      await flushPromises();
+    }
+
+    // Switch to Config tab so configTab renders the spell-selector dropdown (calling getSpellNames)
+    document.querySelector('[data-tab="config"]')?.click();
+    await flushPromises();
+    expect(document.getElementById("config-list").textContent).toContain("Air Surge Spell");
+  });
+
+  it("covers standalone multi-snapshot gameVersionSelect switching and version.json loading", async () => {
+    globalThis.fetch = vi.fn(async (url) => {
+      if (url === "./data/fallback_catalog_old.json") {
+        return jsonResponse({
+          schemaVersion: 1,
+          format: "arcane-wilds.detected_catalog",
+          gameVersion: "0.10.2",
+          modVersion: "2.0.0",
+          spells: [{ shortName: "DA_Spell_Primary_Air_01", category: "Air" }],
+        });
+      }
+      if (url === "./data/fallback_catalog_luminance.json") {
+        return jsonResponse({
+          schemaVersion: 1,
+          format: "arcane-wilds.detected_catalog",
+          gameVersion: "0.11.0",
+          spells: [{ shortName: "DA_Spell_Primary_Air_01", category: "Air" }],
+        });
+      }
+      if (url === "./data/version.json") {
+        return jsonResponse({ modVersion: "2.0.1" });
+      }
+      return jsonResponse({}, { ok: false, status: 404 });
+    });
+
+    await import("../../ue4ss/Mods/ArcaneWilds/editor/src/app.js");
+    await flushPromises();
+
+    const verSel = document.getElementById("game-version-select");
+    expect(verSel.options.length).toBeGreaterThanOrEqual(3);
+    for (const opt of [...verSel.options]) {
+      verSel.value = opt.value;
+      verSel.dispatchEvent(new Event("change", { bubbles: true }));
+      await flushPromises();
+    }
+    expect(document.getElementById("game-version-status").textContent).toContain("Snapshot");
+
+    // Add a combo rule and click "Create Custom Spell" inside its stage to exercise onCreateCustomSpell
+    document.getElementById("btn-add-combo")?.click();
+    await flushPromises();
+    const createCustomBtn = [...document.getElementById("combos-list").querySelectorAll("button")].find((b) =>
+      b.textContent.trim() === "✦ Create Custom Spell"
+    );
+    expect(createCustomBtn).toBeDefined();
+    createCustomBtn.click();
+    await flushPromises();
+    expect(document.getElementById("toast-container").textContent).toContain("Created 'MyComboSpell");
+  });
 });

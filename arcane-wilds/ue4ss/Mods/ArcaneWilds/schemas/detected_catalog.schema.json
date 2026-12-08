@@ -21,6 +21,9 @@
     "modVersion": {
       "type": "string"
     },
+    "gameVersion": {
+      "type": "string"
+    },
     "generatedAt": {
       "type": "string"
     },

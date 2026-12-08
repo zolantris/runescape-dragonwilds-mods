@@ -122,8 +122,9 @@ local function ValidateCueAssetType(obj, expectedKind, spellName, cueIdx, rawAss
         expectedDesc = "SoundBase (SoundWave/SoundCue/MetaSound)"
         ok = ObjectIsClass(obj, "/Script/Engine.SoundBase")
     elseif expectedKind == "spell" then
-        expectedDesc = "DominionSpellData"
-        ok = ObjectIsClass(obj, "/Script/Dominion.DominionSpellData")
+        expectedDesc = "ModularAbilityData / DominionSpellData"
+        ok = ObjectIsClass(obj, "/Script/Dominion.ModularAbilityData")
+            or ObjectIsClass(obj, "/Script/Dominion.DominionSpellData")
     elseif expectedKind == "decal" then
         expectedDesc = "MaterialInterface"
         ok = ObjectIsClass(obj, "/Script/Engine.MaterialInterface")
@@ -1286,7 +1287,7 @@ local function InspectSpellActorCollisionAndProjectile(spellActor)
     local spawnedProj = nil
 
     local function scanModuleArray(arr)
-        if not arr or type(arr) ~= "userdata" then return end
+        if not arr or (type(arr) ~= "userdata" and type(arr) ~= "table") then return end
         pcall(function()
             arr:ForEach(function(_, elemWrapper)
                 local mod = nil
@@ -1297,7 +1298,7 @@ local function InspectSpellActorCollisionAndProjectile(spellActor)
                 if not hitPoint and mName:find("collisionruntime", 1, true) then
                     pcall(function()
                         local cList = mod.CollisionList
-                        if cList and type(cList) == "userdata" then
+                        if cList and (type(cList) == "userdata" or type(cList) == "table") then
                             cList:ForEach(function(_, cWrap)
                                 if hitPoint then return end
                                 pcall(function()
@@ -1329,7 +1330,7 @@ local function InspectSpellActorCollisionAndProjectile(spellActor)
     end
 
     pcall(function()
-        local inst = spellActor.SpellInstance
+        local inst = spellActor.AbilityInstance or spellActor.SpellInstance
         if IsValidUObject(inst) and inst.Graph then
             scanModuleArray(inst.Graph.ReplicatedRuntimeModules)
             scanModuleArray(inst.Graph.NonReplicatedRuntimeModules)
@@ -2042,7 +2043,28 @@ local function ExecuteCueOnGameThread(tlInst, cue, cueState, config, state, pawn
             or basePitch
         local start = tonumber(p.start) or 0.0
         local targetLow = (p.target or "player"):lower()
-        cueState.audioComps = {}
+        local sfxCueKey = tostring(tlInst.spellName or "") .. ":" .. tostring(cue.index or 0)
+        -- Cut off any still-playing instance of this same SFX cue (e.g., from a previous loop/recast)
+        -- so long or looping tracks do not overlap or play past the loop boundary.
+        if state then
+            state._ActiveSfxByCueKey = state._ActiveSfxByCueKey or {}
+            local prev = state._ActiveSfxByCueKey[sfxCueKey]
+            if prev and prev.comps then
+                for _, oldComp in ipairs(prev.comps) do
+                    if IsValidUObject(oldComp) then
+                        pcall(function()
+                            if HasUFunc(oldComp, "FadeOut") then oldComp:FadeOut(0.08, 0.0)
+                            elseif HasUFunc(oldComp, "Stop") then oldComp:Stop() end
+                        end)
+                    end
+                end
+                for j = #prev.comps, 1, -1 do prev.comps[j] = nil end
+            end
+        end
+        if not cueState.audioComps then cueState.audioComps = {} end
+        if TimelineRunner.IsLoopingSound(sfxObj, cue.asset) then
+            cueState.isLoopingSfx = true
+        end
 
         if targetLow == "2d" then
             if HasUFunc(gpStatics, "SpawnSound2D") then
@@ -2074,7 +2096,19 @@ local function ExecuteCueOnGameThread(tlInst, cue, cueState, config, state, pawn
                 end
             end
         end
-        cueState.expectedDur = (p.dur ~= nil) and (scaleSpeed and (p.dur / stageSpeed) or p.dur) or 0.0
+        if state and #cueState.audioComps > 0 then
+            state._ActiveSfxByCueKey = state._ActiveSfxByCueKey or {}
+            state._ActiveSfxByCueKey[sfxCueKey] = {
+                comps = cueState.audioComps,
+                stopOnRelease = (p.stopOnRelease == true or p.loopUntilRelease == true or cueState.isLoopingSfx == true),
+            }
+        end
+        local effectiveDur = p.dur
+        if effectiveDur == nil and type(p.loopInterval) == "number" and p.loopInterval > 0 then
+            effectiveDur = p.loopInterval
+            cueState.cutoffOnDone = true
+        end
+        cueState.expectedDur = (effectiveDur ~= nil) and (scaleSpeed and (effectiveDur / stageSpeed) or effectiveDur) or 0.0
 
     elseif cType == "actor" then
         if not cue.asset or cue.asset == "" then return end
@@ -2170,7 +2204,8 @@ local function ExecuteCueOnGameThread(tlInst, cue, cueState, config, state, pawn
             spObj = customSpells.FindObjectFast(cue.asset)
         end
         if not IsValidUObject(spObj) and customSpells and customSpells.FindAssetByKeywordOnDemand then
-            spObj = customSpells.FindAssetByKeywordOnDemand("DominionSpellData", cue.asset, safeGetNameFn)
+            spObj = customSpells.FindAssetByKeywordOnDemand("ModularAbilityData", cue.asset, safeGetNameFn)
+                or customSpells.FindAssetByKeywordOnDemand("DominionSpellData", cue.asset, safeGetNameFn)
         end
 
         -- Snapshot existing SpellActor, projectiles, and active montage BEFORE triggering so parallel
@@ -2178,7 +2213,7 @@ local function ExecuteCueOnGameThread(tlInst, cue, cueState, config, state, pawn
         local preSpellActor = nil
         if IsValidUObject(combatMagic) then
             pcall(function()
-                local sa = combatMagic.CurrentSpellActor
+                local sa = combatMagic.CurrentAbilityActor or combatMagic.CurrentSpellActor
                 if IsValidUObject(sa) then preSpellActor = sa end
             end)
         end
@@ -2236,7 +2271,11 @@ local function ExecuteCueOnGameThread(tlInst, cue, cueState, config, state, pawn
                         if okCE and ce and ce.BeginModSpellTrigger then
                             ce.BeginModSpellTrigger(state)
                         end
-                        pcall(function() bpLib:TriggerModularAbilityForPlayer(pawn, spObj) end)
+                        local xform = { Rotation = { X = 0, Y = 0, Z = 0, W = 1 }, Translation = { X = 0, Y = 0, Z = 0 }, Scale3D = { X = 1, Y = 1, Z = 1 } }
+                        pcall(function() if pawn and pawn.GetTransform then local t = pawn:GetTransform(); if t ~= nil then xform = t end end end)
+                        if not pcall(function() bpLib:TriggerModularAbilityForPlayer(pawn, spObj, xform, {}) end) then
+                            pcall(function() bpLib:TriggerModularAbilityForPlayer(pawn, spObj) end)
+                        end
                         if okCE and ce and ce.RecordModSpellActor then
                             ce.RecordModSpellActor(state, combatMagic)
                         end
@@ -2342,7 +2381,7 @@ local function ExecuteCueOnGameThread(tlInst, cue, cueState, config, state, pawn
             -- If TriggerModularAbilityForPlayer spawned a brand-new SpellActor synchronously, claim it immediately
             if IsValidUObject(combatMagic) then
                 pcall(function()
-                    local sa = combatMagic.CurrentSpellActor
+                    local sa = combatMagic.CurrentAbilityActor or combatMagic.CurrentSpellActor
                     if IsValidUObject(sa) and sa ~= preSpellActor then
                         state._ClaimedSpellActors = state._ClaimedSpellActors or {}
                         local saKey = SafeObjName(sa)
@@ -2409,7 +2448,11 @@ local function ExecuteCueOnGameThread(tlInst, cue, cueState, config, state, pawn
                     if okCE and ce and ce.BeginModSpellTrigger then
                         ce.BeginModSpellTrigger(state)
                     end
-                    pcall(function() bpLib:TriggerModularAbilityForPlayer(pawn, targetEntry.spellObj) end)
+                    local xform = { Rotation = { X = 0, Y = 0, Z = 0, W = 1 }, Translation = { X = 0, Y = 0, Z = 0 }, Scale3D = { X = 1, Y = 1, Z = 1 } }
+                    pcall(function() if pawn and pawn.GetTransform then local t = pawn:GetTransform(); if t ~= nil then xform = t end end end)
+                    if not pcall(function() bpLib:TriggerModularAbilityForPlayer(pawn, targetEntry.spellObj, xform, {}) end) then
+                        pcall(function() bpLib:TriggerModularAbilityForPlayer(pawn, targetEntry.spellObj) end)
+                    end
                     if okCE and ce and ce.RecordModSpellActor then
                         ce.RecordModSpellActor(state, combatMagic)
                     end
@@ -2631,6 +2674,32 @@ local function ExecuteCueOnGameThread(tlInst, cue, cueState, config, state, pawn
     end
 end
 
+-- Detect whether a USoundBase/USoundWave/UMetaSoundSource asset is looping so we can
+-- automatically stop its spawned UAudioComponent when the timeline finishes or cancels.
+function TimelineRunner.IsLoopingSound(sfxObj, assetName)
+    if IsValidUObject(sfxObj) then
+        if HasUFunc(sfxObj, "IsLooping") then
+            local ok, res = pcall(function() return sfxObj:IsLooping() end)
+            if ok and res == true then return true end
+        end
+        local okB, bLoop = pcall(function() return sfxObj.bLooping end)
+        if okB and bLoop == true then return true end
+        if HasUFunc(sfxObj, "GetDuration") then
+            local okD, dur = pcall(function() return sfxObj:GetDuration() end)
+            if okD and type(dur) == "number" and dur >= 1000.0 then return true end
+        end
+        local okP, propDur = pcall(function() return sfxObj.Duration end)
+        if okP and type(propDur) == "number" and propDur >= 1000.0 then return true end
+    end
+    if type(assetName) == "string" and assetName ~= "" then
+        local low = assetName:lower()
+        if low:find("_loop", 1, true) or low:find("loop_", 1, true) or low:match("loop$") then
+            return true
+        end
+    end
+    return false
+end
+
 -- Stop/cleanup handles created by a cue (called on explicit `dur=` expiration or timeline cancellation).
 -- Always re-fetches a fresh AnimInstance from `pawn` instead of touching cached UAnimInstance pointers!
 local function CleanupCueHandles(cue, cueState, isCancel, pawn)
@@ -2684,7 +2753,7 @@ local function CleanupCueHandles(cue, cueState, isCancel, pawn)
         end
     end
 
-    if cueState.audioComps and (isCancel or p.dur ~= nil) then
+    if cueState.audioComps and (isCancel or p.dur ~= nil or cueState.isLoopingSfx == true or cueState.cutoffOnDone == true) then
         for _, comp in ipairs(cueState.audioComps) do
             if IsValidUObject(comp) then
                 pcall(function()
@@ -2693,6 +2762,7 @@ local function CleanupCueHandles(cue, cueState, isCancel, pawn)
                 end)
             end
         end
+        for j = #cueState.audioComps, 1, -1 do cueState.audioComps[j] = nil end
     end
 
     if cueState.spawnedActors and (isCancel or p.dur ~= nil) then
@@ -2894,7 +2964,7 @@ function TimelineRunner.CancelTimelines(state, pawn, reason, onlyCancelable, onl
                 if cs.trackedProjectileKey and state._ClaimedProjectiles and (state._ClaimedProjectiles[cs.trackedProjectileKey] == claimOwner or state._ClaimedProjectiles[cs.trackedProjectileKey] == tlInst.instanceId) then
                     state._ClaimedProjectiles[cs.trackedProjectileKey] = nil
                 end
-                if cs.status == "active" then
+                if cs.status == "active" or (cs.isLoopingSfx == true and cs.audioComps and #cs.audioComps > 0) then
                     pcall(function() CleanupCueHandles(cue, cs, true, pawn) end)
                     cs.status = "done"
                 end
@@ -2964,7 +3034,7 @@ function TimelineRunner.Tick(now, config, state, pawn, combatMagic, customSpells
                                     local castActive = priorPendingExec
                                     if not castActive then
                                         pcall(function()
-                                            castActive = IsValidUObject(combatMagic.CurrentSpellActor)
+                                            castActive = IsValidUObject(combatMagic.CurrentAbilityActor or combatMagic.CurrentSpellActor)
                                         end)
                                     end
                                     if castActive then
@@ -2993,7 +3063,7 @@ function TimelineRunner.Tick(now, config, state, pawn, combatMagic, customSpells
                         allDone = false
                     elseif cs.status == "active" then
                         local cueElapsed = tNow - (cs.startedAt or tNow)
-                        local hasExplicitDur = (cue.params and cue.params.dur ~= nil)
+                        local hasExplicitDur = (cue.params and cue.params.dur ~= nil) or (cs.cutoffOnDone == true)
                         if not cs.executed and cueElapsed < 1.5 then
                             allDone = false
                         elseif cue.type == "anim" then
@@ -3090,6 +3160,12 @@ function TimelineRunner.Tick(now, config, state, pawn, combatMagic, customSpells
 
                 if allDone or elapsed >= 15.0 then
                     tlInst.finished = true
+                    for i, cue in ipairs(cues) do
+                        local cs = tlInst.cueStates[i]
+                        if cs and cs.isLoopingSfx == true and cs.audioComps and #cs.audioComps > 0 then
+                            table.insert(workBatch, { kind = "cleanup_cue", cue = cue, cueState = cs, isCancel = false })
+                        end
+                    end
                     if debugLogFn then
                         debugLogFn(string.format("Timeline #%d [%s] completed (%.2fs)", tlInst.instanceId, tlInst.spellName, elapsed))
                     end
@@ -3126,7 +3202,7 @@ function TimelineRunner.Tick(now, config, state, pawn, combatMagic, customSpells
         elseif item.kind == "finish_timeline" then
             for i, cue in ipairs(item.tlInst.timeline.cues) do
                 local cs = item.tlInst.cueStates[i]
-                if cs and cs.status == "active" then
+                if cs and (cs.status == "active" or (cs.isLoopingSfx == true and cs.audioComps and #cs.audioComps > 0)) then
                     pcall(function() CleanupCueHandles(cue, cs, false, pawn) end)
                     cs.status = "done"
                 end
@@ -3226,10 +3302,10 @@ function TimelineRunner.Tick(now, config, state, pawn, combatMagic, customSpells
                 state._ClaimedSpellActors = state._ClaimedSpellActors or {}
                 state._ClaimedProjectiles = state._ClaimedProjectiles or {}
 
-                -- 1. Latch an unclaimed new ADominionSpellActor ONCE (never overwrite with another parallel/back-to-back cast's actor!)
+                -- 1. Latch an unclaimed new ModularAbilityActor / ADominionSpellActor ONCE (never overwrite with another parallel/back-to-back cast's actor!)
                 if not cs.sawSpellActor and IsValidUObject(combatMagic) then
                     pcall(function()
-                        local sa = combatMagic.CurrentSpellActor
+                        local sa = combatMagic.CurrentAbilityActor or combatMagic.CurrentSpellActor
                         if IsValidUObject(sa) and sa ~= cs.preExistingSpellActor then
                             local saKey = SafeObjName(sa)
                             local owner = state._ClaimedSpellActors[saKey]
@@ -3564,9 +3640,12 @@ function TimelineRunner.ExportLoadedVfxFile(outPath, logFn, existingLookup)
         end
     end)
 
-    -- 3. Scan DominionSpellData modules for SpellVFXActor classes & SpawnActor classes
+    -- 3. Scan ModularAbilityData / DominionSpellData modules for SpellVFXActor classes & SpawnActor classes
     pcall(function()
-        local spells = FindAllOf("DominionSpellData")
+        local spells = FindAllOf("ModularAbilityData")
+        if not spells or #spells == 0 then
+            spells = FindAllOf("DominionSpellData")
+        end
         if spells then
             for _, sp in ipairs(spells) do
                 if IsValidUObject(sp) then
@@ -3761,6 +3840,23 @@ function TimelineRunner.StopHoldAnimations(state, pawn)
             end
         end
         state._ActiveHoldAnims = {}
+    end
+    if state._ActiveSfxByCueKey then
+        for key, rec in pairs(state._ActiveSfxByCueKey) do
+            if rec and rec.stopOnRelease == true and rec.comps then
+                for _, comp in ipairs(rec.comps) do
+                    if IsValidUObject(comp) then
+                        local okStop = pcall(function()
+                            if HasUFunc(comp, "FadeOut") then comp:FadeOut(0.12, 0.0)
+                            elseif HasUFunc(comp, "Stop") then comp:Stop() end
+                        end)
+                        if okStop then stopped = stopped + 1 end
+                    end
+                end
+                for j = #rec.comps, 1, -1 do rec.comps[j] = nil end
+                state._ActiveSfxByCueKey[key] = nil
+            end
+        end
     end
     if state._SavedRootMotionMode ~= nil and IsValidUObject(pawn) then
         local savedMode = state._SavedRootMotionMode

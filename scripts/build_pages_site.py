@@ -416,7 +416,13 @@ def stage_site(out_dir: Path, mod_dir: Path = MOD_DIR) -> None:
         json.dumps(qc_bindings, indent=2) + "\n", encoding="utf-8"
     )
 
-    fallback_catalog = build_fallback_catalog(mod_dir, mod_version)
+    checked_in_catalog = editor_dir / "data" / "fallback_catalog.json"
+    if checked_in_catalog.is_file():
+        fallback_catalog = json.loads(
+            strip_jsonc_comments(checked_in_catalog.read_text(encoding="utf-8"))
+        )
+    else:
+        fallback_catalog = build_fallback_catalog(mod_dir, mod_version)
     (data_dst / "fallback_catalog.json").write_text(
         json.dumps(fallback_catalog, indent=2) + "\n", encoding="utf-8"
     )

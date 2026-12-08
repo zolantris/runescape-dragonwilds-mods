@@ -31,6 +31,7 @@ describe("CatalogStore", () => {
     expect(store.catalog).toEqual({
       schemaVersion: 1,
       modVersion: "1.0.0",
+      gameVersion: "unknown",
       categories: [],
       spells: [],
       vfx: [],
@@ -256,5 +257,67 @@ describe("CatalogStore", () => {
       { value: "AM_Cast", label: "AM_Cast", badge: "Montage", sub: "/Game/Anim/AM_Cast" },
       { value: "AM_Same", label: "AM_Same", badge: "Montage", sub: "" },
     ]);
+  });
+
+  it("gates fallback snapshots strictly by game version and supports manual version selection", () => {
+    // Invalid registrations are rejected
+    expect(store.registerFallbackSnapshot("", { spells: [] })).toBe(false);
+    expect(store.registerFallbackSnapshot("unknown", { spells: [] })).toBe(false);
+    expect(store.registerFallbackSnapshot("luminance", null)).toBe(false);
+
+    // Register pre-luminance fallback snapshot
+    expect(
+      store.registerFallbackSnapshot(
+        "pre-luminance",
+        {
+          spells: [{ shortName: "DA_Spell_Old", category: "Air" }],
+        },
+        "Pre-Luminance"
+      )
+    ).toBe(true);
+
+    // In auto mode with no detected catalog, does NOT blindly serve a fallback snapshot
+    let status = store.getSnapshotStatus();
+    expect(status.mode).toBe("empty");
+    expect(status.matched).toBe(false);
+    expect(store.getStats().detectedSpells).toBe(0);
+
+    // Selecting matching snapshot resolves its fallback assets
+    store.setSelectedGameVersion("pre-luminance");
+    status = store.getSnapshotStatus();
+    expect(status.mode).toBe("fallback");
+    expect(status.matched).toBe(true);
+    expect(store.getStats().detectedSpells).toBe(1);
+
+    // Selecting an un-snapshotted version blocks cross-version fallbacks
+    store.setSelectedGameVersion("luminance");
+    status = store.getSnapshotStatus();
+    expect(status.mode).toBe("mismatch");
+    expect(status.matched).toBe(false);
+    expect(store.getStats().detectedSpells).toBe(0);
+
+    // Loading live detected catalog for luminance satisfies both explicit luminance and auto modes
+    store.setCatalog({
+      gameVersion: "luminance",
+      spells: [{ shortName: "DA_Ability_New", category: "Air" }],
+    });
+    status = store.getSnapshotStatus();
+    expect(status.mode).toBe("detected");
+    expect(status.matched).toBe(true);
+    expect(store.getStats().detectedSpells).toBe(1);
+
+    // Switching back to auto uses live detected catalog and reports available versions
+    store.setSelectedGameVersion("auto");
+    status = store.getSnapshotStatus();
+    expect(status.mode).toBe("detected");
+    expect(status.effectiveVersion).toBe("luminance");
+    expect(status.availableVersions.map((v) => v.version)).toEqual(["luminance", "pre-luminance"]);
+    expect(status.availableVersions.find((v) => v.version === "luminance").isDetected).toBe(true);
+    expect(status.availableVersions.find((v) => v.version === "pre-luminance").hasFallback).toBe(true);
+
+    // Registering a luminance fallback snapshot marks auto mode as snapshot-matched
+    store.registerFallbackSnapshot("luminance", { spells: [{ shortName: "DA_Snap", category: "Air" }] });
+    status = store.getSnapshotStatus();
+    expect(status.message).toContain("snapshot matched");
   });
 });

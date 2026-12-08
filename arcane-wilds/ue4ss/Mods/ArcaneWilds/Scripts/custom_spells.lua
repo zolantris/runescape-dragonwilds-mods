@@ -296,7 +296,15 @@ local function NormalizeJsonSpellDef(nameStr, raw, includeDisabled)
     end
     if raw.costMaxRefundPct ~= nil then
         local pct = tonumber(raw.costMaxRefundPct)
-        if pct and pct > 0 then def.costMaxRefundPct = math.max(0.0, math.min(95.0, pct)) end
+        if pct and pct > 0 then def.costMaxRefundPct = math.max(0.0, math.min(100.0, pct)) end
+    end
+    if raw.runeCostScalingSkill ~= nil and Trim(tostring(raw.runeCostScalingSkill)) ~= "" then
+        local sk = Trim(tostring(raw.runeCostScalingSkill))
+        if sk:lower() ~= "none" then def.runeCostScalingSkill = sk end
+    end
+    if raw.runeCostMaxRefundPct ~= nil then
+        local pct = tonumber(raw.runeCostMaxRefundPct)
+        if pct and pct > 0 then def.runeCostMaxRefundPct = math.max(0.0, math.min(100.0, pct)) end
     end
     if raw.holdInterval ~= nil then
         local hi = tonumber(raw.holdInterval)
@@ -1618,7 +1626,11 @@ local function FireImpactAtLocation(pawn, pending, loc, config)
         pcall(function()
             local bpLib = StaticFindObject("/Script/Dominion.Default__DominionRuntimeBlueprintLibrary")
             if bpLib and bpLib:IsValid() and bpLib.TriggerModularAbilityForPlayer then
-                bpLib:TriggerModularAbilityForPlayer(pawn, pending.aoeSpellObj)
+                local xform = { Rotation = { X = 0, Y = 0, Z = 0, W = 1 }, Translation = { X = 0, Y = 0, Z = 0 }, Scale3D = { X = 1, Y = 1, Z = 1 } }
+                pcall(function() if pawn and pawn.GetTransform then local t = pawn:GetTransform(); if t ~= nil then xform = t end end end)
+                if not pcall(function() bpLib:TriggerModularAbilityForPlayer(pawn, pending.aoeSpellObj, xform, {}) end) then
+                    bpLib:TriggerModularAbilityForPlayer(pawn, pending.aoeSpellObj)
+                end
             end
         end)
     end
@@ -1684,7 +1696,7 @@ function CustomSpells.TickProjectileImpactAoE(state, pawn, combatMagic, config)
     local activeActor = nil
     if combatMagic and combatMagic:IsValid() then
         pcall(function()
-            local a = combatMagic.CurrentSpellActor
+            local a = combatMagic.CurrentAbilityActor or combatMagic.CurrentSpellActor
             if a and a:IsValid() then activeActor = a end
         end)
     end
@@ -1948,7 +1960,8 @@ local function ExecuteAroundPlayerHitbox(pawn, entry, debugLogFn, config)
                     if okSfo and resSfo and resSfo:IsValid() then spObj = resSfo end
                     if not spObj then
                         local okKw, resKw = pcall(function()
-                            return FindAssetByKeywordOnDemand("DominionSpellData", specName, SafeObjName)
+                            return FindAssetByKeywordOnDemand("ModularAbilityData", specName, SafeObjName)
+                                or FindAssetByKeywordOnDemand("DominionSpellData", specName, SafeObjName)
                         end)
                         if okKw and resKw and resKw:IsValid() then spObj = resKw end
                     end
@@ -1986,7 +1999,11 @@ local function ExecuteAroundPlayerHitbox(pawn, entry, debugLogFn, config)
                         local hasTrig = HasUFunc(bpLib, "TriggerModularAbilityForPlayer")
                         if hasTrig then
                             local okTrig, errTrig = pcall(function()
-                                bpLib:TriggerModularAbilityForPlayer(pawn, spObj)
+                                local xform = { Rotation = { X = 0, Y = 0, Z = 0, W = 1 }, Translation = { X = 0, Y = 0, Z = 0 }, Scale3D = { X = 1, Y = 1, Z = 1 } }
+                                pcall(function() if pawn and pawn.GetTransform then local t = pawn:GetTransform(); if t ~= nil then xform = t end end end)
+                                if not pcall(function() bpLib:TriggerModularAbilityForPlayer(pawn, spObj, xform, {}) end) then
+                                    bpLib:TriggerModularAbilityForPlayer(pawn, spObj)
+                                end
                             end)
                             logHb(string.format("AOE_TRACE: TriggerModularAbilityForPlayer ok=%s err=%s", tostring(okTrig), tostring(errTrig or "")))
                         else

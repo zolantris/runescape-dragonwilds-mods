@@ -1,37 +1,203 @@
 // Arcane Wilds - Detected Asset Catalog Store (Spells, VFX, SFX, Montages + Custom Spells)
 
+const DEFAULT_CATEGORIES = ["Air", "Fire", "Water", "Earth", "Air_Wand", "Fire_Wand", "Water_Wand", "Earth_Wand", "AncientMagicks", "Custom"];
+
+function normalizeGameVersion(v: any): string {
+  return String(v || "").trim().toLowerCase();
+}
+
+function createEmptyCatalog(gameVersion = "unknown") {
+  return {
+    schemaVersion: 1,
+    modVersion: "1.0.0",
+    gameVersion,
+    categories: [...DEFAULT_CATEGORIES],
+    spells: [],
+    vfx: [],
+    sfx: [],
+    montages: [],
+  };
+}
+
+function normalizeCatalogDoc(rawCatalog: any) {
+  return {
+    schemaVersion: rawCatalog.schemaVersion || 1,
+    modVersion: rawCatalog.modVersion || "1.0.0",
+    gameVersion: normalizeGameVersion(rawCatalog.gameVersion) || "unknown",
+    categories: Array.isArray(rawCatalog.categories) ? rawCatalog.categories : [],
+    spells: Array.isArray(rawCatalog.spells) ? rawCatalog.spells : [],
+    vfx: Array.isArray(rawCatalog.vfx) ? rawCatalog.vfx : [],
+    sfx: Array.isArray(rawCatalog.sfx) ? rawCatalog.sfx : [],
+    montages: Array.isArray(rawCatalog.montages) ? rawCatalog.montages : [],
+  };
+}
+
 export class CatalogStore {
   catalog: any;
+  detectedCatalog: any;
+  fallbackSnapshots: Map<string, { version: string; label: string; catalog: any }>;
+  selectedGameVersion: string;
+  snapshotStatus: {
+    mode: "detected" | "fallback" | "mismatch" | "empty";
+    effectiveVersion: string;
+    detectedVersion: string;
+    selectedVersion: string;
+    matched: boolean;
+    message: string;
+  };
   defaultSpells: Record<string, any>;
   userSpells: Record<string, any>;
   disabledDefaults: Set<string>;
   enabledDefaults: Set<string>;
 
   constructor() {
-    this.catalog = {
-      schemaVersion: 1,
-      modVersion: "1.0.0",
-      categories: ["Air", "Fire", "Water", "Earth", "Air_Wand", "Fire_Wand", "Water_Wand", "Earth_Wand", "AncientMagicks", "Custom"],
-      spells: [],
-      vfx: [],
-      sfx: [],
-      montages: [],
+    this.catalog = createEmptyCatalog("unknown");
+    this.detectedCatalog = null;
+    this.fallbackSnapshots = new Map();
+    this.selectedGameVersion = "auto";
+    this.snapshotStatus = {
+      mode: "empty",
+      effectiveVersion: "unknown",
+      detectedVersion: "",
+      selectedVersion: "auto",
+      matched: false,
+      message: "No catalog loaded",
     };
     this.defaultSpells = {};
     this.userSpells = {};
     this.disabledDefaults = new Set();
+    this.enabledDefaults = new Set();
   }
 
   setCatalog(rawCatalog) {
     if (!rawCatalog || typeof rawCatalog !== "object") return;
-    this.catalog = {
-      schemaVersion: rawCatalog.schemaVersion || 1,
-      modVersion: rawCatalog.modVersion || "1.0.0",
-      categories: Array.isArray(rawCatalog.categories) ? rawCatalog.categories : [],
-      spells: Array.isArray(rawCatalog.spells) ? rawCatalog.spells : [],
-      vfx: Array.isArray(rawCatalog.vfx) ? rawCatalog.vfx : [],
-      sfx: Array.isArray(rawCatalog.sfx) ? rawCatalog.sfx : [],
-      montages: Array.isArray(rawCatalog.montages) ? rawCatalog.montages : [],
+    this.detectedCatalog = normalizeCatalogDoc(rawCatalog);
+    this._resolveActiveCatalog();
+  }
+
+  registerFallbackSnapshot(gameVersion: string, rawCatalog: any, label?: string) {
+    const key = normalizeGameVersion(gameVersion || rawCatalog?.gameVersion);
+    if (!key || key === "unknown" || !rawCatalog || typeof rawCatalog !== "object") return false;
+    const normalized = normalizeCatalogDoc({ ...rawCatalog, gameVersion: key });
+    this.fallbackSnapshots.set(key, {
+      version: key,
+      label: label || key,
+      catalog: normalized,
+    });
+    this._resolveActiveCatalog();
+    return true;
+  }
+
+  setSelectedGameVersion(version: string) {
+    const norm = normalizeGameVersion(version);
+    this.selectedGameVersion = norm || "auto";
+    this._resolveActiveCatalog();
+  }
+
+  getAvailableGameVersions() {
+    const seen = new Map<string, { version: string; label: string; hasFallback: boolean; isDetected: boolean }>();
+    for (const [key, snap] of this.fallbackSnapshots.entries()) {
+      seen.set(key, {
+        version: key,
+        label: snap.label,
+        hasFallback: true,
+        isDetected: false,
+      });
+    }
+    const detVer = this.detectedCatalog?.gameVersion || "";
+    if (detVer && detVer !== "unknown") {
+      const existing = seen.get(detVer);
+      if (existing) {
+        existing.isDetected = true;
+      } else {
+        seen.set(detVer, {
+          version: detVer,
+          label: detVer,
+          hasFallback: false,
+          isDetected: true,
+        });
+      }
+    }
+    return [...seen.values()].sort((a, b) => a.version.localeCompare(b.version));
+  }
+
+  getSnapshotStatus() {
+    return {
+      ...this.snapshotStatus,
+      availableVersions: this.getAvailableGameVersions(),
+    };
+  }
+
+  _resolveActiveCatalog() {
+    const detVer = this.detectedCatalog?.gameVersion || "";
+    const sel = this.selectedGameVersion || "auto";
+
+    if (sel === "auto") {
+      if (this.detectedCatalog) {
+        this.catalog = this.detectedCatalog;
+        const effective = detVer || "unknown";
+        const hasMatchingSnap = effective !== "unknown" && this.fallbackSnapshots.has(effective);
+        this.snapshotStatus = {
+          mode: "detected",
+          effectiveVersion: effective,
+          detectedVersion: detVer,
+          selectedVersion: "auto",
+          matched: true,
+          message: hasMatchingSnap
+            ? `Detected (${effective}) — snapshot matched`
+            : `Detected (${effective})`,
+        };
+        return;
+      }
+      this.catalog = createEmptyCatalog("unknown");
+      this.snapshotStatus = {
+        mode: "empty",
+        effectiveVersion: "unknown",
+        detectedVersion: "",
+        selectedVersion: "auto",
+        matched: false,
+        message: "No detected catalog — pick a game version snapshot",
+      };
+      return;
+    }
+
+    // Explicit game version selected: prefer live detected catalog if its version matches
+    if (this.detectedCatalog && detVer === sel) {
+      this.catalog = this.detectedCatalog;
+      this.snapshotStatus = {
+        mode: "detected",
+        effectiveVersion: sel,
+        detectedVersion: detVer,
+        selectedVersion: sel,
+        matched: true,
+        message: `Live detected catalog (${sel})`,
+      };
+      return;
+    }
+
+    // Otherwise ONLY resolve fallback if a snapshot exists for this exact game version
+    const snap = this.fallbackSnapshots.get(sel);
+    if (snap) {
+      this.catalog = snap.catalog;
+      this.snapshotStatus = {
+        mode: "fallback",
+        effectiveVersion: sel,
+        detectedVersion: detVer,
+        selectedVersion: sel,
+        matched: true,
+        message: `Fallback snapshot (${snap.label})`,
+      };
+      return;
+    }
+
+    this.catalog = createEmptyCatalog(sel);
+    this.snapshotStatus = {
+      mode: "mismatch",
+      effectiveVersion: sel,
+      detectedVersion: detVer,
+      selectedVersion: sel,
+      matched: false,
+      message: `No fallback snapshot for '${sel}' (cross-version fallbacks blocked)`,
     };
   }
 

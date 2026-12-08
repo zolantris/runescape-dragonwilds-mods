@@ -692,8 +692,19 @@
         "costMaxRefundPct": {
           "type": "number",
           "minimum": 0,
-          "maximum": 95,
-          "description": "Maximum stamina cost refund percentage at level 99 (e.g. 50 = up to 50% cost reduction, rounded up)."
+          "maximum": 100,
+          "description": "Maximum stamina cost refund percentage at level 99 (e.g. 50 = up to 50% cost reduction, rounded to nearest integer; 0 skips deduction)."
+        },
+        "runeCostScalingSkill": {
+          "type": "string",
+          "enum": ["", "none", "Magic", "Runecrafting", "Agility", "Attack", "Strength", "Defence", "Ranged"],
+          "description": "Optional skill (typically Magic) that scales down rune costs as the player levels."
+        },
+        "runeCostMaxRefundPct": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 100,
+          "description": "Maximum rune cost refund percentage at level 99 (e.g. 50 = up to 50% rune reduction, rounded to nearest integer; 0 skips deduction)."
         },
         "holdInterval": {
           "type": "number",

@@ -210,7 +210,7 @@ T.Suite("DirectionResolver & Directional Spells", function()
 
         local tl, warnings = TimelineParser.BuildTimeline(surge)
         T.AssertNotNil(tl)
-        T.AssertEq(#tl.cues, 2)
+        T.AssertEq(#tl.cues, 3)
         T.AssertEq(tl.cues[1].type, "anim")
         T.AssertNotNil(tl.cues[1].directional)
         T.AssertEq(tl.cues[1].directional.forward, "AM_PlayerM_Dodge_Surge_Fwd")
