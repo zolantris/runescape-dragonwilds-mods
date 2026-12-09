@@ -1,4 +1,4 @@
-﻿<#
+<#
 .SYNOPSIS
 Creates or updates a GitHub Pull Request with AI-generated Description and Risks using a local Ollama Llama model.
 
@@ -295,6 +295,45 @@ function Update-PrBodySections {
     return $updated.TrimEnd() + "`n"
 }
 
+function Format-BulletLines {
+    param([object[]]$Items)
+    $lines = @()
+    if ($null -eq $Items) { return $lines }
+    foreach ($item in $Items) {
+        if ($null -eq $item) { continue }
+        $text = ([string]$item -replace "`r?`n", " ").Trim()
+        $text = [regex]::Replace($text, '^[-*•]\s+', '').Trim()
+        if (-not [string]::IsNullOrWhiteSpace($text)) {
+            $lines += "- $text"
+        }
+    }
+    return $lines
+}
+
+function Format-PrDescriptionMarkdown {
+    param(
+        [object[]]$UserFacingChanges,
+        [object[]]$TechnicalChanges
+    )
+
+    $userLines = @(Format-BulletLines -Items $UserFacingChanges)
+    $techLines = @(Format-BulletLines -Items $TechnicalChanges)
+
+    $sections = @()
+    if ($userLines.Count -gt 0) {
+        $sections += "### User-Facing Changes`n" + ($userLines -join "`n")
+    }
+    else {
+        $sections += "### User-Facing Changes`n_No user-facing changes (internal/maintenance only)._"
+    }
+
+    if ($techLines.Count -gt 0) {
+        $sections += "### Technical Changes`n" + ($techLines -join "`n")
+    }
+
+    return ($sections -join "`n`n")
+}
+
 function Invoke-OllamaPrSummary {
     param(
         [Parameter(Mandatory = $false)]
@@ -314,9 +353,16 @@ function Invoke-OllamaPrSummary {
     $systemPrompt = @"
 You are a senior software engineer writing a concise, accurate GitHub Pull Request summary and risk assessment based strictly on the provided git commits and diff.
 
+These PR notes are used directly to write user-facing update notes / changelogs, so you MUST separate user-facing functionality improvements from internal code/technical changes.
+
 Return ONLY valid JSON matching this exact schema:
 {
-  "description": "string (concise markdown summary of what changed and why; use bullet points when helpful)",
+  "user_facing_changes": [
+    "string (plain-language bullet explaining what feature, gameplay behavior, UI/editor capability, config option, or bug fix is new, improved, or now usable by players/users)"
+  ],
+  "technical_changes": [
+    "string (concise bullet summarizing the underlying code, architecture, schema, script, or test changes)"
+  ],
   "risks": [
     {
       "description": "string (concrete, specific risk introduced by this diff)",
@@ -325,6 +371,15 @@ Return ONLY valid JSON matching this exact schema:
     }
   ]
 }
+
+Rules for user_facing_changes:
+- Focus on what players, mod users, or Spell Studio editor users can now do, notice, or configure differently (e.g., new spells/effects, improved reliability/performance, bug fixes, new settings, better editor UX).
+- Write in clear, release-note-ready language without code jargon (avoid naming internal helper functions or file paths unless they are user-facing config files).
+- Do NOT repeat pure code refactors or internal test changes here. If the PR has genuinely no user-facing impact (e.g., pure CI, internal refactor, or test-only PR), return an empty array: [].
+
+Rules for technical_changes:
+- Summarize the key implementation details, code patterns, refactors, schemas, scripts, and test coverage changes.
+- Keep bullets concise and concrete.
 
 Rules for risks:
 - Be conservative and realistic. Do NOT invent or pad risks.
@@ -350,8 +405,15 @@ $DiffPatch
     $jsonSchema = @{
         type       = "object"
         properties = @{
-            description = @{ type = "string" }
-            risks       = @{
+            user_facing_changes = @{
+                type  = "array"
+                items = @{ type = "string" }
+            }
+            technical_changes   = @{
+                type  = "array"
+                items = @{ type = "string" }
+            }
+            risks               = @{
                 type  = "array"
                 items = @{
                     type       = "object"
@@ -364,7 +426,7 @@ $DiffPatch
                 }
             }
         }
-        required   = @("description", "risks")
+        required   = @("user_facing_changes", "technical_changes", "risks")
     }
 
     $aiResult = Invoke-AiTieredChat `
@@ -395,10 +457,14 @@ $DiffPatch
         throw "Failed to parse JSON from Ollama response: $($_.Exception.Message)`nRaw response:`n$rawContent"
     }
 
-    if (-not $parsed.PSObject.Properties['description'] -or [string]::IsNullOrWhiteSpace([string]$parsed.description)) {
-        throw "Ollama response did not include a non-empty 'description' field.`nRaw response:`n$rawContent"
+    $userChanges = @(if ($parsed.PSObject.Properties['user_facing_changes'] -and $null -ne $parsed.user_facing_changes) { $parsed.user_facing_changes })
+    $techChanges = @(if ($parsed.PSObject.Properties['technical_changes'] -and $null -ne $parsed.technical_changes) { $parsed.technical_changes })
+
+    if ($userChanges.Count -eq 0 -and $techChanges.Count -eq 0) {
+        throw "Ollama response did not include any 'user_facing_changes' or 'technical_changes'.`nRaw response:`n$rawContent"
     }
-    $desc = ([string]$parsed.description).Trim()
+
+    $desc = Format-PrDescriptionMarkdown -UserFacingChanges $userChanges -TechnicalChanges $techChanges
 
     $risks = @()
     if ($parsed.PSObject.Properties['risks'] -and $null -ne $parsed.risks) {
@@ -423,7 +489,6 @@ function Format-SquashCommitMessage {
     $isBreaking = if ($Parsed.PSObject.Properties['breaking']) { [bool]$Parsed.breaking } else { $false }
     $commitSubject = if ($Parsed.PSObject.Properties['subject']) { ([string]$Parsed.subject).Trim().TrimEnd('.') } else { '' }
     $commitSubject = [regex]::Replace($commitSubject, '^(?:feat|fix|refactor|chore|docs|test|build|ci|perf|style)(?:\([^)]+\))?!?:\s*', '', [System.Text.RegularExpressions.RegexOptions]::IgnoreCase).Trim()
-    $commitBody = if ($Parsed.PSObject.Properties['body']) { ([string]$Parsed.body).Trim() } else { '' }
 
     if ($allowedTypes -notcontains $commitType) {
         throw "Invalid squash commit type '$commitType' returned by Ollama."
@@ -443,6 +508,26 @@ function Format-SquashCommitMessage {
         "${commitType}${bang}: ${commitSubject}"
     }
 
+    $userLines = @(if ($Parsed.PSObject.Properties['user_facing_changes'] -and $null -ne $Parsed.user_facing_changes) {
+        Format-BulletLines -Items @($Parsed.user_facing_changes)
+    })
+
+    $techLines = @(if ($Parsed.PSObject.Properties['technical_changes'] -and $null -ne $Parsed.technical_changes) {
+        Format-BulletLines -Items @($Parsed.technical_changes)
+    })
+
+    if ($userLines.Count -gt 0 -or $techLines.Count -gt 0) {
+        $sections = @()
+        if ($userLines.Count -gt 0) {
+            $sections += "User-Facing Changes:`n" + ($userLines -join "`n")
+        }
+        if ($techLines.Count -gt 0) {
+            $sections += "Technical Changes:`n" + ($techLines -join "`n")
+        }
+        return "$header`n`n" + ($sections -join "`n`n")
+    }
+
+    $commitBody = if ($Parsed.PSObject.Properties['body']) { ([string]$Parsed.body).Trim() } else { '' }
     if ([string]::IsNullOrWhiteSpace($commitBody)) {
         return $header
     }
@@ -471,12 +556,15 @@ function Invoke-OllamaSquashCommitMessage {
 You are a senior software engineer writing a single Conventional Commit squash message that summarizes the final end result of an entire Pull Request across all changed files.
 Analyze the full PR diff and commit history, focusing on the net end result (ignoring intermediate WIP/fixup churn), and return ONLY valid JSON matching the schema.
 
+Commit subjects and bodies are used to build user-facing update notes / changelogs, so clearly distinguish user-facing functionality improvements from internal technical changes.
+
 Rules:
 - type: pick the single best Conventional Commit type: feat, fix, refactor, chore, docs, test, build, ci, perf, style.
 - scope: short lowercase scope if changes are focused on one area (e.g. arcane-wilds, agility-adds-stamina, scripts, hooks), or empty string "" if repo-wide.
 - breaking: true ONLY if the PR introduces a breaking change; otherwise false.
-- subject: concise imperative summary of the overall PR result, <= 72 chars, lowercase start, no trailing period, no type/scope prefix.
-- body: concise '- ' bullet points summarizing the key end-result changes across the files in the PR (or empty string "" if the PR is a single trivial change).
+- subject: concise imperative summary of the overall PR result, <= 72 chars, lowercase start, no trailing period, no type/scope prefix. When the PR changes user-visible behavior or features, describe the user-facing improvement/fix rather than internal code patterns.
+- user_facing_changes: array of concise plain-language strings explaining what features, gameplay behaviors, UI/editor capabilities, config options, or bug fixes users get (suitable for release/update notes). Return [] if strictly internal/maintenance with no user-facing impact.
+- technical_changes: array of concise strings summarizing the key underlying code, architecture, schema, or test changes (or [] if the PR is a single trivial change).
 "@
 
     $userPrompt = @"
@@ -496,16 +584,23 @@ $DiffPatch
     $jsonSchema = @{
         type       = "object"
         properties = @{
-            type     = @{
+            type                = @{
                 type = "string"
                 enum = @("feat", "fix", "refactor", "chore", "docs", "test", "build", "ci", "perf", "style")
             }
-            scope    = @{ type = "string" }
-            breaking = @{ type = "boolean" }
-            subject  = @{ type = "string" }
-            body     = @{ type = "string" }
+            scope               = @{ type = "string" }
+            breaking            = @{ type = "boolean" }
+            subject             = @{ type = "string" }
+            user_facing_changes = @{
+                type  = "array"
+                items = @{ type = "string" }
+            }
+            technical_changes   = @{
+                type  = "array"
+                items = @{ type = "string" }
+            }
         }
-        required   = @("type", "scope", "breaking", "subject", "body")
+        required   = @("type", "scope", "breaking", "subject", "user_facing_changes", "technical_changes")
     }
 
     $aiResult = Invoke-AiTieredChat `

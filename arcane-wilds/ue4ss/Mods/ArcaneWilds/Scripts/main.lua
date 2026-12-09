@@ -147,6 +147,7 @@ local function RefreshSpells()
     CustomSpells.ClearCache()
     ConfigManager.RebuildMergedRegistry(State)
     EquipmentRunes.DiscoverRuneItemAssets(State)
+    UtilitySpells.SyncUtilitySpellOverrides(State, State.BaseSpellRegistry, DebugLog)
 
     local spellsChanged = (summary ~= State.LastDetectedSummaryWritten)
     if spellsChanged then
@@ -899,6 +900,27 @@ local function BindWebEditorHotkey()
     Log("Web Editor hotkey bound to: SHIFT + " .. tostring(normalized))
 end
 
+local function UObjectKey(obj)
+    if obj == nil then return nil end
+    local okAddr, addr = pcall(function() return obj.GetAddress and obj:GetAddress() or nil end)
+    if okAddr and addr ~= nil and addr ~= 0 then
+        return "addr:" .. tostring(addr)
+    end
+    local okName, name = pcall(function() return obj.GetFullName and obj:GetFullName() or nil end)
+    if okName and type(name) == "string" and name ~= "" then
+        return "name:" .. name
+    end
+    return tostring(obj)
+end
+
+local function SameUObject(a, b)
+    if a == nil or b == nil then return a == b end
+    if a == b then return true end
+    local ka = UObjectKey(a)
+    local kb = UObjectKey(b)
+    return ka ~= nil and ka == kb
+end
+
 local function TickAnchorReturn(now, pc, pawn, combatMagic)
     local anchor = EquipmentRunes.DetectEquippedCategory(pawn, combatMagic, State, DebugLog)
     local wantsComboContinue = State.ModifierHeld and
@@ -950,7 +972,7 @@ local function TickAnchorReturn(now, pc, pawn, combatMagic)
             State.StepInFlight = false
             State.InFlightSpellObj = nil
             State.PendingAnchorReturn = false
-            pcall(function() combatMagic.LastChainedSpell = nil end)
+            CombatEngine.SetLastChainedAbility(combatMagic, nil)
             if wantsComboContinue then
                 DebugLog("Anchor return cast finished -> Re-rolling combo strictly from [" .. tostring(anchor) .. "]")
                 CombatEngine.RollAndEngageMacroForAnchor(Config, State, pawn, combatMagic, anchor, Log, DebugLog)
@@ -997,8 +1019,8 @@ local function TickActiveMacro(now, pawn, combatMagic)
         and expectedEntry.timeline and ((expectedEntry.timeline.overlapPolicy or "replace"):lower() == "parallel")
     local padWindow = math.max(0.0, tonumber(Config.AnimRepeatPadSec) or 0.45)
     if not State.StepInFlight and not State.PrimaryAttackHeld and expectedEntry and expectedEntry.montageObj and padWindow > 0 and not isParallelCustom then
-        local sameMontRunning = (curMont and curMont == expectedEntry.montageObj)
-        local recentSameMont = (State.LastActiveMontageObj == expectedEntry.montageObj)
+        local sameMontRunning = (curMont and SameUObject(curMont, expectedEntry.montageObj))
+        local recentSameMont = SameUObject(State.LastActiveMontageObj, expectedEntry.montageObj)
             and ((now - (State.LastActiveMontageSeenAt or now)) < padWindow)
         if (sameMontRunning or recentSameMont) and not State._AppliedPadForCurrentStep then
             State._AppliedPadForCurrentStep = true
@@ -1028,9 +1050,9 @@ local function TickActiveMacro(now, pawn, combatMagic)
         end
     end
 
-    if curActor and curActor ~= State._LastCompletedSpellActor
-        and curActorData and expectedEntry and expectedEntry.spellObj and curActorData == expectedEntry.spellObj then
-        if not State.StepInFlight or State.InFlightSpellObj ~= curActorData then
+    if curActor and not SameUObject(curActor, State._LastCompletedSpellActor)
+        and curActorData and expectedEntry and expectedEntry.spellObj and SameUObject(curActorData, expectedEntry.spellObj) then
+        if not State.StepInFlight or not SameUObject(State.InFlightSpellObj, curActorData) then
             State.StepInFlight = true
             State.InFlightSpellObj = curActorData
             State.InFlightStartedTime = now
@@ -1062,7 +1084,7 @@ local function TickActiveMacro(now, pawn, combatMagic)
         local minStepElapsed = math.max(0.05, 0.20 / speedScale)
         local recoveryCancelElapsed = math.max(0.08, 0.28 / speedScale)
         local normalStepReady = (curActor == nil and ((not stillPlayingMontage and elapsed >= minStepElapsed) or (elapsed >= recoveryCancelElapsed)))
-            or (elapsed >= minStepElapsed and curActorData ~= nil and curActorData ~= State.InFlightSpellObj)
+            or (elapsed >= minStepElapsed and curActorData ~= nil and not SameUObject(curActorData, State.InFlightSpellObj))
         local castCompleted = suppressStepReady or (not isSuppressStep and (normalStepReady or specialCastReady))
         local safetyTimeout = elapsed >= stepSafetyCap
         if castCompleted or safetyTimeout then
@@ -1080,11 +1102,10 @@ local function TickActiveMacro(now, pawn, combatMagic)
             CombatEngine.AdvanceLockedMacro(Config, State, pawn, combatMagic, DebugLog)
         end
     else
-        local curChained = nil
-        pcall(function() curChained = combatMagic.LastChainedSpell end)
-        if curChained and curChained:IsValid() and curChained ~= State.LastObservedChainedSpell then
+        local curChained = CombatEngine.GetLastChainedAbility(combatMagic)
+        if curChained and curChained:IsValid() and not SameUObject(curChained, State.LastObservedChainedSpell) then
             State.LastObservedChainedSpell = curChained
-            local matchesExpected = expectedEntry and expectedEntry.spellObj and curChained == expectedEntry.spellObj
+            local matchesExpected = expectedEntry and expectedEntry.spellObj and SameUObject(curChained, expectedEntry.spellObj)
             if not curActor and matchesExpected then
                 State._AppliedPadForCurrentStep = false
                 CombatEngine.AdvanceLockedMacro(Config, State, pawn, combatMagic, DebugLog)

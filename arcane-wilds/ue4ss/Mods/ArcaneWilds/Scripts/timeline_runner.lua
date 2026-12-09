@@ -1672,6 +1672,30 @@ function TimelineRunner.ResolveCueRate(p, state, defaultRate)
 end
 
 -- Execute a single cue on the Game Thread and populate cueState handles for duration/cleanup.
+-- Safely stop or fade out a UAudioComponent.
+-- UE5 UAudioComponent::FadeOut takes 3 args (FadeOutDuration, FadeVolumeLevel, FadeCurve=0/Linear);
+-- calling it with only 2 args throws in UE4SS Lua and silently fails inside pcall.
+-- For instant/very-short cutoffs (fadeSec <= 0.02), call Stop() directly so the track clips immediately.
+local function StopAudioComponent(comp, fadeSec)
+    if not IsValidUObject(comp) then return false end
+    local fade = tonumber(fadeSec) or 0.0
+    if fade <= 0.02 and HasUFunc(comp, "Stop") then
+        local okStop = pcall(function() comp:Stop() end)
+        if okStop then return true end
+    end
+    if HasUFunc(comp, "FadeOut") then
+        local ok3 = pcall(function() comp:FadeOut(fade, 0.0, 0) end)
+        if ok3 then return true end
+        local ok2 = pcall(function() comp:FadeOut(fade, 0.0) end)
+        if ok2 then return true end
+    end
+    if HasUFunc(comp, "Stop") then
+        local okStop = pcall(function() comp:Stop() end)
+        if okStop then return true end
+    end
+    return false
+end
+
 local function ExecuteCueOnGameThread(tlInst, cue, cueState, config, state, pawn, combatMagic, customSpells, safeGetNameFn, debugLogFn)
     local p = cue.params or {}
     local cType = cue.type
@@ -2051,12 +2075,7 @@ local function ExecuteCueOnGameThread(tlInst, cue, cueState, config, state, pawn
             local prev = state._ActiveSfxByCueKey[sfxCueKey]
             if prev and prev.comps then
                 for _, oldComp in ipairs(prev.comps) do
-                    if IsValidUObject(oldComp) then
-                        pcall(function()
-                            if HasUFunc(oldComp, "FadeOut") then oldComp:FadeOut(0.08, 0.0)
-                            elseif HasUFunc(oldComp, "Stop") then oldComp:Stop() end
-                        end)
-                    end
+                    StopAudioComponent(oldComp, 0.08)
                 end
                 for j = #prev.comps, 1, -1 do prev.comps[j] = nil end
             end
@@ -2754,13 +2773,12 @@ local function CleanupCueHandles(cue, cueState, isCancel, pawn)
     end
 
     if cueState.audioComps and (isCancel or p.dur ~= nil or cueState.isLoopingSfx == true or cueState.cutoffOnDone == true) then
+        local fadeSec = 0.15
+        if p.dur ~= nil then
+            fadeSec = (p.dur <= 0.1) and 0.0 or math.min(0.05, p.dur * 0.15)
+        end
         for _, comp in ipairs(cueState.audioComps) do
-            if IsValidUObject(comp) then
-                pcall(function()
-                    if HasUFunc(comp, "FadeOut") then comp:FadeOut(0.15, 0.0)
-                    elseif HasUFunc(comp, "Stop") then comp:Stop() end
-                end)
-            end
+            StopAudioComponent(comp, fadeSec)
         end
         for j = #cueState.audioComps, 1, -1 do cueState.audioComps[j] = nil end
     end
@@ -3845,12 +3863,8 @@ function TimelineRunner.StopHoldAnimations(state, pawn)
         for key, rec in pairs(state._ActiveSfxByCueKey) do
             if rec and rec.stopOnRelease == true and rec.comps then
                 for _, comp in ipairs(rec.comps) do
-                    if IsValidUObject(comp) then
-                        local okStop = pcall(function()
-                            if HasUFunc(comp, "FadeOut") then comp:FadeOut(0.12, 0.0)
-                            elseif HasUFunc(comp, "Stop") then comp:Stop() end
-                        end)
-                        if okStop then stopped = stopped + 1 end
+                    if StopAudioComponent(comp, 0.12) then
+                        stopped = stopped + 1
                     end
                 end
                 for j = #rec.comps, 1, -1 do rec.comps[j] = nil end

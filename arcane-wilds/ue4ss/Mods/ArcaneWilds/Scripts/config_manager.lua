@@ -1233,6 +1233,10 @@ function ConfigManager.LoadUtilitySpeedsFile(paths, state, logFn, forceReload)
         state.UtilityGlobalSpeed = nil
         state.UtilitySpellSpeeds = defaults
         state.UtilityEffectSpeeds = {}
+        state.UtilityOverrideGlobalCooldown = false
+        state.UtilityGlobalCooldown = nil
+        state.UtilityCooldowns = {}
+        state.UtilityEffectDurations = {}
         return
     end
     local doc, err = Json.Decode(raw)
@@ -1268,11 +1272,50 @@ function ConfigManager.LoadUtilitySpeedsFile(paths, state, logFn, forceReload)
             end
         end
     end
+    state.UtilityOverrideGlobalCooldown = (doc.overrideGlobalCooldown == true)
+    local gc = tonumber(doc.globalCooldown)
+    if gc and gc >= 0 then
+        state.UtilityGlobalCooldown = math.max(0.0, math.min(3600.0, gc))
+    else
+        state.UtilityGlobalCooldown = nil
+    end
+    local cooldownMap = {}
+    local cooldownCount = 0
+    if type(doc.cooldowns) == "table" then
+        for k, v in pairs(doc.cooldowns) do
+            local n = tonumber(v)
+            if type(k) == "string" and k ~= "" and n and n >= 0 then
+                cooldownMap[k:lower()] = math.max(0.0, math.min(3600.0, n))
+                cooldownCount = cooldownCount + 1
+            end
+        end
+    end
+    local durationMap = {}
+    local durationCount = 0
+    if type(doc.effectDurations) == "table" then
+        for k, v in pairs(doc.effectDurations) do
+            local n = tonumber(v)
+            if type(k) == "string" and k ~= "" and n and n > 0 then
+                durationMap[k:lower()] = math.max(0.1, math.min(36000.0, n))
+                durationCount = durationCount + 1
+            end
+        end
+    end
     state.UtilitySpellSpeeds = map
     state.UtilityEffectSpeeds = effectMap
+    state.UtilityCooldowns = cooldownMap
+    state.UtilityEffectDurations = durationMap
     if logFn then
-        logFn(string.format("Loaded %s (global=%.2fx, %d anim override(s), %d effect override(s))",
-            sourceLabel, tonumber(state.UtilityGlobalSpeed) or 1.0, count, effectCount))
+        logFn(string.format(
+            "Loaded %s (global=%.2fx, %d anim, %d effect, globalCD=%s, %d cd, %d duration)",
+            sourceLabel,
+            tonumber(state.UtilityGlobalSpeed) or 1.0,
+            count,
+            effectCount,
+            state.UtilityOverrideGlobalCooldown and string.format("%.1fs", state.UtilityGlobalCooldown or 0) or "off",
+            cooldownCount,
+            durationCount
+        ))
     end
 end
 
@@ -1658,7 +1701,14 @@ function ConfigManager.LoadConfigFile(paths, config, state, logFn, forceRebuildM
 
     ConfigManager.LoadComboRulesFile(paths, config, state, logFn, forceRebuildMacros, legacyWeightedRules)
     ConfigManager.LoadQuickCastFile(paths, config, state, logFn, forceRebuildMacros, modMenuQuickCastChanged)
+    local prevUtilRaw = state.LastUtilitySpeedsRaw
     ConfigManager.LoadUtilitySpeedsFile(paths, state, logFn, forceRebuildMacros)
+    if state.BaseSpellRegistry and (forceRebuildMacros or state.LastUtilitySpeedsRaw ~= prevUtilRaw) then
+        local okUS, us = pcall(require, "utility_spells")
+        if okUS and type(us) == "table" and type(us.SyncUtilitySpellOverrides) == "function" then
+            pcall(us.SyncUtilitySpellOverrides, state, state.BaseSpellRegistry, logFn)
+        end
+    end
 
     -- Refresh cached config snapshots after any internal SaveConfigFile calls above
     state._LastModConfigText = ReadFileRaw(paths.CONFIG_PATH)

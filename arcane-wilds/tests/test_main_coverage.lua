@@ -1157,8 +1157,8 @@ T.Suite("Main Combat Ticks (Modifier, AnchorReturn, ActiveMacro, AutoAttack)", f
     T.Test("Luminance regression: TickActiveMacro and TickAutoAttack respect CurrentAbilityActor so combos advance Fire_01 -> Fire_02 without skipping", function()
         WithMainHarness(function(env)
             local pc, _, cm = MakePlayerWorld()
-            local fire1Obj = Mock.MakeUObject("ModularAbilityData /Game/Spells/DA_Spell_Primary_Fire_01")
-            local fire2Obj = Mock.MakeUObject("ModularAbilityData /Game/Spells/DA_Spell_Primary_Fire_02")
+            local fire1Obj = Mock.MakeUObject("ModularAbilityData /Game/Spells/DA_Spell_Primary_Fire_01", { GetAddress = function() return 0x1001 end })
+            local fire2Obj = Mock.MakeUObject("ModularAbilityData /Game/Spells/DA_Spell_Primary_Fire_02", { GetAddress = function() return 0x1002 end })
             local fire1Entry = { shortName = "DA_Spell_Primary_Fire_01", spellObj = fire1Obj }
             local fire2Entry = { shortName = "DA_Spell_Primary_Fire_02", spellObj = fire2Obj }
 
@@ -1191,9 +1191,15 @@ T.Suite("Main Combat Ticks (Modifier, AnchorReturn, ActiveMacro, AutoAttack)", f
             package.loaded["combat_engine"].TriggerSpellEntryForPlayer = function(cfg, st, p, entry, ...)
                 table.insert(firedNames, entry and entry.shortName or "?")
                 -- Simulate Luminance setting CurrentAbilityActor (CurrentSpellActor remains nil)
+                -- and returning a distinct UE4SS userdata wrapper for actor.Data with the same address
                 cm.CurrentSpellActor = nil
+                local dataWrapper = entry and entry.spellObj and Mock.MakeUObject(entry.spellObj:GetFullName()) or nil
+                if dataWrapper and entry and entry.spellObj and entry.spellObj.GetAddress then
+                    local addr = entry.spellObj:GetAddress()
+                    dataWrapper.GetAddress = function() return addr end
+                end
                 cm.CurrentAbilityActor = Mock.MakeUObject("ModularAbilityActor /Game/Active/Actor_" .. tostring(#firedNames), {
-                    Data = entry and entry.spellObj,
+                    Data = dataWrapper,
                 })
                 return origTrigger(cfg, st, p, entry, ...)
             end

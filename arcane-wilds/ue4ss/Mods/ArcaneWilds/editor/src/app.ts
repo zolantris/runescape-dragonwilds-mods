@@ -76,6 +76,10 @@ const state = {
       USD_FerociousFurnace: 3.0,
       USD_HomeTeleport: 3.0,
     },
+    overrideGlobalCooldown: false,
+    globalCooldown: 0,
+    cooldowns: {},
+    effectDurations: {},
   },
   modConfig: {
     configFile: "config.txt",
@@ -406,6 +410,24 @@ const importModal = new ImportModal({
           mode === "replace"
             ? structuredClone(uDoc.effectSpeeds)
             : { ...state.userUtilitySpeeds.effectSpeeds, ...uDoc.effectSpeeds };
+      }
+      if (typeof uDoc.overrideGlobalCooldown === "boolean") {
+        state.userUtilitySpeeds.overrideGlobalCooldown = uDoc.overrideGlobalCooldown;
+      }
+      if (typeof uDoc.globalCooldown === "number" && uDoc.globalCooldown >= 0) {
+        state.userUtilitySpeeds.globalCooldown = uDoc.globalCooldown;
+      }
+      if (uDoc.cooldowns && typeof uDoc.cooldowns === "object") {
+        state.userUtilitySpeeds.cooldowns =
+          mode === "replace"
+            ? structuredClone(uDoc.cooldowns)
+            : { ...state.userUtilitySpeeds.cooldowns, ...uDoc.cooldowns };
+      }
+      if (uDoc.effectDurations && typeof uDoc.effectDurations === "object") {
+        state.userUtilitySpeeds.effectDurations =
+          mode === "replace"
+            ? structuredClone(uDoc.effectDurations)
+            : { ...state.userUtilitySpeeds.effectDurations, ...uDoc.effectDurations };
       }
       state.dirtyUtility = true;
     }
@@ -1011,6 +1033,8 @@ const utilityTab = new UtilityTab({
   listEl: document.getElementById("util-list"),
   searchEl: document.getElementById("util-search"),
   globalSpeedEl: document.getElementById("util-global-speed"),
+  overrideGlobalCooldownEl: document.getElementById("util-override-global-cooldown"),
+  globalCooldownEl: document.getElementById("util-global-cooldown"),
   badgeEl: el.badgeUtilCount,
   catalogStore,
   getState: () => state.userUtilitySpeeds,
@@ -1032,6 +1056,10 @@ async function loadUserUtilitySpeeds() {
       state.userUtilitySpeeds.globalSpeed = typeof doc.globalSpeed === "number" && doc.globalSpeed > 0 ? doc.globalSpeed : 1.0;
       state.userUtilitySpeeds.speeds = (doc.speeds && typeof doc.speeds === "object") ? doc.speeds : {};
       state.userUtilitySpeeds.effectSpeeds = (doc.effectSpeeds && typeof doc.effectSpeeds === "object") ? doc.effectSpeeds : {};
+      state.userUtilitySpeeds.overrideGlobalCooldown = doc.overrideGlobalCooldown === true;
+      state.userUtilitySpeeds.globalCooldown = typeof doc.globalCooldown === "number" && doc.globalCooldown >= 0 ? doc.globalCooldown : 0;
+      state.userUtilitySpeeds.cooldowns = (doc.cooldowns && typeof doc.cooldowns === "object") ? doc.cooldowns : {};
+      state.userUtilitySpeeds.effectDurations = (doc.effectDurations && typeof doc.effectDurations === "object") ? doc.effectDurations : {};
     }
   } catch {
     // Keep defaults
@@ -1046,6 +1074,10 @@ async function saveUserUtilitySpeeds() {
     globalSpeed: state.userUtilitySpeeds.globalSpeed,
     speeds: state.userUtilitySpeeds.speeds,
     effectSpeeds: state.userUtilitySpeeds.effectSpeeds,
+    overrideGlobalCooldown: Boolean(state.userUtilitySpeeds.overrideGlobalCooldown),
+    globalCooldown: state.userUtilitySpeeds.globalCooldown,
+    cooldowns: state.userUtilitySpeeds.cooldowns,
+    effectDurations: state.userUtilitySpeeds.effectDurations,
   };
   const jsonText = JSON.stringify(payload, null, 2) + "\n";
   if (!state.connected) {
@@ -1099,6 +1131,10 @@ async function resetUserUtilitySpeeds() {
       USD_FerociousFurnace: 3.0,
       USD_HomeTeleport: 3.0,
     },
+    overrideGlobalCooldown: false,
+    globalCooldown: 0,
+    cooldowns: {},
+    effectDurations: {},
   };
   state.dirtyUtility = false;
   if (state.connected) {

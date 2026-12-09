@@ -327,5 +327,137 @@ describe("UtilityTab & helpers", () => {
       emptyTab.updateBadge();
       expect(badgeEl.textContent).toBe("0");
     });
+
+    it("supports global cooldown checkbox/input, base cooldown & effect duration display, per-spell overrides, and reset", () => {
+      document.body.innerHTML += `
+        <input id="override-cd" type="checkbox" />
+        <input id="global-cd" type="number" value="0" />
+      `;
+      const overrideGlobalCooldownEl = document.getElementById("override-cd");
+      const globalCooldownEl = document.getElementById("global-cd");
+      const state = makeState({
+        overrideGlobalCooldown: false,
+        globalCooldown: 0,
+        cooldowns: {},
+        effectDurations: {},
+      });
+      const catalogStore = {
+        catalog: {
+          spells: [
+            {
+              shortName: "USD_SpeedupStation",
+              category: "utility",
+              montage: "AM_SpeedupStation",
+              cooldown: 45,
+              effectDuration: 60,
+            },
+          ],
+        },
+      };
+      const onDirty = vi.fn();
+      const tab = new UtilityTab({
+        listEl,
+        searchEl,
+        globalSpeedEl,
+        overrideGlobalCooldownEl,
+        globalCooldownEl,
+        badgeEl,
+        catalogStore,
+        getState: () => state,
+        onDirty,
+      });
+
+      tab.render();
+      expect(globalCooldownEl.disabled).toBe(true);
+
+      const stationRow = Array.from(listEl.querySelectorAll(".combo-card")).find((el) =>
+        el.textContent.includes("USD_SpeedupStation")
+      );
+      expect(stationRow).toBeDefined();
+      expect(stationRow.textContent).toContain("Base Cooldown: 45s");
+      expect(stationRow.textContent).toContain("Base Effect: 60s");
+
+      const [, , cdInp, durInp] = stationRow.querySelectorAll('input[type="number"]');
+      expect(cdInp.placeholder).toBe("45s (base)");
+      expect(durInp.placeholder).toBe("60s (base)");
+
+      // Enable global cooldown override checkbox & set global cooldown to 5s
+      overrideGlobalCooldownEl.checked = true;
+      overrideGlobalCooldownEl.dispatchEvent(new Event("change", { bubbles: true }));
+      expect(state.overrideGlobalCooldown).toBe(true);
+      expect(globalCooldownEl.disabled).toBe(false);
+
+      globalCooldownEl.value = "5";
+      globalCooldownEl.dispatchEvent(new Event("input", { bubbles: true }));
+      expect(state.globalCooldown).toBe(5);
+
+      tab.render();
+      const stationRow2 = Array.from(listEl.querySelectorAll(".combo-card")).find((el) =>
+        el.textContent.includes("USD_SpeedupStation")
+      );
+      const [, , cdInp2, durInp2] = stationRow2.querySelectorAll('input[type="number"]');
+      expect(cdInp2.placeholder).toBe("5s (global)");
+
+      // Per-spell 0s cooldown and 180s effect duration
+      cdInp2.value = "0";
+      cdInp2.dispatchEvent(new Event("input", { bubbles: true }));
+      cdInp2.dispatchEvent(new Event("change", { bubbles: true }));
+      durInp2.value = "180";
+      durInp2.dispatchEvent(new Event("input", { bubbles: true }));
+      durInp2.dispatchEvent(new Event("change", { bubbles: true }));
+      expect(state.cooldowns.USD_SpeedupStation).toBe(0);
+      expect(state.effectDurations.USD_SpeedupStation).toBe(180);
+      expect(hasDirectOverride("USD_SpeedupStation", {}, {}, state.cooldowns, {})).toBe(true);
+      expect(hasDirectOverride("USD_SpeedupStation", {}, {}, { usd_speedupstation: 0 }, {})).toBe(true);
+      expect(hasDirectOverride("USD_SpeedupStation", {}, {}, {}, state.effectDurations)).toBe(true);
+      expect(hasDirectOverride("USD_SpeedupStation", {}, {}, {}, { usd_speedupstation: 180 })).toBe(true);
+      expect(badgeEl.textContent).toBe("1");
+
+      // Invalid/empty/zero inputs on cooldown & duration inputs
+      const stationRow3 = Array.from(listEl.querySelectorAll(".combo-card")).find((el) =>
+        el.textContent.includes("USD_SpeedupStation")
+      );
+      const [, , cdInp3, durInp3] = stationRow3.querySelectorAll('input[type="number"]');
+      cdInp3.value = "-5";
+      cdInp3.dispatchEvent(new Event("input", { bubbles: true }));
+      cdInp3.value = "";
+      cdInp3.dispatchEvent(new Event("input", { bubbles: true }));
+      expect(state.cooldowns.USD_SpeedupStation).toBeUndefined();
+
+      durInp3.value = "abc";
+      durInp3.dispatchEvent(new Event("input", { bubbles: true }));
+      durInp3.value = "0";
+      durInp3.dispatchEvent(new Event("input", { bubbles: true }));
+      expect(state.effectDurations.USD_SpeedupStation).toBeUndefined();
+      durInp3.value = "90.5";
+      durInp3.dispatchEvent(new Event("input", { bubbles: true }));
+      durInp3.value = "";
+      durInp3.dispatchEvent(new Event("input", { bubbles: true }));
+      expect(state.effectDurations.USD_SpeedupStation).toBeUndefined();
+
+      // Decimal global cooldown + focused globalCooldownEl skip
+      state.globalCooldown = null;
+      overrideGlobalCooldownEl.checked = true;
+      overrideGlobalCooldownEl.dispatchEvent(new Event("change", { bubbles: true }));
+      globalCooldownEl.value = "2.5";
+      globalCooldownEl.dispatchEvent(new Event("input", { bubbles: true }));
+      expect(state.globalCooldown).toBe(2.5);
+      globalCooldownEl.focus();
+      tab.render();
+      expect(globalCooldownEl.value).toBe("2.5");
+
+      // Row reset clears cooldown and effectDuration too
+      state.cooldowns.USD_SpeedupStation = 10;
+      state.effectDurations.USD_SpeedupStation = 120;
+      tab.render();
+      const stationRow4 = Array.from(listEl.querySelectorAll(".combo-card")).find((el) =>
+        el.textContent.includes("USD_SpeedupStation")
+      );
+      const resetBtn = stationRow4.querySelector("button");
+      resetBtn.click();
+      expect(state.cooldowns.USD_SpeedupStation).toBeUndefined();
+      expect(state.effectDurations.USD_SpeedupStation).toBeUndefined();
+      expect(badgeEl.textContent).toBe("0");
+    });
   });
 });
