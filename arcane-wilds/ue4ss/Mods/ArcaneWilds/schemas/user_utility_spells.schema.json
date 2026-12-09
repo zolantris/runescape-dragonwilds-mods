@@ -40,6 +40,34 @@
         "minimum": 0.1,
         "maximum": 10.0
       }
+    },
+    "overrideGlobalCooldown": {
+      "type": "boolean",
+      "description": "When true, overrides the cooldown (in seconds) of all utility spells without a per-spell cooldown override using globalCooldown."
+    },
+    "globalCooldown": {
+      "type": "number",
+      "description": "Global utility spell cooldown in seconds when overrideGlobalCooldown is true (0 = no cooldown).",
+      "minimum": 0,
+      "maximum": 3600
+    },
+    "cooldowns": {
+      "type": "object",
+      "description": "Per-spell cooldown overrides in seconds keyed by UtilitySpellData short name (0 = no cooldown; omit to use globalCooldown or base game default).",
+      "additionalProperties": {
+        "type": "number",
+        "minimum": 0,
+        "maximum": 3600
+      }
+    },
+    "effectDurations": {
+      "type": "object",
+      "description": "Per-spell effect duration (time of effect) overrides in seconds keyed by UtilitySpellData short name (omit to use base game default).",
+      "additionalProperties": {
+        "type": "number",
+        "exclusiveMinimum": 0,
+        "maximum": 36000
+      }
     }
   }
 }

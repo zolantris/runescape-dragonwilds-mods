@@ -119,8 +119,10 @@ function EquipmentRunes.GetActiveAncientMagicksToggle(pawn, combatMagic)
         pcall(function()
             local asc = pawn.AbilitySystemComponent
             if asc and asc:IsValid() then
-                if combatMagic and combatMagic:IsValid() and combatMagic.CurrentSpellActor and combatMagic.CurrentSpellActor:IsValid() then
-                    local d = combatMagic.CurrentSpellActor.Data
+                local curActor = combatMagic and combatMagic:IsValid()
+                    and (combatMagic.CurrentAbilityActor or combatMagic.CurrentSpellActor)
+                if curActor and curActor:IsValid() then
+                    local d = curActor.Data
                     if d and d:IsValid() then
                         local sName = SpellScanner.ExtractShortObjectName(SpellScanner.SafeGetName(d))
                         if sName:lower():find("^ham_") then
@@ -560,12 +562,14 @@ function EquipmentRunes.DetectEquippedCategory(pawn, combatMagic, state, debugLo
     elseif activeHam and hasExplicitRuneEquipped then
         if IsValidUObj(combatMagic) and not state.ActiveMacro then
             pcall(function()
-                if IsValidUObj(combatMagic.LastChainedSpell) then
-                    local chainedName = SpellScanner.SafeGetName(combatMagic.LastChainedSpell):lower()
+                local chained = IsValidUObj(combatMagic.LastChainedAbility) and combatMagic.LastChainedAbility or combatMagic.LastChainedSpell
+                if IsValidUObj(chained) then
+                    local chainedName = SpellScanner.SafeGetName(chained):lower()
                     if chainedName:find("ham_") or chainedName:find("ancientstaff") then
-                        combatMagic.LastChainedSpell = nil
+                        pcall(function() combatMagic.LastChainedAbility = nil end)
+                        pcall(function() combatMagic.LastChainedSpell = nil end)
                         if debugLogFn then
-                            debugLogFn("Cleared stale Ancient Magicks LastChainedSpell after rune swap to " .. tostring(detectedElem))
+                            debugLogFn("Cleared stale Ancient Magicks LastChainedAbility after rune swap to " .. tostring(detectedElem))
                         end
                     end
                 end
@@ -589,6 +593,7 @@ function EquipmentRunes.DetectEquippedCategory(pawn, combatMagic, state, debugLo
                 state.PendingAnchorReturn = false
                 state.LastObservedChainedSpell = nil
                 if IsValidUObj(combatMagic) then
+                    pcall(function() combatMagic.LastChainedAbility = nil end)
                     pcall(function() combatMagic.LastChainedSpell = nil end)
                 end
             end
@@ -605,6 +610,7 @@ function EquipmentRunes.DetectEquippedCategory(pawn, combatMagic, state, debugLo
             state.LastObservedChainedSpell = nil
             state.AnchorElement = fullCat
             if IsValidUObj(combatMagic) then
+                pcall(function() combatMagic.LastChainedAbility = nil end)
                 pcall(function() combatMagic.LastChainedSpell = nil end)
             end
         end
@@ -1071,6 +1077,7 @@ local function HandleEquipmentOrRuneChange(pawn, combatMagic, state, debugLogFn,
             if cs and cs.StopForcedMontage then cs.StopForcedMontage(state, pawn) end
         end)
         if IsValidUObj(cm) then
+            pcall(function() cm.LastChainedAbility = nil end)
             pcall(function() cm.LastChainedSpell = nil end)
         end
         if debugLogFn and label then

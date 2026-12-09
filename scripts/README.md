@@ -62,7 +62,9 @@ Run everything from the repo root through the unified **[`mod.ps1`](../mod.ps1)*
 | **`update-changelog.ps1`** | Updates the `# Title` version header and injects folder-scoped Git commits into the `<!-- CHANGELOG:START -->` ... `<!-- CHANGELOG:END -->` block of `<ModFolder>/README.md`. | `-ModFolder` *(required)*, `-Version`, `-MaxCommits` *(default: `50`)* |
 | **`publish-release.ps1`** | Updates `<ModFolder>/README.md` changelog via `update-changelog.ps1`, builds the release archive, commits & pushes updated release metadata (`README.md` / `version.json`), creates an annotated Git tag (`<ModName>-v<Version>`), pushes the tag, and publishes a GitHub Release with the `.zip` asset and extracted changelog notes via `gh`. Bails out if the tag/release already exists unless `--force-update` is passed. | `-ModFolder` *(required)*, `-Version`, `-Channel`, `--force-update` (`-ForceUpdate`), `--dry-run` (`-DryRun`), `-SkipBuild` |
 | **`publish-nexus.ps1`** | Reads `<ModFolder>/nexus.json` and `<ModFolder>/version.json`, optionally builds the archive, extracts the version's changelog from `<ModFolder>/README.md`, and uploads a new file version to Nexus Mods via the v3 Upload API using `$env:NEXUSMODS_API_KEY`. | `-ModFolder` *(required)*, `-Version`, `-Channel`, `-Category`, `-ArchivePath`, `-NotesFile`, `-ApiKey`, `--dry-run` (`-DryRun`), `-SkipBuild`, `-NoArchiveOld`, `-NoUpdateModVersion` |
-| **`create-pr.ps1`** | Creates or updates a GitHub PR via `gh` CLI using a local Ollama model (default: `qwen3-coder:30b`) to summarize `origin/<base>...origin/<target>` into `.github/pull_request_template.md`'s **Description** and color-coded **Risks** sections. Pushes the current branch first when summarizing it; `-u`/`--update` surgically updates only Description and Risks; `--skip-summary` skips Ollama and just pushes + creates the PR from the template. | `--base`, `--target`, `-u` / `--update`, `--model`, `--title`, `--draft`, `--skip-summary`, `--dry-run` |
+| **`create-pr.ps1`** | Creates or updates a GitHub PR via `gh` CLI using a local Ollama model (VRAM-aware tier via `ai-ollama-tier.ps1`, default `qwen2.5-coder:14b`) to summarize `origin/<base>...origin/<target>` into `.github/pull_request_template.md`'s **Description** (`✨ User-Facing Changes` + `🛠️ Technical Changes`) and color-coded **Risks** sections. Supports `--squash` (Conventional Commit squash + force-with-lease), parallel per-file map-reduce for large diffs, `.pr-risks/` session risk reports, and `--use-map` for fast re-runs. | `--base`, `--target`, `-u` / `--update`, `--squash`, `--auto-merge`, `--model`, `--title`, `--draft`, `--skip-summary`, `--dry-run`, `-v` / `--verbose`, `--use-map`, `--save-map`, `--map-file` |
+| **`ai-commit-msg.ps1`** | Generates concise Conventional Commit messages from staged diffs using `ai-ollama-tier.ps1` (used by `.githooks/prepare-commit-msg` or standalone). Uses per-file map-reduce when staged diffs exceed `24000` chars. | `-CommitMsgFile`, `-CommitSource`, `-Commit` |
+| **`ai-ollama-tier.ps1`** | Shared VRAM-aware Ollama GPU/CPU routing helper used by `create-pr.ps1`, `ai-commit-msg.ps1`, and `analyze-crash.ps1`. Accounts for Ollama's own loaded VRAM via `/api/ps`, enforces `num_gpu = 999` + `num_ctx = 8192` on GPU tiers, and provides parallel `Invoke-AiPerFileDiffSummary` map-reduce. | *(Dot-sourced by AI scripts; env: `AI_MAP_CONCURRENCY`, `AI_TIERS_FILE`, `OLLAMA_HOST`)* |
 | **`auto-backup-saves.ps1`** | Local utility script for backing up *RuneScape: Dragonwilds* character and world save files. | *(Run directly via PowerShell)* |
 
 ---
@@ -119,6 +121,15 @@ Requires [GitHub CLI (`gh`)](https://cli.github.com/) (`gh auth login`) and [Oll
 # Create a PR for the current branch against main (pushes current branch & auto-summarizes)
 .\mod.ps1 pr
 
+# Squash all branch commits into one AI-summarized Conventional Commit, force-push with lease, and create/update PR
+.\mod.ps1 pr --squash
+
+# Preview squash commit + PR description + risks with detailed per-file timing/token diagnostics
+.\mod.ps1 pr --squash --dry-run --verbose
+
+# Re-test just the top-level squash/PR synthesis in ~3s using the auto-saved .pr-risks/latest-map.txt
+.\mod.ps1 pr --squash --dry-run --use-map
+
 # Push and create a PR using the template without running Ollama
 .\mod.ps1 pr --skip-summary
 
@@ -133,11 +144,11 @@ Requires [GitHub CLI (`gh`)](https://cli.github.com/) (`gh auth login`) and [Oll
 ```
 
 #### Design Choices & Reasoning
-- **Default model (`qwen2.5-coder:14b`)**: Chosen over general-purpose models (like `llama3.1:8b`) because it is code-specialized for reading diffs and catching real regressions/breaking changes, while its 30B-A3B Mixture-of-Experts architecture activates only ~3B parameters per token so PR summaries stay fast on consumer GPUs (e.g., 16 GB VRAM). For tighter VRAM or massive diffs, `qwen3:14b` fits fully inside 16 GB VRAM with 128K+ context headroom and can be selected via `--model` or `$env:PR_AI_MODEL`.
-- **No automatic model downloads**: If the configured model isn't installed locally, the script recommends running `ollama pull <model>` (or choosing another installed/newer model) instead of pulling automatically. This prevents the script from silently downloading an outdated model years from now as newer models supersede it.
-- **Remote-only diffing (`origin/<base>...origin/<target>`)**: The script always fetches `origin/<base>` and `origin/<target>` before running (and pushes the current branch first when operating on it). Diffing strictly against `origin` guarantees the PR summary matches what GitHub actually sees and never accidentally summarizes uncommitted local work.
-- **Surgical updates via HTML markers**: [`.github/pull_request_template.md`](../.github/pull_request_template.md) wraps the AI-managed **Description** and **Risks** blocks in `<!-- AI:DESCRIPTION:START/END -->` and `<!-- AI:RISKS:START/END -->` comments (with a `## Description` / `## Risks` heading fallback for older PRs). Running `-u` / `--update` replaces only those two blocks so manual testing notes, checklists, and screenshots are preserved.
-- **Conservative, color-coded risk table**: The prompt explicitly discourages padding or inventing risks. When real risks exist, they are formatted deterministically as a table (`Risk Description | Risk Type | Risk Level`) with `🔴 High`, `🟡 Medium`, and `🟢 Low` badges; when none exist, it outputs `No risks identified.`.
+- **VRAM-aware GPU routing (`qwen2.5-coder:14b`, `num_ctx = 8192`, `num_gpu = 999`)**: `ai-ollama-tier.ps1` inspects free VRAM via `nvidia-smi` and accounts for VRAM already held by Ollama's own warm models via `/api/ps` so consecutive calls stay 100% on GPU without mistaking Ollama for a running game. Keeping `num_ctx = 8192` ensures `qwen2.5-coder:14b` + 4 parallel KV cache slots fit comfortably inside 16 GB VRAM (~12.1 GB) without spilling to CPU; `keep_alive = 0` on the final call frees VRAM immediately afterward.
+- **Parallel per-file map-reduce for large diffs**: When a PR or staged diff exceeds `24000` chars across 2+ files, `Invoke-AiPerFileDiffSummary` summarizes each changed file in parallel (auto-scaled concurrency up to `4` on `>= 10 GB` free VRAM, overridable via `$env:AI_MAP_CONCURRENCY`), then passes the combined digest to the top-level squash/PR call so no files are lost to truncation. The map output is automatically cached to gitignored `.pr-risks/latest-map.txt` for instant `--use-map` re-runs.
+- **Separate User-Facing & Technical sections**: Both the PR Description (`### ✨ User-Facing Changes` / `### 🛠️ Technical Changes`) and `--squash` commit body consolidate related file changes into punchy, deduplicated bullets so `User-Facing Changes` can be used directly for player/mod release notes.
+- **Actionable per-file risk reports (`.pr-risks/`)**: Each per-file worker flags concrete `Medium` or `High` risks with the specific function/line area (filtering out `None`/`Low` noise). When actionable risks are found, a full per-file Markdown table is saved to gitignored `.pr-risks/<timestamp>-<branch>.md` and a warning is printed in the terminal alongside the PR's `## Risks` table (`🔴 High`, `🟡 Medium`, `🟢 Low`).
+- **Remote-only diffing & surgical HTML markers**: Non-squash runs diff strictly against `origin/<base>...origin/<target>` (pushing the current branch first). [`.github/pull_request_template.md`](../.github/pull_request_template.md) wraps the AI-managed **Description** and **Risks** blocks in `<!-- AI:DESCRIPTION:START/END -->` and `<!-- AI:RISKS:START/END -->` comments so `-u` / `--update` preserves manual testing notes, checklists, and screenshots.
 
 ---
 

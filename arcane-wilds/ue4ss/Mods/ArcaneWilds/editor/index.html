@@ -126,14 +126,19 @@
         <div class="toolbar-left">
           <h2>Utility Spells</h2>
           <input id="util-search" type="search" class="input search-input" placeholder="Search utility spells by name, ID, or alias…" />
-          <span id="util-mode-badge" class="status-pill status-schema">Global + Per-Spell Speeds</span>
+          <span id="util-mode-badge" class="status-pill status-schema">Speeds, Cooldowns &amp; Durations</span>
         </div>
-        <div class="toolbar-actions">
+        <div class="toolbar-actions" style="flex-wrap:wrap;">
           <label style="display:flex;align-items:center;gap:6px;font-size:13px;">
             Global Speed:
             <input id="util-global-speed" class="input" type="number" min="0.1" max="10" step="0.1" value="1.0" style="width:76px;" />
           </label>
-          <button id="btn-reset-util" class="btn btn-ghost">Reset Speeds</button>
+          <label style="display:flex;align-items:center;gap:6px;font-size:13px;" title="Override cooldown (in seconds) for all utility spells without a per-spell cooldown override">
+            <input id="util-override-global-cooldown" type="checkbox" />
+            Override Cooldown (s):
+            <input id="util-global-cooldown" class="input" type="number" min="0" max="3600" step="0.5" value="0" style="width:76px;" disabled />
+          </label>
+          <button id="btn-reset-util" class="btn btn-ghost">Reset Utility</button>
           <button id="btn-import-util" class="btn btn-secondary">Import JSON</button>
           <button id="btn-view-json-util" class="btn btn-ghost" title="View &amp; copy raw user_utility_spells JSON">{ } View JSON</button>
           <button id="btn-export-util" class="btn btn-secondary" title="Export user_utility_spells.json and open Windows Explorer">Export &amp; Reveal</button>

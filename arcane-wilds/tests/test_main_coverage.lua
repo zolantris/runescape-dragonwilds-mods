@@ -360,9 +360,9 @@ T.Suite("Main Entrypoint & Scheduler", function()
             T.AssertFalse(env.loopCb())
             T.AssertEq(env.calls.LoadConfigFile or 0, before)
 
-            -- Watchdog recovery (>= 0.50s)
+            -- Watchdog recovery (>= 5.0s)
             env.State._TickInFlight = true
-            env.State._TickInFlightAt = env.now - 0.60
+            env.State._TickInFlightAt = env.now - 5.10
             env.now = env.now + 1.0
             T.AssertFalse(env.loopCb())
             T.AssertFalse(env.State._TickInFlight)
@@ -390,7 +390,7 @@ T.Suite("Main Entrypoint & Scheduler", function()
         end)
     end)
 
-    T.Test("NotifyOnNewObject triggers RefreshSpells and debounces re-entrant calls", function()
+    T.Test("NotifyOnNewObject skips boot before entering world, then triggers RefreshSpells and debounces in-world", function()
         WithMainHarness(function(env)
             local airObj = Mock.MakeUObject("DominionSpellData /Game/Spells/Air_01")
             env.scanRegistry = {
@@ -400,13 +400,22 @@ T.Suite("Main Entrypoint & Scheduler", function()
             env.State.LastValidComboRulesRaw = "{}"
             env.Config.DebugMode = true
 
-            -- Re-entrant guard when _PendingSpellScan is true
-            env.State._PendingSpellScan = true
+            -- Regression: before entering a world (_LastPawnIdentity == nil), NotifyOnNewObject
+            -- must NOT trigger RefreshSpells during game boot / AsyncLoading2.
+            env.State._LastPawnIdentity = nil
+            env.State._PendingSpellScan = false
             local before = env.calls.ScanAndPatchSpells or 0
             env.notifyCb()
             T.AssertEq(env.calls.ScanAndPatchSpells or 0, before)
+            T.AssertFalse(env.State._PendingSpellScan == true)
 
-            -- Normal notify triggers RefreshSpells + SaveConfigFile + LoadComboRulesFile + ExportCatalogFile
+            -- Once in-world, re-entrant guard when _PendingSpellScan is true
+            env.State._LastPawnIdentity = "DominionPlayerCharacter_0"
+            env.State._PendingSpellScan = true
+            env.notifyCb()
+            T.AssertEq(env.calls.ScanAndPatchSpells or 0, before)
+
+            -- Normal in-world notify triggers RefreshSpells + SaveConfigFile + LoadComboRulesFile + ExportCatalogFile
             env.State._PendingSpellScan = false
             env.notifyCb()
             T.AssertEq(env.calls.ScanAndPatchSpells, before + 1)
@@ -1142,6 +1151,119 @@ T.Suite("Main Combat Ticks (Modifier, AnchorReturn, ActiveMacro, AutoAttack)", f
             T.AssertNil(env.State.ActiveQuickCastHold, "hold cleared on release")
 
             package.loaded["combat_engine"].TriggerSpellEntryForPlayer = origTrigger
+        end)
+    end)
+
+    T.Test("Luminance regression: TickActiveMacro and TickAutoAttack respect CurrentAbilityActor so combos advance Fire_01 -> Fire_02 without skipping", function()
+        WithMainHarness(function(env)
+            local pc, _, cm = MakePlayerWorld()
+            local fire1Obj = Mock.MakeUObject("ModularAbilityData /Game/Spells/DA_Spell_Primary_Fire_01", { GetAddress = function() return 0x1001 end })
+            local fire2Obj = Mock.MakeUObject("ModularAbilityData /Game/Spells/DA_Spell_Primary_Fire_02", { GetAddress = function() return 0x1002 end })
+            local fire1Entry = { shortName = "DA_Spell_Primary_Fire_01", spellObj = fire1Obj }
+            local fire2Entry = { shortName = "DA_Spell_Primary_Fire_02", spellObj = fire2Obj }
+
+            env.State.SpellRegistry = {
+                da_spell_primary_fire_01 = fire1Entry,
+                da_spell_primary_fire_02 = fire2Entry,
+            }
+            env.State.ActiveMacro = {
+                raw = "Fire@bolt_1:2 -> Fire@bolt_2:2",
+                stages = {
+                    { elementLower = "fire", speed = 2.0, steps = { { assetName = "DA_Spell_Primary_Fire_01" } } },
+                    { elementLower = "fire", speed = 2.0, steps = { { assetName = "DA_Spell_Primary_Fire_02" } } },
+                },
+            }
+            env.State.StageIndex = 1
+            env.State.StepInStage = 1
+            env.State.ActiveStageTargetSpeed = 2.0
+            env.State.ModifierHeld = true
+            env.State.PrimaryAttackHeld = true
+            env.State.LastScanTime = env.now
+            env.State.LastAutoAttackTime = 0
+            env.State.LastTriggeredSpellTime = 0
+            env.Config.TriggerComboOnModifierHold = true
+            env.Config.AutoAttackIntervalMs = 50
+            env.modifierDown = true
+            env.attackDown = true
+
+            local firedNames = {}
+            local origTrigger = package.loaded["combat_engine"].TriggerSpellEntryForPlayer
+            package.loaded["combat_engine"].TriggerSpellEntryForPlayer = function(cfg, st, p, entry, ...)
+                table.insert(firedNames, entry and entry.shortName or "?")
+                -- Simulate Luminance setting CurrentAbilityActor (CurrentSpellActor remains nil)
+                -- and returning a distinct UE4SS userdata wrapper for actor.Data with the same address
+                cm.CurrentSpellActor = nil
+                local dataWrapper = entry and entry.spellObj and Mock.MakeUObject(entry.spellObj:GetFullName()) or nil
+                if dataWrapper and entry and entry.spellObj and entry.spellObj.GetAddress then
+                    local addr = entry.spellObj:GetAddress()
+                    dataWrapper.GetAddress = function() return addr end
+                end
+                cm.CurrentAbilityActor = Mock.MakeUObject("ModularAbilityActor /Game/Active/Actor_" .. tostring(#firedNames), {
+                    Data = dataWrapper,
+                })
+                return origTrigger(cfg, st, p, entry, ...)
+            end
+
+            local origAdvance = package.loaded["combat_engine"].AdvanceLockedMacro
+            package.loaded["combat_engine"].AdvanceLockedMacro = function(cfg, st, p, c, dbg)
+                if st.StageIndex < #st.ActiveMacro.stages then
+                    st.StageIndex = st.StageIndex + 1
+                    st.StepInStage = 1
+                else
+                    st.StageIndex = 1
+                    st.StepInStage = 1
+                end
+                if origAdvance then return origAdvance(cfg, st, p, c, dbg) end
+            end
+
+            -- 1. First tick fires Fire_01 and spawns CurrentAbilityActor
+            env.now = env.now + 0.50
+            env.loopCb()
+            T.AssertEq(#firedNames, 1, "Fire_01 triggered on stage 1")
+            T.AssertEq(firedNames[1], "DA_Spell_Primary_Fire_01")
+            T.AssertTrue(env.State.StepInFlight, "StepInFlight set while Fire_01 is active")
+
+            -- 2. Advance 0.25s (past 0.14s recoveryCancelElapsed) while CurrentAbilityActor is STILL active
+            env.now = env.now + 0.25
+            env.loopCb()
+            T.AssertEq(env.State.StageIndex, 1, "must NOT advance to stage 2 while CurrentAbilityActor is active")
+            T.AssertEq(#firedNames, 1, "must NOT trigger Fire_02 while CurrentAbilityActor is active")
+
+            -- 3. Clear CurrentAbilityActor (Fire_01 cast finishes) -> advances to stage 2 and triggers Fire_02
+            -- Simulate UE5 rejecting the first Fire_02 trigger (CurrentAbilityActor remains nil)
+            local rejectNext = true
+            local origWrappedTrigger = package.loaded["combat_engine"].TriggerSpellEntryForPlayer
+            package.loaded["combat_engine"].TriggerSpellEntryForPlayer = function(cfg, st, p, entry, ...)
+                if rejectNext then
+                    rejectNext = false
+                    table.insert(firedNames, entry and entry.shortName or "?")
+                    cm.CurrentAbilityActor = nil
+                    return true
+                end
+                return origWrappedTrigger(cfg, st, p, entry, ...)
+            end
+
+            cm.CurrentAbilityActor = nil
+            env.now = env.now + 0.20
+            env.loopCb()
+            T.AssertEq(env.State.StageIndex, 2, "advanced to stage 2 once CurrentAbilityActor cleared")
+            T.AssertEq(#firedNames, 2, "Fire_02 triggered cleanly after Fire_01 finished")
+            T.AssertEq(firedNames[2], "DA_Spell_Primary_Fire_02")
+
+            -- 4. Since Fire_02 actor never spawned (rejected), after 0.10s it retries stage 2 instead of skipping back to stage 1
+            env.now = env.now + 0.10
+            env.loopCb()
+            T.AssertEq(env.State.StageIndex, 2, "must stay on stage 2 when Fire_02 trigger was rejected")
+            T.AssertFalse(env.State.StepInFlight, "StepInFlight reset for retry")
+
+            env.now = env.now + 0.08
+            env.loopCb()
+            T.AssertEq(env.State.StageIndex, 2, "retried Fire_02 on stage 2")
+            T.AssertEq(#firedNames, 3, "Fire_02 retried and spawned")
+            T.AssertEq(firedNames[3], "DA_Spell_Primary_Fire_02")
+
+            package.loaded["combat_engine"].TriggerSpellEntryForPlayer = origTrigger
+            package.loaded["combat_engine"].AdvanceLockedMacro = origAdvance
         end)
     end)
 end)

@@ -48,7 +48,9 @@
             "items": { "type": "string" }
           },
           "isModded": { "type": "boolean" },
-          "isSpecial": { "type": "boolean" }
+          "isSpecial": { "type": "boolean" },
+          "cooldown": { "type": ["number", "null"], "minimum": 0 },
+          "effectDuration": { "type": ["number", "null"], "minimum": 0 }
         }
       }
     },

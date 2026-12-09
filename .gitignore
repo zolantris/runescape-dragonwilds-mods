@@ -1,6 +1,8 @@
 */archives
 archives/
 
+tmp-*.txt
+
 # nested readmes are ignored as top level readms are copied down into these roots during archive
 ultra-wide-menu-alignment\ue4ss\Mods\UltraWideMenuAlignment\README.md
 
@@ -39,6 +41,9 @@ _site/
 
 # Extracted UE5 crash summaries
 .crash-logs/
+
+# Local AI PR per-file risk reports
+.pr-risks/
 
 # Node.js / Vitest
 node_modules/

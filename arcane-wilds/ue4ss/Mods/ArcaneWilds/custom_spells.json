@@ -303,6 +303,8 @@
       "overlapPolicy": "replace",
       "continuous": true,
       "holdInterval": 0.35,
+      "costScalingSkill": "Magic",
+      "costMaxRefundPct": 50,
       "runeCostScalingSkill": "Magic",
       "runeCostMaxRefundPct": 50,
       "cues": [
@@ -321,7 +323,7 @@
         {
           "type": "stamina",
           "at": "@0.00",
-          "cost": 10
+          "cost": 12
         },
         {
           "type": "surge",
