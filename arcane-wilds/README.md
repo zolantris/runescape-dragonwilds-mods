@@ -1,4 +1,4 @@
-# Arcane Wilds (`ArcaneWilds` v1.4.1)
+# Arcane Wilds (`ArcaneWilds` v1.4.2)
 
 **Arcane Wilds** rips off the training wheels for *RuneScape: Dragonwilds*. Cast combat and **near-instant utility spells** on the move, unlock **Agility-scaled multi-jumps and air dashes**, bind **KB/M and controller Quick-Cast hotkeys** for both combat and utility magic, weave high-speed cross-element combos, and build your own custom spells in a live visual editor—all with **zero vanilla asset overrides**.
 
@@ -154,6 +154,13 @@ See [`scripts/README.md`](../scripts/README.md) and [`unreal-engine/README.md`](
 ## Changelog
 
 <!-- CHANGELOG:START -->
+### v1.4.2 ([Docs](https://github.com/zolantris/runescape-dragonwilds-mods/blob/ArcaneWilds-v1.4.2/arcane-wilds/README.md))
+_Changes since [ArcaneWilds-v1.4.1](https://github.com/zolantris/runescape-dragonwilds-mods/releases/tag/ArcaneWilds-v1.4.1)_
+
+- **2026-12-09** - chore(arcane-wilds): bump arcane wilds version to 1.4.2 ([499aa47](https://github.com/zolantris/runescape-dragonwilds-mods/commit/499aa475ff5af15ddfad02a7f35e1494009d3114))
+- **2026-12-09** - feat: add global cooldown and effect duration support for utility spells ([84dc735](https://github.com/zolantris/runescape-dragonwilds-mods/commit/84dc73544b9e757e0d02b7cbe1aa853e90b0b3e7))
+- **2026-12-09** - refactor(arcane-wilds): update test workflow and fix test cases ([c4ed3f1](https://github.com/zolantris/runescape-dragonwilds-mods/commit/c4ed3f15c084da3d04885c9ba25cf59dcf6601cc))
+
 ### v1.4.1 ([Docs](https://github.com/zolantris/runescape-dragonwilds-mods/blob/ArcaneWilds-v1.4.1/arcane-wilds/README.md))
 _Changes since [ArcaneWilds-v1.4.0](https://github.com/zolantris/runescape-dragonwilds-mods/releases/tag/ArcaneWilds-v1.4.0)_
 
