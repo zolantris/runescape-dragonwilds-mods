@@ -325,6 +325,7 @@ function M.TrySkipTrailer(widget)
     end
 
     local ok, err = M.SafeCall(widget, "OnSkip")
+    M.SafeCall(widget, "OnOutAnimationFinished")
     if not ok then
         M.Warn("Failed to skip trailer screen: " .. tostring(err))
         return false
@@ -332,6 +333,40 @@ function M.TrySkipTrailer(widget)
     M.MarkProcessed(widget, "trailer")
     if attemptNum == 1 then
         M.Log("Skipped intro trailer: " .. tostring(M.GetWidgetKey(widget)))
+    end
+    return true
+end
+
+function M.TrySkipDomVideoPlayerWidget(widget)
+    if not M.Config.Enabled or not M.Config.SkipTrailer or M.State.inGameplay then
+        return false
+    end
+    if not M.IsValidUObject(widget) or not M.IsWidgetVisible(widget) then
+        return false
+    end
+    local video = nil
+    pcall(function()
+        video = widget.VideoToPlay
+    end)
+    if not M.IsValidUObject(video) then
+        return false
+    end
+    local url = M.ReadStringField(video, { "URL" })
+    if not M.IsStartupVideoUrl(url) then
+        return false
+    end
+    local canAttempt, attemptNum = M.CanAttemptSkip(widget, "dom_video")
+    if not canAttempt then
+        return false
+    end
+
+    local ok = M.SafeCall(widget, "StopVideo")
+    if not ok then
+        return false
+    end
+    M.MarkProcessed(widget, "dom_video")
+    if attemptNum == 1 then
+        M.Log("Stopped DomVideoPlayerWidget startup video: " .. tostring(url))
     end
     return true
 end
@@ -693,6 +728,7 @@ function M.ScanMenuWidgets()
     end
     if M.Config.SkipTrailer then
         scanClass("MainMenuTrailerScreen", M.TrySkipTrailer)
+        scanClass("DomVideoPlayerWidget", M.TrySkipDomVideoPlayerWidget)
     end
     if M.Config.SkipStartSplash then
         scanClass("MainMenuSplashScreen", M.TrySkipStartSplash)
@@ -729,6 +765,7 @@ function M.RegisterHooks()
 
     hookClass("/Script/Dominion.MainMenuAnimatedSplashScreen", M.TrySkipAnimatedSplash)
     hookClass("/Script/Dominion.MainMenuTrailerScreen", M.TrySkipTrailer)
+    hookClass("/Script/Dominion.DomVideoPlayerWidget", M.TrySkipDomVideoPlayerWidget)
     hookClass("/Script/Dominion.MainMenuSplashScreen", M.TrySkipStartSplash)
     hookClass("/Script/Dominion.MainMenuLandingScreen", M.TryAutoStartLanding)
     hookClass("/Script/Dominion.MainMenuCharacterSelect", M.TryAutoStartCharacterSelect)
