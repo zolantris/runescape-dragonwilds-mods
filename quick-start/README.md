@@ -1,4 +1,4 @@
-# Quick Start (`QuickStart` v1.0.0)
+# Quick Start (`QuickStart` v1.0.1)
 
 A pure **UE4SS Lua** mod for *RuneScape: Dragonwilds* that skips startup splash screens, the intro trailer, and the "Press Start" screen—without modifying any cooked `.pak`/`.ucas`/`.utoc` game assets (so gameplay systems like magic attacks stay 100% intact). Optionally auto-selects your character and launches a saved world once on first launch.
 
@@ -65,6 +65,12 @@ DebugLogging=0
 ## Changelog
 
 <!-- CHANGELOG:START -->
+### v1.0.1 ([Docs](https://github.com/zolantris/runescape-dragonwilds-mods/blob/QuickStart-v1.0.1/quick-start/README.md))
+
+- **2026-12-09** - chore(quick-start): bump quickstart mod to version 1.0.1 ([db3fd7b](https://github.com/zolantris/runescape-dragonwilds-mods/commit/db3fd7b0316949c3ce3dffd6caf29b7cf6ef0206))
+- **2026-12-09** - refactor(arcane-wilds): update test workflow and fix test cases ([c4ed3f1](https://github.com/zolantris/runescape-dragonwilds-mods/commit/c4ed3f15c084da3d04885c9ba25cf59dcf6601cc))
+- **2026-12-09** - feat(quick-start): add quick start mod with tests and documentation ([b087571](https://github.com/zolantris/runescape-dragonwilds-mods/commit/b087571598c23b0582c050758c7f54155339ce58))
+
 ### v1.0.0
 * Initial release: pure UE4SS Lua intro/splash/trailer skipper with optional first-launch character & world auto-start.
 <!-- CHANGELOG:END -->

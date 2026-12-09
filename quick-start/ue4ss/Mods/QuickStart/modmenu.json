@@ -4,7 +4,7 @@
     "id": "QuickStart",
     "name": "Quick Start",
     "author": "Community",
-    "version": "1.0.0",
+    "version": "1.0.1",
     "description": "Skips startup splash screens, intro trailer, and the Press Start screen using pure UE4SS Lua without touching cooked game assets. Optionally auto-loads your character and world on first launch."
   },
   "config": {
