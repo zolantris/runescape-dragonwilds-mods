@@ -74,3 +74,14 @@ From the monorepo root:
 # Build and deploy directly to your local game folder
 .\mod.ps1 build-deploy agility-adds-stamina
 ```
+
+## Changelog
+
+<!-- CHANGELOG:START -->
+### v1.0.1 ([Docs](https://github.com/zolantris/runescape-dragonwilds-mods/blob/AgilityAddsStamina-v1.0.1/agility-adds-stamina/README.md))
+_Changes since [AgilityAddsStamina-v1.0.0](https://github.com/zolantris/runescape-dragonwilds-mods/releases/tag/AgilityAddsStamina-v1.0.0)_
+
+- **2026-12-08** - feat(arcane-wilds): add comprehensive testing, coverage, and performance improvements for Arcane Wilds ([63fcd8b](https://github.com/zolantris/runescape-dragonwilds-mods/commit/63fcd8beae43cfa260f949babd39d24221cef35d))
+- **2026-12-04** - fix: update release format and documentation ([de83d3f](https://github.com/zolantris/runescape-dragonwilds-mods/commit/de83d3f2d52931dbd1b316be5ab23b7347f64d23))
+- **2026-11-28** - docs: update mod readme requirements and apply to agility-adds-stamina ([2d3df00](https://github.com/zolantris/runescape-dragonwilds-mods/commit/2d3df004237e082cca4734f206e498f068b33f1d))
+<!-- CHANGELOG:END -->
