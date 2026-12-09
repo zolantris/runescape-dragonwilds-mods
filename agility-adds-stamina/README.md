@@ -1,4 +1,4 @@
-# Agility Adds Stamina (`AgilityAddsStamina` v1.0.2)
+# Agility Adds Stamina (`AgilityAddsStamina` v1.0.3)
 
 A lightweight **UE4SS** Lua mod for *RuneScape: Dragonwilds* that grants bonus **Max Stamina** as your **Agility** level increases.
 
@@ -78,6 +78,15 @@ From the monorepo root:
 ## Changelog
 
 <!-- CHANGELOG:START -->
+### v1.0.3 ([Docs](https://github.com/zolantris/runescape-dragonwilds-mods/blob/AgilityAddsStamina-v1.0.3/agility-adds-stamina/README.md))
+_Changes since [AgilityAddsStamina-v1.0.0](https://github.com/zolantris/runescape-dragonwilds-mods/releases/tag/AgilityAddsStamina-v1.0.0)_
+
+- **2026-12-09** - chore(agility-adds-stamina): bump version to 1.0.3 ([bdf157c](https://github.com/zolantris/runescape-dragonwilds-mods/commit/bdf157c1dab77203cc40476eaebb06595f8b71f0))
+- **2026-12-09** - feat: add global cooldown and effect duration support for utility spells ([84dc735](https://github.com/zolantris/runescape-dragonwilds-mods/commit/84dc73544b9e757e0d02b7cbe1aa853e90b0b3e7))
+- **2026-12-08** - feat(arcane-wilds): add comprehensive testing, coverage, and performance improvements for Arcane Wilds ([63fcd8b](https://github.com/zolantris/runescape-dragonwilds-mods/commit/63fcd8beae43cfa260f949babd39d24221cef35d))
+- **2026-12-04** - fix: update release format and documentation ([de83d3f](https://github.com/zolantris/runescape-dragonwilds-mods/commit/de83d3f2d52931dbd1b316be5ab23b7347f64d23))
+- **2026-11-28** - docs: update mod readme requirements and apply to agility-adds-stamina ([2d3df00](https://github.com/zolantris/runescape-dragonwilds-mods/commit/2d3df004237e082cca4734f206e498f068b33f1d))
+
 ### v1.0.1 ([Docs](https://github.com/zolantris/runescape-dragonwilds-mods/blob/AgilityAddsStamina-v1.0.1/agility-adds-stamina/README.md))
 _Changes since [AgilityAddsStamina-v1.0.0](https://github.com/zolantris/runescape-dragonwilds-mods/releases/tag/AgilityAddsStamina-v1.0.0)_
 
