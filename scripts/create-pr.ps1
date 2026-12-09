@@ -1,4 +1,4 @@
-﻿<#
+<#
 .SYNOPSIS
 Creates or updates a GitHub Pull Request with AI-generated Description and Risks using a local Ollama Llama model.
 
@@ -656,11 +656,12 @@ function Get-FilteredRemoteDiff {
         ":(exclude)*yarn.lock",
         ":(exclude)*.min.js",
         ":(exclude)*.min.css",
-        ":(exclude)*.lcov"
+        ":(exclude)*.lcov",
+        ":(exclude)*/editor/dist/*"
     )
     $res = Invoke-Git -GitArgs $diffArgs
     $patch = $res.Output
-    if ($patch.Length -gt $MaxChars) {
+    if ($MaxChars -gt 0 -and $patch.Length -gt $MaxChars) {
         $patch = $patch.Substring(0, $MaxChars) + "`n`n[Diff truncated at $MaxChars characters; see diff stat above for full file list.]"
     }
     return $patch
@@ -792,7 +793,24 @@ function Invoke-CreatePrMain {
     $squashCommitMessage = $null
     if (-not $opts.SkipSummary) {
         $diffStat = (Invoke-Git -GitArgs @("diff", "--stat", "origin/$baseBranch...$targetRef")).Output.Trim()
-        $diffPatch = Get-FilteredRemoteDiff -BaseBranch $baseBranch -TargetBranch $targetBranch -TargetRef $targetRef
+        $fullDiffPatch = Get-FilteredRemoteDiff -BaseBranch $baseBranch -TargetBranch $targetBranch -TargetRef $targetRef -MaxChars 0
+        $perFileSummaries = Invoke-AiPerFileDiffSummary `
+            -DiffText $fullDiffPatch `
+            -ModelOverride $opts.Model `
+            -Profile 'Analysis' `
+            -LogPrefix 'pr' `
+            -TimeoutSec 180 `
+            -MaxSinglePassChars $script:MaxDiffChars
+
+        $diffContext = if (-not [string]::IsNullOrWhiteSpace($perFileSummaries)) {
+            "Per-file change summaries (derived from full PR diff):`n$perFileSummaries"
+        }
+        elseif ($fullDiffPatch.Length -gt $script:MaxDiffChars) {
+            $fullDiffPatch.Substring(0, $script:MaxDiffChars) + "`n`n[Diff truncated at $($script:MaxDiffChars) characters; see diff stat above for full file list.]"
+        }
+        else {
+            $fullDiffPatch
+        }
 
         if ($opts.Squash) {
             $squashCommitMessage = Invoke-OllamaSquashCommitMessage `
@@ -801,7 +819,7 @@ function Invoke-CreatePrMain {
                 -TargetBranch $targetBranch `
                 -CommitLog ($commitLines -join "`n") `
                 -DiffStat $diffStat `
-                -DiffPatch $diffPatch
+                -DiffPatch $diffContext
         }
 
         # Run local Ollama summarization for PR Description & Risks
@@ -811,7 +829,7 @@ function Invoke-CreatePrMain {
             -TargetBranch $targetBranch `
             -CommitLog ($commitLines -join "`n") `
             -DiffStat $diffStat `
-            -DiffPatch $diffPatch
+            -DiffPatch $diffContext
 
         $risksMarkdown = Format-RisksMarkdown -Risks $summary.Risks
     }

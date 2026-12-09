@@ -53,9 +53,25 @@ if ([string]::IsNullOrWhiteSpace($diffStat)) {
     exit 0
 }
 
-$diffBody = (git diff --staged --no-color -- . ':(exclude)*package-lock.json' ':(exclude)*pnpm-lock.yaml' ':(exclude)*yarn.lock' ':(exclude)*.min.js' ':(exclude)*.min.css' ':(exclude)*.lcov' ':(exclude)*/editor/dist/*' 2>$null) -join "`n"
-if ($diffBody.Length -gt $maxDiffChars) {
-    $diffBody = $diffBody.Substring(0, $maxDiffChars) + "`n... [diff truncated at $maxDiffChars chars]"
+$fullDiffBody = (git diff --staged --no-color -- . ':(exclude)*package-lock.json' ':(exclude)*pnpm-lock.yaml' ':(exclude)*yarn.lock' ':(exclude)*.min.js' ':(exclude)*.min.css' ':(exclude)*.lcov' ':(exclude)*/editor/dist/*' 2>$null) -join "`n"
+$perFileSummaries = Invoke-AiPerFileDiffSummary `
+    -DiffText $fullDiffBody `
+    -ModelOverride $modelOverride `
+    -TiersFile $tiersFile `
+    -Profile 'Commit' `
+    -LogPrefix 'ai-commit' `
+    -TimeoutSec $timeoutSec `
+    -MaxSinglePassChars $maxDiffChars
+
+$diffSection = if (-not [string]::IsNullOrWhiteSpace($perFileSummaries)) {
+    "Per-file change summaries (derived from full staged diff):`n$perFileSummaries"
+}
+else {
+    $diffBody = $fullDiffBody
+    if ($diffBody.Length -gt $maxDiffChars) {
+        $diffBody = $diffBody.Substring(0, $maxDiffChars) + "`n... [diff truncated at $maxDiffChars chars]"
+    }
+    "Staged diff:`n$diffBody"
 }
 
 # Read existing commit message in hook mode, separating user text from git '#' comment lines
@@ -108,8 +124,7 @@ $existingMessage
 Staged diff summary:
 $diffStat
 
-Staged diff:
-$diffBody
+$diffSection
 "@
 }
 else {
@@ -119,8 +134,7 @@ Generate a concise semantic commit message for the following staged changeset.
 Staged diff summary:
 $diffStat
 
-Staged diff:
-$diffBody
+$diffSection
 "@
 }
 

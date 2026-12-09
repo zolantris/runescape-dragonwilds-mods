@@ -229,7 +229,10 @@ function Invoke-AiTieredChat {
         [string]$LogPrefix = 'ai',
 
         [Parameter(Mandatory = $false)]
-        [string]$TaskDescription = 'Generating response'
+        [string]$TaskDescription = 'Generating response',
+
+        [Parameter(Mandatory = $false)]
+        [object]$KeepAlive = 0
     )
 
     $ollamaHost = Get-AiOllamaHost
@@ -315,7 +318,7 @@ function Invoke-AiTieredChat {
         $payloadObj = @{
             model      = $model
             stream     = $false
-            keep_alive = 0
+            keep_alive = $KeepAlive
             messages   = @(
                 @{ role = 'system'; content = $SystemPrompt },
                 @{ role = 'user'; content = $UserPrompt }
@@ -379,4 +382,157 @@ function Invoke-AiTieredChat {
             Remove-Item Env:CUDA_VISIBLE_DEVICES -ErrorAction SilentlyContinue
         }
     }
+}
+
+function Split-UnifiedDiffByFile {
+    param(
+        [Parameter(Mandatory = $true)]
+        [string]$DiffText
+    )
+
+    $files = @()
+    if ([string]::IsNullOrWhiteSpace($DiffText)) {
+        return $files
+    }
+
+    $normalized = $DiffText -replace "`r`n", "`n"
+    $parts = [regex]::Split($normalized, '(?m)(?=^diff --git )')
+    foreach ($part in $parts) {
+        if ([string]::IsNullOrWhiteSpace($part)) { continue }
+        $trimmed = $part.Trim()
+        if (-not $trimmed.StartsWith('diff --git ')) { continue }
+
+        $firstLine = ($trimmed -split "`n", 2)[0]
+        $filePath = 'unknown'
+        if ($firstLine -match '^diff --git a/(.+?) b/(.+)$') {
+            $filePath = $Matches[2].Trim()
+        }
+
+        $files += [PSCustomObject]@{
+            Path = $filePath
+            Diff = $trimmed
+        }
+    }
+
+    return $files
+}
+
+function Invoke-AiPerFileDiffSummary {
+    param(
+        [Parameter(Mandatory = $true)]
+        [string]$DiffText,
+
+        [Parameter(Mandatory = $false)]
+        [string]$ModelOverride = '',
+
+        [Parameter(Mandatory = $false)]
+        [string]$TiersFile = '',
+
+        [Parameter(Mandatory = $false)]
+        [ValidateSet('Commit', 'Analysis')]
+        [string]$Profile = 'Commit',
+
+        [Parameter(Mandatory = $false)]
+        [string]$LogPrefix = 'ai',
+
+        [Parameter(Mandatory = $false)]
+        [int]$TimeoutSec = 120,
+
+        [Parameter(Mandatory = $false)]
+        [int]$MaxSinglePassChars = 24000,
+
+        [Parameter(Mandatory = $false)]
+        [int]$MaxCharsPerFile = 12000
+    )
+
+    if ($DiffText.Length -le $MaxSinglePassChars) {
+        return $null
+    }
+
+    $fileDiffs = @(Split-UnifiedDiffByFile -DiffText $DiffText)
+    if ($fileDiffs.Count -lt 2) {
+        return $null
+    }
+
+    $fileSystemPrompt = @"
+You are a senior software engineer summarizing the exact change in a SINGLE file diff.
+Return ONLY valid JSON matching the schema.
+
+Rules:
+- change_type: one of feat, fix, refactor, test, docs, config, chore.
+  - Use "fix" for bug fixes, broken triggers/combos, nil/crash guards, or correcting wrong behavior.
+  - Use "feat" ONLY for genuinely new user-facing capabilities or options.
+- user_impact: plain-language description of what players/users notice or can now do because of this file's change, or empty string "" if internal/test/refactor only.
+- summary: 1-2 concise, concrete sentences explaining what actually changed in this file. NEVER use vague filler like "enhanced handling", "improved logic", or "various updates".
+"@
+
+    $fileSchema = @{
+        type       = 'object'
+        properties = @{
+            change_type = @{
+                type = 'string'
+                enum = @('feat', 'fix', 'refactor', 'test', 'docs', 'config', 'chore')
+            }
+            user_impact = @{ type = 'string' }
+            summary     = @{ type = 'string' }
+        }
+        required   = @('change_type', 'user_impact', 'summary')
+    }
+
+    $summaryLines = @()
+    $index = 0
+    foreach ($f in $fileDiffs) {
+        $index++
+        $patch = $f.Diff
+        if ($patch.Length -gt $MaxCharsPerFile) {
+            $patch = $patch.Substring(0, $MaxCharsPerFile) + "`n... [file diff truncated at $MaxCharsPerFile chars]"
+        }
+
+        $fileUserPrompt = @"
+File: $($f.Path)
+
+Diff:
+$patch
+"@
+
+        $res = Invoke-AiTieredChat `
+            -SystemPrompt $fileSystemPrompt `
+            -UserPrompt $fileUserPrompt `
+            -JsonSchema $fileSchema `
+            -Temperature 0.2 `
+            -TimeoutSec $TimeoutSec `
+            -ModelOverride $ModelOverride `
+            -TiersFile $TiersFile `
+            -Profile $Profile `
+            -LogPrefix $LogPrefix `
+            -TaskDescription "Summarizing file $index/$($fileDiffs.Count): $($f.Path)" `
+            -KeepAlive '2m'
+
+        if (-not $res.Success -or [string]::IsNullOrWhiteSpace($res.Content)) {
+            $summaryLines += "- ``$($f.Path)``: [summary unavailable; see diff stat]"
+            continue
+        }
+
+        try {
+            $parsed = $res.Content | ConvertFrom-Json
+            $ctype = if ($parsed.PSObject.Properties['change_type']) { ([string]$parsed.change_type).Trim().ToLowerInvariant() } else { 'chore' }
+            $fsum = if ($parsed.PSObject.Properties['summary']) { ([string]$parsed.summary -replace "`r?`n", ' ').Trim() } else { '' }
+            $uimp = if ($parsed.PSObject.Properties['user_impact']) { ([string]$parsed.user_impact -replace "`r?`n", ' ').Trim() } else { '' }
+
+            $line = "- ``$($f.Path)`` [$ctype]: $fsum"
+            if (-not [string]::IsNullOrWhiteSpace($uimp)) {
+                $line += " | User impact: $uimp"
+            }
+            $summaryLines += $line
+        }
+        catch {
+            $summaryLines += "- ``$($f.Path)``: [summary parse failed; see diff stat]"
+        }
+    }
+
+    if ($summaryLines.Count -eq 0) {
+        return $null
+    }
+
+    return ($summaryLines -join "`n")
 }
