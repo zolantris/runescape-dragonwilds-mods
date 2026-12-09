@@ -622,4 +622,94 @@ describe("CombosTab", () => {
       .click();
     expect(userState.rules[userState.rules.length - 1].name).toBe("Combo (Custom)");
   });
+
+  it("toggles per-combo JSON preview and copies formatted JSON for custom and default combos", () => {
+    vi.useFakeTimers();
+    const writeText = vi.fn();
+    Object.defineProperty(navigator, "clipboard", {
+      value: { writeText },
+      configurable: true,
+    });
+
+    const userRule = {
+      name: "  Storm Chain  ",
+      enabled: true,
+      weight: 3,
+      stages: [{ category: "Air", spells: ["bolt_1", ""], speed: 2.0 }],
+    };
+    const defaultRule = {
+      id: "builtin_fire",
+      name: "Fire Barrage",
+      enabled: true,
+      weight: 2,
+      stages: [{ category: "Fire", spells: ["surge"], speed: 1.5 }],
+    };
+
+    const { tab, containerEl } = createTabFixture({
+      userState: {
+        rules: [userRule],
+        disabledDefaultIds: [],
+        enabledDefaultIds: [],
+        disableAllDefaults: false,
+      },
+      defaultRules: [defaultRule],
+    });
+
+    tab.render();
+
+    // Initially no JSON panels are visible
+    expect(containerEl.querySelectorAll(".combo-json-panel").length).toBe(0);
+
+    // Open JSON for custom combo
+    const getRows = () => Array.from(containerEl.querySelectorAll(".combo-row"));
+    const userJsonBtn = Array.from(getRows()[0].querySelectorAll("button")).find(
+      (b) => b.textContent === "JSON"
+    );
+    expect(userJsonBtn).toBeTruthy();
+    userJsonBtn.click();
+
+    const userPanel = getRows()[0].querySelector(".combo-json-panel");
+    expect(userPanel).toBeTruthy();
+    expect(userPanel.querySelector(".combo-json-header strong").textContent).toBe(
+      "Combo JSON (Save Format)"
+    );
+    const expectedUserJson = JSON.stringify(cleanRuleForSave(userRule), null, 2);
+    expect(userPanel.querySelector("pre.json-preview-pre").textContent).toBe(expectedUserJson);
+
+    // Copy JSON from custom combo panel
+    const copyBtn = Array.from(userPanel.querySelectorAll("button")).find(
+      (b) => b.textContent === "Copy JSON"
+    );
+    copyBtn.click();
+    expect(writeText).toHaveBeenCalledWith(expectedUserJson);
+    expect(copyBtn.textContent).toBe("Copied!");
+    vi.advanceTimersByTime(1200);
+    expect(copyBtn.textContent).toBe("Copy JSON");
+
+    // Open JSON for built-in default combo
+    const defJsonBtn = Array.from(getRows()[1].querySelectorAll("button")).find(
+      (b) => b.textContent === "JSON"
+    );
+    defJsonBtn.click();
+
+    const defPanel = getRows()[1].querySelector(".combo-json-panel");
+    expect(defPanel).toBeTruthy();
+    expect(defPanel.querySelector(".combo-json-header strong").textContent).toBe(
+      "Built-in Combo JSON (Read-Only)"
+    );
+    expect(defPanel.querySelector("pre.json-preview-pre").textContent).toBe(
+      JSON.stringify(defaultRule, null, 2)
+    );
+
+    // Toggle both closed
+    Array.from(getRows()[0].querySelectorAll("button"))
+      .find((b) => b.textContent === "Hide JSON")
+      .click();
+    Array.from(getRows()[1].querySelectorAll("button"))
+      .find((b) => b.textContent === "Hide JSON")
+      .click();
+    expect(containerEl.querySelectorAll(".combo-json-panel").length).toBe(0);
+
+    vi.useRealTimers();
+  });
 });

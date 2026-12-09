@@ -143,6 +143,7 @@ export class CombosTab {
   onConvertComboToSpell: any;
   filterText: string;
   expandedIndex: any;
+  openJsonRules: WeakSet<object>;
 
   constructor({
     containerEl,
@@ -165,6 +166,7 @@ export class CombosTab {
     this.onCreateCustomSpell = onCreateCustomSpell;
     this.onConvertComboToSpell = onConvertComboToSpell;
     this.expandedIndex = null;
+    this.openJsonRules = new WeakSet();
     this.filterText = "";
 
     this.searchInputEl.addEventListener("input", () => {
@@ -315,6 +317,13 @@ export class CombosTab {
         this.expandedIndex = isExpanded ? null : idx;
         this.render();
       });
+      const isJsonOpen = this.openJsonRules.has(rule);
+      const jsonBtn = makeBtn(isJsonOpen ? "Hide JSON" : "JSON", isJsonOpen ? "btn-primary btn-sm" : "btn-ghost btn-sm", () => {
+        if (isJsonOpen) this.openJsonRules.delete(rule);
+        else this.openJsonRules.add(rule);
+        this.render();
+      });
+      jsonBtn.title = "Show or hide this combo's JSON for copy/paste debugging";
       const upBtn = makeBtn("↑", "btn-ghost btn-sm", () => {
         if (idx === 0) return;
         [rules[idx - 1], rules[idx]] = [rules[idx], rules[idx - 1]];
@@ -353,13 +362,16 @@ export class CombosTab {
         this.render();
       });
 
-      actionsCol.append(editBtn, toSpellBtn, upBtn, downBtn, dupBtn, delBtn);
+      actionsCol.append(editBtn, jsonBtn, toSpellBtn, upBtn, downBtn, dupBtn, delBtn);
       topRow.append(leftGroup, actionsCol);
       header.append(topRow, flowCol);
       row.appendChild(header);
 
       if (isExpanded) {
         row.appendChild(this.renderRowEditor(rule));
+      }
+      if (isJsonOpen) {
+        row.appendChild(this.renderComboJsonPanel(rule, false));
       }
 
       this.containerEl.appendChild(row);
@@ -457,6 +469,14 @@ export class CombosTab {
 
         const actionsCol = document.createElement("div");
         actionsCol.className = "combo-row-actions";
+        const isJsonOpen = this.openJsonRules.has(defRule);
+        const jsonBtn = makeBtn(isJsonOpen ? "Hide JSON" : "JSON", isJsonOpen ? "btn-primary btn-sm" : "btn-ghost btn-sm", () => {
+          if (isJsonOpen) this.openJsonRules.delete(defRule);
+          else this.openJsonRules.add(defRule);
+          this.render();
+        });
+        jsonBtn.title = "Show or hide this combo's JSON for copy/paste debugging";
+        actionsCol.appendChild(jsonBtn);
         actionsCol.appendChild(makeBtn("Create Custom Spell", "btn-secondary btn-sm", () => {
           if (typeof this.onConvertComboToSpell === "function") {
             this.onConvertComboToSpell(defRule);
@@ -469,9 +489,42 @@ export class CombosTab {
         topRow.append(leftGroup, actionsCol);
         header.append(topRow, flowCol);
         row.appendChild(header);
+        if (isJsonOpen) {
+          row.appendChild(this.renderComboJsonPanel(defRule, true));
+        }
         this.containerEl.appendChild(row);
       });
     }
+  }
+
+  renderComboJsonPanel(rule, isDefault) {
+    const panel = document.createElement("div");
+    panel.className = "combo-json-panel";
+
+    const jsonText = JSON.stringify(isDefault ? rule : cleanRuleForSave(rule), null, 2);
+
+    const bar = document.createElement("div");
+    bar.className = "combo-json-header";
+
+    const label = document.createElement("strong");
+    label.textContent = isDefault
+      ? "Built-in Combo JSON (Read-Only)"
+      : "Combo JSON (Save Format)";
+
+    const copyBtn = makeBtn("Copy JSON", "btn-secondary btn-xs", () => {
+      navigator.clipboard?.writeText(jsonText);
+      copyBtn.textContent = "Copied!";
+      setTimeout(() => { copyBtn.textContent = "Copy JSON"; }, 1200);
+    });
+
+    bar.append(label, copyBtn);
+
+    const pre = document.createElement("pre");
+    pre.className = "json-preview-pre";
+    pre.textContent = jsonText;
+
+    panel.append(bar, pre);
+    return panel;
   }
 
   renderRowEditor(rule) {

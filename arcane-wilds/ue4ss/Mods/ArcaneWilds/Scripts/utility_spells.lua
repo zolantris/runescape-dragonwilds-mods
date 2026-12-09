@@ -16,12 +16,66 @@ local _UtilCompMovementSnapshots = {}
 local _PawnMoveBaseline = {}
 local _PawnWasUtilityActive = {}
 local _UtilitySpellCDOSnapshots = {}
+local _UtilitySpellCooldownSnapshots = {}
+local _UtilitySpellDataDurationSnapshots = {}
+local _UtilitySpellCDOEffectDurationSnapshots = {}
+
+local COOLDOWN_PROPS = { "CooldownDuration", "Cooldown", "CooldownTime", "CooldownSeconds" }
+local DURATION_PROPS = { "EffectDuration", "Duration" }
 
 function UtilitySpells.ClearSnapshots()
     _UtilCompMovementSnapshots = {}
     _PawnMoveBaseline = {}
     _PawnWasUtilityActive = {}
     _UtilitySpellCDOSnapshots = {}
+    _UtilitySpellCooldownSnapshots = {}
+    _UtilitySpellDataDurationSnapshots = {}
+    _UtilitySpellCDOEffectDurationSnapshots = {}
+end
+
+local function ReadNumericProperty(obj, propNames)
+    if not obj then return nil, nil end
+    local okV, valid = pcall(function() return obj:IsValid() end)
+    if not okV or not valid then return nil, nil end
+    for _, prop in ipairs(propNames) do
+        local ok, raw = pcall(function() return obj[prop] end)
+        if ok and raw ~= nil then
+            local num = tonumber(raw)
+            if num ~= nil then
+                return prop, num
+            end
+        end
+    end
+    return nil, nil
+end
+
+local function ResolveEffectiveCooldown(spellShortLower, state)
+    if type(state) ~= "table" then return nil end
+    if spellShortLower and spellShortLower ~= "" and type(state.UtilityCooldowns) == "table" then
+        local perSpell = tonumber(state.UtilityCooldowns[spellShortLower])
+        if perSpell and perSpell >= 0 then
+            return math.max(0.0, math.min(3600.0, perSpell))
+        end
+    end
+    if state.UtilityOverrideGlobalCooldown == true then
+        local gc = tonumber(state.UtilityGlobalCooldown)
+        if gc and gc >= 0 then
+            return math.max(0.0, math.min(3600.0, gc))
+        end
+        return 0.0
+    end
+    return nil
+end
+
+local function ResolveEffectiveEffectDuration(spellShortLower, state)
+    if type(state) ~= "table" then return nil end
+    if spellShortLower and spellShortLower ~= "" and type(state.UtilityEffectDurations) == "table" then
+        local perSpell = tonumber(state.UtilityEffectDurations[spellShortLower])
+        if perSpell and perSpell > 0 then
+            return math.max(0.1, math.min(36000.0, perSpell))
+        end
+    end
+    return nil
 end
 
 local function IsDefaultPlayerCDO(obj)
@@ -151,6 +205,23 @@ local function IsDisallowedTimeDilationTarget(actor, actorId, pawnId)
             or lower:find("gamestate", 1, true)
         then
             return true
+        end
+    end
+    return false
+end
+
+local function ApplyEffectDurationToActor(actor, targetDuration, pawnId)
+    if not actor or not targetDuration or targetDuration <= 0 then return false end
+    local okV, valid = pcall(function() return actor:IsValid() end)
+    if not okV or not valid then return false end
+    local id = GetObjectIdentity(actor)
+    if IsDisallowedTimeDilationTarget(actor, id, pawnId) then return false end
+    local okR, cur = pcall(function() return actor.EffectDuration end)
+    if okR and cur ~= nil then
+        local curNum = tonumber(cur)
+        if curNum == nil or math.abs(curNum - targetDuration) > 1e-4 then
+            local okW = pcall(function() actor.EffectDuration = targetDuration end)
+            if okW then return true end
         end
     end
     return false
@@ -557,6 +628,156 @@ local function SyncUtilitySpellCDOSpeed(activeSpellShort, activeSpellObj, mult, 
     return true
 end
 
+local function SyncUtilitySpellCDOEffectDuration(activeSpellShort, activeSpellObj, targetDuration, state, debugLogFn)
+    local cdo = FindUtilitySpellCDO(activeSpellShort, activeSpellObj, state, debugLogFn)
+    if not cdo then return false end
+    local id = GetObjectIdentity(cdo)
+    local snap = _UtilitySpellCDOEffectDurationSnapshots[id]
+    if not snap then
+        local okD, rawDur = pcall(function() return cdo.EffectDuration end)
+        local durNum = okD and tonumber(rawDur) or nil
+        if durNum == nil then return false end
+        snap = { obj = cdo, orig = durNum }
+        _UtilitySpellCDOEffectDurationSnapshots[id] = snap
+    end
+    local desired = targetDuration or snap.orig
+    if desired == nil then return false end
+    local okCur, curDur = pcall(function() return tonumber(cdo.EffectDuration) end)
+    if not okCur or not curDur or math.abs(curDur - desired) > 1e-4 then
+        local okW = pcall(function() cdo.EffectDuration = desired end)
+        if okW and debugLogFn then
+            debugLogFn(string.format(
+                "Updated AUtilitySpell CDO [%s] EffectDuration (%.2fs -> %.2fs)",
+                SpellScanner.ExtractShortObjectName(SpellScanner.SafeGetName(cdo)),
+                snap.orig or -1,
+                desired
+            ))
+        end
+        return okW
+    end
+    return false
+end
+
+function UtilitySpells.GetBaseCooldown(spellObj)
+    if not spellObj then return nil end
+    local okV, valid = pcall(function() return spellObj:IsValid() end)
+    if not okV or not valid then return nil end
+    local id = GetObjectIdentity(spellObj)
+    local snap = _UtilitySpellCooldownSnapshots[id]
+    if snap and snap.orig ~= nil then return snap.orig end
+    local _, val = ReadNumericProperty(spellObj, COOLDOWN_PROPS)
+    if val ~= nil and val >= 0 then return val end
+    return nil
+end
+
+function UtilitySpells.GetBaseEffectDuration(spellShort, spellObj, state)
+    if spellObj then
+        local okV, valid = pcall(function() return spellObj:IsValid() end)
+        if okV and valid then
+            local id = GetObjectIdentity(spellObj)
+            local snap = _UtilitySpellDataDurationSnapshots[id]
+            if snap and snap.orig ~= nil and snap.orig > 0 then return snap.orig end
+            local _, val = ReadNumericProperty(spellObj, DURATION_PROPS)
+            if val ~= nil and val > 0 then return val end
+        end
+    end
+    if type(spellShort) == "string" and spellShort ~= "" and type(state) == "table" then
+        local cdo = FindUtilitySpellCDO(spellShort:lower(), spellObj, state)
+        if cdo then
+            local cid = GetObjectIdentity(cdo)
+            local csnap = _UtilitySpellCDOEffectDurationSnapshots[cid]
+            if csnap and csnap.orig ~= nil and csnap.orig > 0 then return csnap.orig end
+            local okD, rawDur = pcall(function() return cdo.EffectDuration end)
+            local durNum = okD and tonumber(rawDur) or nil
+            if durNum ~= nil and durNum > 0 then return durNum end
+        end
+    end
+    return nil
+end
+
+-- Patch or restore UUtilitySpellData cooldowns and UUtilitySpellData / AUtilitySpell CDO
+-- EffectDuration values according to utility_spells.json overrides.
+function UtilitySpells.SyncUtilitySpellOverrides(state, baseSpellRegistry, debugLogFn)
+    local stats = { cooldownPatched = 0, durationPatched = 0 }
+    if type(state) ~= "table" or type(baseSpellRegistry) ~= "table" then return stats end
+
+    local hasAnyDurationOverride = type(state.UtilityEffectDurations) == "table"
+        and next(state.UtilityEffectDurations) ~= nil
+    local hasAnyDurationSnap = next(_UtilitySpellCDOEffectDurationSnapshots) ~= nil
+        or next(_UtilitySpellDataDurationSnapshots) ~= nil
+
+    for _, entry in pairs(baseSpellRegistry) do
+        if type(entry) == "table" and entry.isUtilitySpell and entry.spellObj then
+            local spellObj = entry.spellObj
+            local okV, valid = pcall(function() return spellObj:IsValid() end)
+            if okV and valid then
+                local shortLower = tostring(entry.shortName or ""):lower()
+                local id = GetObjectIdentity(spellObj)
+
+                -- 1. Cooldown override / restore
+                local targetCd = ResolveEffectiveCooldown(shortLower, state)
+                local cdSnap = _UtilitySpellCooldownSnapshots[id]
+                if targetCd ~= nil then
+                    if not cdSnap then
+                        local prop, orig = ReadNumericProperty(spellObj, COOLDOWN_PROPS)
+                        if prop then
+                            cdSnap = { prop = prop, orig = orig }
+                            _UtilitySpellCooldownSnapshots[id] = cdSnap
+                        end
+                    end
+                    if cdSnap then
+                        local okCur, cur = pcall(function() return tonumber(spellObj[cdSnap.prop]) end)
+                        if not okCur or not cur or math.abs(cur - targetCd) > 1e-4 then
+                            pcall(function() spellObj[cdSnap.prop] = targetCd end)
+                        end
+                        stats.cooldownPatched = stats.cooldownPatched + 1
+                    end
+                elseif cdSnap then
+                    local okCur, cur = pcall(function() return tonumber(spellObj[cdSnap.prop]) end)
+                    if not okCur or not cur or math.abs(cur - cdSnap.orig) > 1e-4 then
+                        pcall(function() spellObj[cdSnap.prop] = cdSnap.orig end)
+                    end
+                end
+
+                -- 2. EffectDuration override / restore
+                if hasAnyDurationOverride or hasAnyDurationSnap then
+                    local targetDur = ResolveEffectiveEffectDuration(shortLower, state)
+                    local dataSnap = _UtilitySpellDataDurationSnapshots[id]
+                    if targetDur ~= nil then
+                        if not dataSnap then
+                            local prop, orig = ReadNumericProperty(spellObj, DURATION_PROPS)
+                            if prop then
+                                dataSnap = { prop = prop, orig = orig }
+                                _UtilitySpellDataDurationSnapshots[id] = dataSnap
+                            end
+                        end
+                        if dataSnap then
+                            local okCur, cur = pcall(function() return tonumber(spellObj[dataSnap.prop]) end)
+                            if not okCur or not cur or math.abs(cur - targetDur) > 1e-4 then
+                                pcall(function() spellObj[dataSnap.prop] = targetDur end)
+                            end
+                        end
+                        if SyncUtilitySpellCDOEffectDuration(shortLower, spellObj, targetDur, state, debugLogFn) or dataSnap then
+                            stats.durationPatched = stats.durationPatched + 1
+                        end
+                    else
+                        if dataSnap then
+                            local okCur, cur = pcall(function() return tonumber(spellObj[dataSnap.prop]) end)
+                            if not okCur or not cur or math.abs(cur - dataSnap.orig) > 1e-4 then
+                                pcall(function() spellObj[dataSnap.prop] = dataSnap.orig end)
+                            end
+                        end
+                        if hasAnyDurationSnap then
+                            SyncUtilitySpellCDOEffectDuration(shortLower, spellObj, nil, state, debugLogFn)
+                        end
+                    end
+                end
+            end
+        end
+    end
+    return stats
+end
+
 local function SyncUtilityMovementUnlock(utilComp, config)
     if not utilComp then return end
     local id = GetObjectIdentity(utilComp)
@@ -909,9 +1130,10 @@ function UtilitySpells.ApplySpeedIfActive(config, state, pawn, debugLogFn)
     end
     local effectMult = rawEffectMult and math.max(0.1, math.min(10.0, rawEffectMult)) or animMult
 
+    local targetEffectDuration = ResolveEffectiveEffectDuration(activeSpellShort, state)
     local hasAnimSpeed = math.abs(animMult - 1.0) >= 0.001
     local hasEffectSpeed = math.abs(effectMult - 1.0) >= 0.001
-    if not hasAnimSpeed and not hasEffectSpeed then
+    if not hasAnimSpeed and not hasEffectSpeed and not targetEffectDuration then
         if type(state) == "table" then state._ActiveUtilitySpeed = nil end
         RestoreUtilitySpellCDOs(state)
         return false
@@ -925,13 +1147,17 @@ function UtilitySpells.ApplySpeedIfActive(config, state, pawn, debugLogFn)
     else
         RestoreUtilitySpellCDOs(state)
     end
+    if targetEffectDuration then
+        SyncUtilitySpellCDOEffectDuration(activeSpellShort, activeSpellObj, targetEffectDuration, state, debugLogFn)
+    end
 
-    -- Record active effect speed so NotifyOnNewObject("/Script/Dominion.UtilitySpell") can
-    -- scale StartingDuration/EndingDuration BEFORE AUtilitySpell::BeginPlay schedules its timer.
+    -- Record active effect speed / duration so NotifyOnNewObject("/Script/Dominion.UtilitySpell") can
+    -- apply StartingDuration/EndingDuration/EffectDuration BEFORE AUtilitySpell::BeginPlay schedules its timer.
     if type(state) == "table" then
-        if hasEffectSpeed then
+        if hasEffectSpeed or targetEffectDuration then
             state._ActiveUtilitySpeed = {
-                mult = effectMult,
+                mult = hasEffectSpeed and effectMult or 1.0,
+                effectDuration = targetEffectDuration,
                 spellShort = activeSpellShort,
                 updatedAt = os.clock(),
             }
@@ -970,6 +1196,12 @@ function UtilitySpells.ApplySpeedIfActive(config, state, pawn, debugLogFn)
 
     if hasEffectSpeed and ApplyUtilitySpellActorSpeedups(utilComp, curActor, effectMult, state, pawn) then
         applied = true
+    end
+    if targetEffectDuration and curActor then
+        local pawnId = pawn and GetObjectIdentity(pawn) or nil
+        if ApplyEffectDurationToActor(curActor, targetEffectDuration, pawnId) then
+            applied = true
+        end
     end
 
     if debugLogFn and config.DebugMode then
@@ -1086,8 +1318,11 @@ function UtilitySpells.OnNewUtilitySpell(state, obj, debugLogFn, now)
     -- and any spawns outside an active utility spell cast window.
     local active = state._ActiveUtilitySpeed
     if type(active) ~= "table" then return false end
-    local mult = tonumber(active.mult)
-    if not mult or math.abs(mult - 1.0) < 0.001 then return false end
+    local mult = tonumber(active.mult) or 1.0
+    local targetDur = tonumber(active.effectDuration)
+    local hasSpeed = math.abs(mult - 1.0) >= 0.001
+    local hasDur = targetDur ~= nil and targetDur > 0
+    if not hasSpeed and not hasDur then return false end
 
     local t = tonumber(now) or os.clock()
     if (t - (active.updatedAt or 0)) > UtilitySpells.PENDING_SPAWN_TTL_SEC then
@@ -1098,16 +1333,23 @@ function UtilitySpells.OnNewUtilitySpell(state, obj, debugLogFn, now)
     if not okV or not valid then return false end
     if IsDefaultPlayerCDO(obj) then return false end
 
+    local applied = false
     local okBefore, beforeStart = pcall(function() return tonumber(obj.StartingDuration) end)
-    local applied = ApplySpeedToUtilityActor(obj, mult, state, {})
+    if hasSpeed and ApplySpeedToUtilityActor(obj, mult, state, {}) then
+        applied = true
+    end
+    if hasDur and ApplyEffectDurationToActor(obj, targetDur) then
+        applied = true
+    end
     if applied and debugLogFn then
         local okAfter, afterStart = pcall(function() return tonumber(obj.StartingDuration) end)
         debugLogFn(string.format(
-            "Scaled new AUtilitySpell [%s] before BeginPlay (x%.2f, StartingDuration %.3fs -> %.3fs)",
+            "Updated new AUtilitySpell [%s] before BeginPlay (x%.2f, StartingDuration %.3fs -> %.3fs, EffectDuration=%s)",
             SpellScanner.ExtractShortObjectName(SpellScanner.SafeGetName(obj)),
             mult,
             (okBefore and beforeStart) or -1,
-            (okAfter and afterStart) or -1
+            (okAfter and afterStart) or -1,
+            hasDur and string.format("%.2fs", targetDur) or "default"
         ))
     end
     return applied

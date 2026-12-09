@@ -147,6 +147,7 @@ local function RefreshSpells()
     CustomSpells.ClearCache()
     ConfigManager.RebuildMergedRegistry(State)
     EquipmentRunes.DiscoverRuneItemAssets(State)
+    UtilitySpells.SyncUtilitySpellOverrides(State, State.BaseSpellRegistry, DebugLog)
 
     local spellsChanged = (summary ~= State.LastDetectedSummaryWritten)
     if spellsChanged then
@@ -182,6 +183,12 @@ local function GetPlayerPawnAndComponents()
         pcValid = (okV and v == true)
     end
     if not pcValid then
+        local now = os.clock()
+        if (now - (State._LastPcLookupTime or 0)) < 0.50 then
+            State._CachedPlayerController = nil
+            return nil, nil, nil, nil
+        end
+        State._LastPcLookupTime = now
         pc = FindFirstOf("DominionPlayerController") or FindFirstOf("PlayerController")
         if not pc or not pc:IsValid() then
             State._CachedPlayerController = nil
@@ -893,6 +900,27 @@ local function BindWebEditorHotkey()
     Log("Web Editor hotkey bound to: SHIFT + " .. tostring(normalized))
 end
 
+local function UObjectKey(obj)
+    if obj == nil then return nil end
+    local okAddr, addr = pcall(function() return obj.GetAddress and obj:GetAddress() or nil end)
+    if okAddr and addr ~= nil and addr ~= 0 then
+        return "addr:" .. tostring(addr)
+    end
+    local okName, name = pcall(function() return obj.GetFullName and obj:GetFullName() or nil end)
+    if okName and type(name) == "string" and name ~= "" then
+        return "name:" .. name
+    end
+    return tostring(obj)
+end
+
+local function SameUObject(a, b)
+    if a == nil or b == nil then return a == b end
+    if a == b then return true end
+    local ka = UObjectKey(a)
+    local kb = UObjectKey(b)
+    return ka ~= nil and ka == kb
+end
+
 local function TickAnchorReturn(now, pc, pawn, combatMagic)
     local anchor = EquipmentRunes.DetectEquippedCategory(pawn, combatMagic, State, DebugLog)
     local wantsComboContinue = State.ModifierHeld and
@@ -911,7 +939,7 @@ local function TickAnchorReturn(now, pc, pawn, combatMagic)
 
     local curActor = nil
     pcall(function()
-        local actor = combatMagic.CurrentSpellActor
+        local actor = combatMagic.CurrentAbilityActor or combatMagic.CurrentSpellActor
         if actor and actor:IsValid() then curActor = actor end
     end)
 
@@ -944,7 +972,7 @@ local function TickAnchorReturn(now, pc, pawn, combatMagic)
             State.StepInFlight = false
             State.InFlightSpellObj = nil
             State.PendingAnchorReturn = false
-            pcall(function() combatMagic.LastChainedSpell = nil end)
+            CombatEngine.SetLastChainedAbility(combatMagic, nil)
             if wantsComboContinue then
                 DebugLog("Anchor return cast finished -> Re-rolling combo strictly from [" .. tostring(anchor) .. "]")
                 CombatEngine.RollAndEngageMacroForAnchor(Config, State, pawn, combatMagic, anchor, Log, DebugLog)
@@ -959,7 +987,7 @@ end
 local function TickActiveMacro(now, pawn, combatMagic)
     local curActor, curActorData = nil, nil
     pcall(function()
-        local actor = combatMagic.CurrentSpellActor
+        local actor = combatMagic.CurrentAbilityActor or combatMagic.CurrentSpellActor
         if actor and actor:IsValid() then
             curActor = actor
             if actor.Data and actor.Data:IsValid() then curActorData = actor.Data end
@@ -991,8 +1019,8 @@ local function TickActiveMacro(now, pawn, combatMagic)
         and expectedEntry.timeline and ((expectedEntry.timeline.overlapPolicy or "replace"):lower() == "parallel")
     local padWindow = math.max(0.0, tonumber(Config.AnimRepeatPadSec) or 0.45)
     if not State.StepInFlight and not State.PrimaryAttackHeld and expectedEntry and expectedEntry.montageObj and padWindow > 0 and not isParallelCustom then
-        local sameMontRunning = (curMont and curMont == expectedEntry.montageObj)
-        local recentSameMont = (State.LastActiveMontageObj == expectedEntry.montageObj)
+        local sameMontRunning = (curMont and SameUObject(curMont, expectedEntry.montageObj))
+        local recentSameMont = SameUObject(State.LastActiveMontageObj, expectedEntry.montageObj)
             and ((now - (State.LastActiveMontageSeenAt or now)) < padWindow)
         if (sameMontRunning or recentSameMont) and not State._AppliedPadForCurrentStep then
             State._AppliedPadForCurrentStep = true
@@ -1022,9 +1050,11 @@ local function TickActiveMacro(now, pawn, combatMagic)
         end
     end
 
-    if curActor and curActor ~= State._LastCompletedSpellActor
-        and curActorData and expectedEntry and expectedEntry.spellObj and curActorData == expectedEntry.spellObj then
-        if not State.StepInFlight or State.InFlightSpellObj ~= curActorData then
+    if curActor and not SameUObject(curActor, State._LastCompletedSpellActor)
+        and curActorData and expectedEntry and expectedEntry.spellObj and SameUObject(curActorData, expectedEntry.spellObj) then
+        State.StepActorSeen = true
+        State._StepRetryCount = 0
+        if not State.StepInFlight or not SameUObject(State.InFlightSpellObj, curActorData) then
             State.StepInFlight = true
             State.InFlightSpellObj = curActorData
             State.InFlightStartedTime = now
@@ -1055,8 +1085,17 @@ local function TickActiveMacro(now, pawn, combatMagic)
         local speedScale = math.max(1.0, stageSpeed)
         local minStepElapsed = math.max(0.05, 0.20 / speedScale)
         local recoveryCancelElapsed = math.max(0.08, 0.28 / speedScale)
+        if not isSuppressStep and not isSpecialInFlight and curActor == nil and State.StepActorSeen == false and elapsed >= 0.08 then
+            local retries = (State._StepRetryCount or 0) + 1
+            if retries <= 6 then
+                State._StepRetryCount = retries
+                State.StepInFlight = false
+                State.InFlightSpellObj = nil
+                return
+            end
+        end
         local normalStepReady = (curActor == nil and ((not stillPlayingMontage and elapsed >= minStepElapsed) or (elapsed >= recoveryCancelElapsed)))
-            or (elapsed >= minStepElapsed and curActorData ~= nil and curActorData ~= State.InFlightSpellObj)
+            or (elapsed >= minStepElapsed and curActorData ~= nil and not SameUObject(curActorData, State.InFlightSpellObj))
         local castCompleted = suppressStepReady or (not isSuppressStep and (normalStepReady or specialCastReady))
         local safetyTimeout = elapsed >= stepSafetyCap
         if castCompleted or safetyTimeout then
@@ -1069,16 +1108,17 @@ local function TickActiveMacro(now, pawn, combatMagic)
             end
             State._LastCompletedSpellActor = curActor
             State.StepInFlight = false
+            State.StepActorSeen = false
+            State._StepRetryCount = 0
             State.InFlightSpellObj = nil
             State._AppliedPadForCurrentStep = false
             CombatEngine.AdvanceLockedMacro(Config, State, pawn, combatMagic, DebugLog)
         end
     else
-        local curChained = nil
-        pcall(function() curChained = combatMagic.LastChainedSpell end)
-        if curChained and curChained:IsValid() and curChained ~= State.LastObservedChainedSpell then
+        local curChained = CombatEngine.GetLastChainedAbility(combatMagic)
+        if curChained and curChained:IsValid() and not SameUObject(curChained, State.LastObservedChainedSpell) then
             State.LastObservedChainedSpell = curChained
-            local matchesExpected = expectedEntry and expectedEntry.spellObj and curChained == expectedEntry.spellObj
+            local matchesExpected = expectedEntry and expectedEntry.spellObj and SameUObject(curChained, expectedEntry.spellObj)
             if not curActor and matchesExpected then
                 State._AppliedPadForCurrentStep = false
                 CombatEngine.AdvanceLockedMacro(Config, State, pawn, combatMagic, DebugLog)
@@ -1118,7 +1158,7 @@ local function TickAutoAttack(now, pc, pawn, combatMagic)
     local isBusy = false
     if combatMagic and combatMagic:IsValid() then
         pcall(function()
-            local actor = combatMagic.CurrentSpellActor
+            local actor = combatMagic.CurrentAbilityActor or combatMagic.CurrentSpellActor
             if actor and actor:IsValid() then
                 isBusy = true
             end
@@ -1150,6 +1190,7 @@ local function TickAutoAttack(now, pc, pawn, combatMagic)
             State.LastAutoAttackTime = now
             State.LastTriggeredSpellTime = now
             State.StepInFlight = true
+            State.StepActorSeen = false
             State.InFlightSpellObj = entry.spellObj
             State.InFlightStartedTime = now
         end
@@ -1424,11 +1465,49 @@ local function RunMainGameThreadTickGuarded()
     end
 end
 
--- Single 25ms (~40Hz) scheduler with re-entrancy lock + 0.50s watchdog so a dropped UE4SS callback can NEVER stall hotkeys.
+local function OnDeferredSpellRefreshGameThread()
+    if not State._LastPawnIdentity then return end
+    pcall(RefreshSpells)
+end
+
+local function OnDeferredSpellRefreshDelay()
+    State._PendingSpellScan = false
+    if not State._LastPawnIdentity then return end
+    if type(ExecuteInGameThread) == "function" then
+        pcall(function() ExecuteInGameThread(OnDeferredSpellRefreshGameThread) end)
+    else
+        OnDeferredSpellRefreshGameThread()
+    end
+end
+
+local function OnSpellDataCreated()
+    pcall(function()
+        -- Never trigger a full GUObjectArray spell scan during game boot / main menu
+        -- (before a player pawn exists); RunMainGameThreadTick runs RefreshSpells
+        -- automatically as soon as the player enters a world.
+        if not State._LastPawnIdentity then return end
+        if State._PendingSpellScan then return end
+        State._PendingSpellScan = true
+        ExecuteWithDelay(400, OnDeferredSpellRefreshDelay)
+    end)
+end
+
+pcall(NotifyOnNewObject, "/Script/Dominion.ModularAbilityData", OnSpellDataCreated)
+pcall(NotifyOnNewObject, "/Script/Dominion.DominionSpellData", OnSpellDataCreated)
+
+ConfigManager.LoadConfigFile(Paths, Config, State, Log, true)
+TimelineRunner.LoadVfxCatalogFile(Paths.DETECTED_VFX_PATH, State.VfxPathLookup)
+TimelineRunner.LoadVfxCatalogFile(Paths.VFX_NAMES_PATH, State.VfxPathLookup)
+EquipmentRunes.InstallEquipmentSwapHooks(State, nil, Log, DebugLog)
+BindDebugHotkey()
+BindWebEditorHotkey()
+
+-- Single 25ms (~40Hz) scheduler with re-entrancy lock + 5.0s watchdog so slow world-join
+-- scans (e.g. BuildCatalog taking 0.5-1.5s) never double-queue ExecuteInGameThread.
 LoopAsync(25, function()
     local now = os.clock()
     if State._TickInFlight then
-        if (now - (State._TickInFlightAt or 0)) < 0.50 then
+        if (now - (State._TickInFlightAt or 0)) < 5.0 then
             return false
         end
         -- Watchdog recovery: previous ExecuteInGameThread callback was dropped by UE4SS
@@ -1445,34 +1524,4 @@ LoopAsync(25, function()
     return false
 end)
 
-local function OnDeferredSpellRefreshGameThread()
-    pcall(RefreshSpells)
-end
-
-local function OnDeferredSpellRefreshDelay()
-    State._PendingSpellScan = false
-    if type(ExecuteInGameThread) == "function" then
-        pcall(function() ExecuteInGameThread(OnDeferredSpellRefreshGameThread) end)
-    else
-        OnDeferredSpellRefreshGameThread()
-    end
-end
-
-local function OnSpellDataCreated()
-    pcall(function()
-        if State._PendingSpellScan then return end
-        State._PendingSpellScan = true
-        ExecuteWithDelay(400, OnDeferredSpellRefreshDelay)
-    end)
-end
-
-pcall(NotifyOnNewObject, "/Script/Dominion.ModularAbilityData", OnSpellDataCreated)
-pcall(NotifyOnNewObject, "/Script/Dominion.DominionSpellData", OnSpellDataCreated)
-
-ConfigManager.LoadConfigFile(Paths, Config, State, Log, true)
-TimelineRunner.LoadVfxCatalogFile(Paths.DETECTED_VFX_PATH, State.VfxPathLookup)
-TimelineRunner.LoadVfxCatalogFile(Paths.VFX_NAMES_PATH, State.VfxPathLookup)
-EquipmentRunes.InstallEquipmentSwapHooks(State, nil, Log, DebugLog)
-BindDebugHotkey()
-BindWebEditorHotkey()
 Log("v" .. MOD_VERSION .. " initialized cleanly (modular architecture).")

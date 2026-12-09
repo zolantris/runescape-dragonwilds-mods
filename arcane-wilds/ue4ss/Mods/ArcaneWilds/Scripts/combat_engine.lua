@@ -245,6 +245,32 @@ local function GetMacroStartSpellToken(macro)
     return nil
 end
 
+function CombatEngine.GetLastChainedAbility(combatMagic)
+    if not combatMagic then return nil end
+    local okV, valid = pcall(function() return combatMagic:IsValid() end)
+    if not okV or not valid then return nil end
+    local chained = nil
+    pcall(function()
+        local a = combatMagic.LastChainedAbility
+        if a and a:IsValid() then chained = a end
+    end)
+    if not chained then
+        pcall(function()
+            local s = combatMagic.LastChainedSpell
+            if s and s:IsValid() then chained = s end
+        end)
+    end
+    return chained
+end
+
+function CombatEngine.SetLastChainedAbility(combatMagic, val)
+    if not combatMagic then return end
+    local okV, valid = pcall(function() return combatMagic:IsValid() end)
+    if not okV or not valid then return end
+    pcall(function() combatMagic.LastChainedAbility = val end)
+    pcall(function() combatMagic.LastChainedSpell = val end)
+end
+
 local function DetectActiveStartingSpell(pawn, combatMagic, state)
     local spellName = nil
     if combatMagic and combatMagic:IsValid() then
@@ -258,11 +284,10 @@ local function DetectActiveStartingSpell(pawn, combatMagic, state)
             end
         end)
         if not spellName then
-            pcall(function()
-                if combatMagic.LastChainedSpell and combatMagic.LastChainedSpell:IsValid() then
-                    spellName = SpellScanner.ExtractShortObjectName(SpellScanner.SafeGetName(combatMagic.LastChainedSpell))
-                end
-            end)
+            local chained = CombatEngine.GetLastChainedAbility(combatMagic)
+            if chained then
+                spellName = SpellScanner.ExtractShortObjectName(SpellScanner.SafeGetName(chained))
+            end
         end
     end
     -- Keep canonical asset shortName (e.g. "DA_Spell_Primary_Earth_01") so element identity is never lost
@@ -773,10 +798,10 @@ function CombatEngine.ApplyStageSpeedAndPriming(config, state, combatMagic, stag
         local equippedLower = (state.LastKnownEquippedElement or ""):lower():gsub("_wand$", ""):gsub("_hold$", "")
         local entryCatLower = (entry and entry.categoryTag or ""):lower():gsub("_wand$", ""):gsub("_hold$", "")
         if entry and entry.prevSpellObj and entry.prevSpellObj:IsValid() and equippedLower ~= "" and entryCatLower == equippedLower then
-            pcall(function() combatMagic.LastChainedSpell = entry.prevSpellObj end)
+            CombatEngine.SetLastChainedAbility(combatMagic, entry.prevSpellObj)
             state.LastObservedChainedSpell = entry.prevSpellObj
         else
-            pcall(function() combatMagic.LastChainedSpell = nil end)
+            CombatEngine.SetLastChainedAbility(combatMagic, nil)
             state.LastObservedChainedSpell = nil
         end
     end
@@ -806,7 +831,7 @@ function CombatEngine.ResetAllState(config, state, combatMagic, pawn, debugLogFn
     state.LastCastSpellData = nil
 
     if combatMagic and combatMagic:IsValid() then
-        pcall(function() combatMagic.LastChainedSpell = nil end)
+        CombatEngine.SetLastChainedAbility(combatMagic, nil)
     end
     CustomSpells.StopForcedMontage(state, pawn)
     TimelineRunner.CancelTimelines(state, pawn, reason or "reset", true)
@@ -836,7 +861,7 @@ function CombatEngine.RestoreAnchorElementAndReset(config, state, combatMagic, d
     state.LastCastSpellData = nil
 
     if combatMagic and combatMagic:IsValid() then
-        pcall(function() combatMagic.LastChainedSpell = nil end)
+        CombatEngine.SetLastChainedAbility(combatMagic, nil)
     end
     CustomSpells.StopForcedMontage(state, pawn)
     TimelineRunner.CancelTimelines(state, pawn, "restore-anchor", true)
@@ -1561,7 +1586,7 @@ function CombatEngine.EngageModifierAndRollMacro(config, state, pawn, combatMagi
     if startSpell and not SpellBelongsToCategory(state, startSpell, anchor) then
         startSpell = nil
         if combatMagic and combatMagic:IsValid() then
-            pcall(function() combatMagic.LastChainedSpell = nil end)
+            CombatEngine.SetLastChainedAbility(combatMagic, nil)
         end
     end
     CombatEngine.RollAndEngageMacroForAnchor(config, state, pawn, combatMagic, anchor, logFn, debugLogFn, startSpell)
@@ -1586,7 +1611,7 @@ function CombatEngine.ReleaseModifierAndRevert(config, state, pawn, combatMagic,
         CombatEngine.SetAllComboMontageRates(config, state, 1.0)
         state.PendingAnchorReturn = false
         if combatMagic and combatMagic:IsValid() then
-            pcall(function() combatMagic.LastChainedSpell = nil end)
+            CombatEngine.SetLastChainedAbility(combatMagic, nil)
         end
     end
     local hasSurvivingTimeline = false
@@ -1645,7 +1670,7 @@ function CombatEngine.AdvanceLockedMacro(config, state, pawn, combatMagic, debug
         state.LastCastSpellData = nil
 
         if combatMagic and combatMagic:IsValid() then
-            pcall(function() combatMagic.LastChainedSpell = nil end)
+            CombatEngine.SetLastChainedAbility(combatMagic, nil)
         end
 
         CombatEngine.SetAllComboMontageRates(config, state, 1.0)

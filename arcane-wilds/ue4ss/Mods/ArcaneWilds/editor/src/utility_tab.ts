@@ -91,9 +91,14 @@ export function getUtilityAliases(shortName) {
   return ALIAS_LOOKUP_LOWER.get(String(shortName || "").toLowerCase()) || [];
 }
 
-export function hasDirectOverride(shortName, speeds, effectSpeeds) {
+export function hasDirectOverride(shortName, speeds, effectSpeeds, cooldowns = null, effectDurations = null) {
   if (!shortName) return false;
-  if (Number(speeds?.[shortName]) > 0 || Number(effectSpeeds?.[shortName]) > 0) {
+  if (
+    Number(speeds?.[shortName]) > 0 ||
+    Number(effectSpeeds?.[shortName]) > 0 ||
+    (cooldowns?.[shortName] !== undefined && Number(cooldowns?.[shortName]) >= 0) ||
+    Number(effectDurations?.[shortName]) > 0
+  ) {
     return true;
   }
   const lower = String(shortName).toLowerCase();
@@ -101,6 +106,12 @@ export function hasDirectOverride(shortName, speeds, effectSpeeds) {
     if (k.toLowerCase() === lower && Number(v) > 0) return true;
   }
   for (const [k, v] of Object.entries(effectSpeeds || {})) {
+    if (k.toLowerCase() === lower && Number(v) > 0) return true;
+  }
+  for (const [k, v] of Object.entries(cooldowns || {})) {
+    if (k.toLowerCase() === lower && v !== undefined && v !== null && v !== "" && Number(v) >= 0) return true;
+  }
+  for (const [k, v] of Object.entries(effectDurations || {})) {
     if (k.toLowerCase() === lower && Number(v) > 0) return true;
   }
   return false;
@@ -122,6 +133,25 @@ function clampSpeed(v) {
   return Math.max(0.1, Math.min(10.0, n));
 }
 
+function clampCooldown(v) {
+  const n = parseFloat(v);
+  if (Number.isNaN(n) || n < 0) return null;
+  return Math.max(0, Math.min(3600, n));
+}
+
+function clampDuration(v) {
+  const n = parseFloat(v);
+  if (Number.isNaN(n)) return null;
+  if (n <= 0) return 0;
+  return Math.max(0.1, Math.min(36000, n));
+}
+
+function formatSeconds(v) {
+  const n = Number(v);
+  if (!Number.isFinite(n)) return "";
+  return Number.isInteger(n) ? `${n}s` : `${Number(n.toFixed(1))}s`;
+}
+
 function formatReadableName(shortName) {
   const known = KNOWN_LOOKUP_LOWER.get(String(shortName || "").toLowerCase());
   if (known) return known.name;
@@ -136,16 +166,30 @@ export class UtilityTab {
   listEl: any;
   searchEl: any;
   globalSpeedEl: any;
+  overrideGlobalCooldownEl: any;
+  globalCooldownEl: any;
   badgeEl: any;
   catalogStore: any;
   getState: any;
   onDirty: any;
   filterText: string;
 
-  constructor({ listEl, searchEl, globalSpeedEl, badgeEl, catalogStore, getState, onDirty }) {
+  constructor({
+    listEl,
+    searchEl,
+    globalSpeedEl,
+    overrideGlobalCooldownEl = null,
+    globalCooldownEl = null,
+    badgeEl,
+    catalogStore,
+    getState,
+    onDirty,
+  }) {
     this.listEl = listEl;
     this.searchEl = searchEl;
     this.globalSpeedEl = globalSpeedEl;
+    this.overrideGlobalCooldownEl = overrideGlobalCooldownEl;
+    this.globalCooldownEl = globalCooldownEl;
     this.badgeEl = badgeEl;
     this.catalogStore = catalogStore;
     this.getState = getState;
@@ -166,6 +210,29 @@ export class UtilityTab {
         this.updateBadge();
       }
     });
+
+    this.overrideGlobalCooldownEl?.addEventListener("change", () => {
+      const st = this.getState();
+      st.overrideGlobalCooldown = Boolean(this.overrideGlobalCooldownEl.checked);
+      if (this.globalCooldownEl) {
+        this.globalCooldownEl.disabled = !st.overrideGlobalCooldown;
+      }
+      if (st.overrideGlobalCooldown && (st.globalCooldown === undefined || st.globalCooldown === null)) {
+        const parsed = clampCooldown(this.globalCooldownEl?.value ?? 0);
+        st.globalCooldown = parsed !== null ? parsed : 0;
+      }
+      this.onDirty();
+      this.render();
+    });
+
+    this.globalCooldownEl?.addEventListener("input", () => {
+      const st = this.getState();
+      const clamped = clampCooldown(this.globalCooldownEl.value);
+      if (clamped !== null) {
+        st.globalCooldown = clamped;
+        this.onDirty();
+      }
+    });
   }
 
   getAllUtilitySpells() {
@@ -180,6 +247,8 @@ export class UtilityTab {
           shortName: sn,
           name: formatReadableName(sn),
           montage: sp.montage || "",
+          baseCooldown: typeof sp.cooldown === "number" && sp.cooldown >= 0 ? sp.cooldown : null,
+          baseEffectDuration: typeof sp.effectDuration === "number" && sp.effectDuration > 0 ? sp.effectDuration : null,
           detected: true,
           known: KNOWN_LOOKUP_LOWER.has(key),
         });
@@ -188,23 +257,46 @@ export class UtilityTab {
     for (const [sn, name] of Object.entries(KNOWN_UTILITY_NAMES)) {
       const key = sn.toLowerCase();
       if (!map.has(key)) {
-        map.set(key, { shortName: sn, name, montage: "", detected: false, known: true });
+        map.set(key, {
+          shortName: sn,
+          name,
+          montage: "",
+          baseCooldown: null,
+          baseEffectDuration: null,
+          detected: false,
+          known: true,
+        });
       }
     }
     const st = this.getState();
-    for (const sn of [...Object.keys(st.speeds || {}), ...Object.keys(st.effectSpeeds || {})]) {
+    for (const sn of [
+      ...Object.keys(st.speeds || {}),
+      ...Object.keys(st.effectSpeeds || {}),
+      ...Object.keys(st.cooldowns || {}),
+      ...Object.keys(st.effectDurations || {}),
+    ]) {
       const key = sn.toLowerCase();
       if (!map.has(key)) {
-        map.set(key, { shortName: sn, name: formatReadableName(sn), montage: "", detected: false, known: KNOWN_LOOKUP_LOWER.has(key) });
+        map.set(key, {
+          shortName: sn,
+          name: formatReadableName(sn),
+          montage: "",
+          baseCooldown: null,
+          baseEffectDuration: null,
+          detected: false,
+          known: KNOWN_LOOKUP_LOWER.has(key),
+        });
       }
     }
 
     const speeds = st.speeds || {};
     const effectSpeeds = st.effectSpeeds || {};
+    const cooldowns = st.cooldowns || {};
+    const effectDurations = st.effectDurations || {};
     const items = Array.from(map.values()).map((item) => ({
       ...item,
       aliases: getUtilityAliases(item.shortName),
-      modified: hasDirectOverride(item.shortName, speeds, effectSpeeds),
+      modified: hasDirectOverride(item.shortName, speeds, effectSpeeds, cooldowns, effectDurations),
     }));
 
     const rankOf = (item) => {
@@ -236,6 +328,12 @@ export class UtilityTab {
     for (const [k, v] of Object.entries(st.effectSpeeds || {})) {
       if (Number(v) > 0) keys.add(k.toLowerCase());
     }
+    for (const [k, v] of Object.entries(st.cooldowns || {})) {
+      if (v !== undefined && v !== null && v !== "" && Number(v) >= 0) keys.add(k.toLowerCase());
+    }
+    for (const [k, v] of Object.entries(st.effectDurations || {})) {
+      if (Number(v) > 0) keys.add(k.toLowerCase());
+    }
     this.badgeEl.textContent = String(keys.size);
   }
 
@@ -243,8 +341,19 @@ export class UtilityTab {
     const st = this.getState();
     st.speeds = st.speeds || {};
     st.effectSpeeds = st.effectSpeeds || {};
+    st.cooldowns = st.cooldowns || {};
+    st.effectDurations = st.effectDurations || {};
     if (this.globalSpeedEl && document.activeElement !== this.globalSpeedEl) {
       this.globalSpeedEl.value = String(st.globalSpeed ?? 1.0);
+    }
+    if (this.overrideGlobalCooldownEl) {
+      this.overrideGlobalCooldownEl.checked = Boolean(st.overrideGlobalCooldown);
+    }
+    if (this.globalCooldownEl) {
+      this.globalCooldownEl.disabled = !st.overrideGlobalCooldown;
+      if (document.activeElement !== this.globalCooldownEl) {
+        this.globalCooldownEl.value = String(st.globalCooldown ?? 0);
+      }
     }
     this.updateBadge();
 
@@ -310,17 +419,22 @@ export class UtilityTab {
 
       info.appendChild(title);
 
-      if (sp.montage) {
+      const metaParts = [];
+      if (sp.montage) metaParts.push(`Montage: ${sp.montage}`);
+      if (sp.baseCooldown !== null) metaParts.push(`Base Cooldown: ${formatSeconds(sp.baseCooldown)}`);
+      if (sp.baseEffectDuration !== null) metaParts.push(`Base Effect: ${formatSeconds(sp.baseEffectDuration)}`);
+      if (metaParts.length > 0) {
         const sub = document.createElement("div");
         sub.style.fontSize = "11px";
         sub.style.opacity = "0.65";
-        sub.textContent = `Montage: ${sp.montage}`;
+        sub.textContent = metaParts.join(" · ");
         info.appendChild(sub);
       }
 
       const controls = document.createElement("div");
       controls.style.display = "flex";
       controls.style.alignItems = "center";
+      controls.style.flexWrap = "wrap";
       controls.style.gap = "8px";
 
       const lbl = document.createElement("span");
@@ -395,8 +509,78 @@ export class UtilityTab {
         this.updateBadge();
       });
 
+      const cdLbl = document.createElement("span");
+      cdLbl.style.fontSize = "12px";
+      cdLbl.style.opacity = "0.8";
+      cdLbl.textContent = "Cooldown (s):";
+      cdLbl.title = "Per-spell cooldown override in seconds (0 = no cooldown; blank = global override or base game default)";
+
+      const cdInp = document.createElement("input");
+      cdInp.type = "number";
+      cdInp.className = "input";
+      cdInp.min = "0";
+      cdInp.max = "3600";
+      cdInp.step = "0.5";
+      cdInp.style.width = "105px";
+      cdInp.placeholder = st.overrideGlobalCooldown
+        ? `${formatSeconds(st.globalCooldown ?? 0)} (global)`
+        : sp.baseCooldown !== null
+          ? `${formatSeconds(sp.baseCooldown)} (base)`
+          : "base";
+      const curCdVal = st.cooldowns[sp.shortName];
+      cdInp.value = (curCdVal !== undefined && curCdVal !== null && Number(curCdVal) >= 0) ? String(curCdVal) : "";
+
+      const durLbl = document.createElement("span");
+      durLbl.style.fontSize = "12px";
+      durLbl.style.opacity = "0.8";
+      durLbl.textContent = "Effect Duration (s):";
+      durLbl.title = "Override how long this utility spell's effect lasts in seconds (blank = base game default)";
+
+      const durInp = document.createElement("input");
+      durInp.type = "number";
+      durInp.className = "input";
+      durInp.min = "0";
+      durInp.max = "36000";
+      durInp.step = "1";
+      durInp.style.width = "110px";
+      durInp.placeholder = sp.baseEffectDuration !== null
+        ? `${formatSeconds(sp.baseEffectDuration)} (base)`
+        : "base";
+      const curDurVal = st.effectDurations[sp.shortName];
+      durInp.value = (curDurVal !== undefined && Number(curDurVal) > 0) ? String(curDurVal) : "";
+
+      cdInp.addEventListener("input", () => {
+        const raw = cdInp.value.trim();
+        if (raw === "") {
+          delete st.cooldowns[sp.shortName];
+        } else {
+          const clamped = clampCooldown(raw);
+          if (clamped !== null) {
+            st.cooldowns[sp.shortName] = clamped;
+          }
+        }
+        this.onDirty();
+        this.updateBadge();
+      });
+
+      durInp.addEventListener("input", () => {
+        const raw = durInp.value.trim();
+        if (raw === "") {
+          delete st.effectDurations[sp.shortName];
+        } else {
+          const clamped = clampDuration(raw);
+          if (clamped === 0) {
+            delete st.effectDurations[sp.shortName];
+          } else if (clamped !== null) {
+            st.effectDurations[sp.shortName] = clamped;
+          }
+        }
+        this.onDirty();
+        this.updateBadge();
+      });
+
       const rerenderIfModifiedChanged = () => {
-        const nowModified = hasDirectOverride(sp.shortName, st.speeds, st.effectSpeeds);
+        const nowModified = hasDirectOverride(sp.shortName, st.speeds, st.effectSpeeds, st.cooldowns, st.effectDurations);
         if (nowModified !== sp.modified) {
           this.render();
         }
@@ -404,16 +588,22 @@ export class UtilityTab {
 
       inp.addEventListener("change", rerenderIfModifiedChanged);
       effInp.addEventListener("change", rerenderIfModifiedChanged);
+      cdInp.addEventListener("change", rerenderIfModifiedChanged);
+      durInp.addEventListener("change", rerenderIfModifiedChanged);
 
       const clearBtn = document.createElement("button");
       clearBtn.className = "btn btn-ghost";
       clearBtn.textContent = "Global";
-      clearBtn.title = "Reset both Anim Speed and Effect Speed to inherit Global";
+      clearBtn.title = "Reset Anim Speed, Effect Speed, Cooldown, and Effect Duration to defaults";
       clearBtn.addEventListener("click", () => {
         delete st.speeds[sp.shortName];
         delete st.effectSpeeds[sp.shortName];
+        delete st.cooldowns[sp.shortName];
+        delete st.effectDurations[sp.shortName];
         inp.value = "";
         effInp.value = "";
+        cdInp.value = "";
+        durInp.value = "";
         updateEffPlaceholder();
         this.onDirty();
         this.updateBadge();
@@ -424,6 +614,10 @@ export class UtilityTab {
       controls.appendChild(inp);
       controls.appendChild(effLbl);
       controls.appendChild(effInp);
+      controls.appendChild(cdLbl);
+      controls.appendChild(cdInp);
+      controls.appendChild(durLbl);
+      controls.appendChild(durInp);
       controls.appendChild(clearBtn);
       row.appendChild(info);
       row.appendChild(controls);

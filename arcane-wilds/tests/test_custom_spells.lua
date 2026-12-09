@@ -103,6 +103,8 @@ T.Suite("custom_spells + timeline_parser", function()
         T.AssertTrue(sd.suppressBaseSpell)
         T.AssertNil(sd.baseSpell)
         T.AssertEq(sd.category, "Custom")
+        T.AssertEq(sd.costScalingSkill, "Magic")
+        T.AssertEq(sd.costMaxRefundPct, 50)
         T.AssertNear(sd.speed, 1.0)
         T.AssertEq(sd.overlapPolicy, "replace")
         T.AssertNotNil(sd.jsonCues)
@@ -120,7 +122,7 @@ T.Suite("custom_spells + timeline_parser", function()
         T.AssertEq(sdTl.cues[1].directional.left, "AM_PlayerM_Dodge_Surge_Lf")
         T.AssertNear(sdTl.cues[1].params.rate, 1.0)
         T.AssertEq(sdTl.cues[2].type, "stamina")
-        T.AssertEq(sdTl.cues[2].params.staminaCost, 10)
+        T.AssertEq(sdTl.cues[2].params.staminaCost, 12)
         T.AssertEq(sdTl.cues[3].type, "surge")
         T.AssertEq(sdTl.cues[3].params.direction, "input")
         T.AssertNear(sdTl.cues[3].params.speed, 0)
@@ -1548,6 +1550,128 @@ T.Suite("custom_spells + timeline_parser", function()
         T.AssertNear(stDef.UtilitySpellSpeeds["usd_splinter"], 3.0, 1e-6)
         T.AssertNear(stDef.UtilitySpellSpeeds["usd_axtralprojection"], 3.0, 1e-6)
         T.AssertNear(stDef.UtilitySpellSpeeds["usd_rocksplosion"], 3.0, 1e-6)
+        T.AssertFalse(stDef.UtilityOverrideGlobalCooldown)
+    end)
+
+    T.Test("ConfigManager.LoadUtilitySpeedsFile loads and clamps global/per-spell cooldowns and effect durations", function()
+        local ConfigManager = require("config_manager")
+        local tmpPath = os.tmpname()
+        local ok, err = pcall(function()
+            local f = io.open(tmpPath, "w")
+            f:write(
+                '{"schemaVersion":1,"overrideGlobalCooldown":true,"globalCooldown":5.5,"cooldowns":{"USD_Rocksplosion":0,"USD_Windstep":9999,"USD_Bad":-5},"effectDurations":{"USD_SpeedupStation":180,"USD_Tiny":0.01,"USD_Huge":99999}}'
+            )
+            f:close()
+            local st = {}
+            local logs = {}
+            ConfigManager.LoadUtilitySpeedsFile({ USER_UTILITY_SPELLS_PATH = tmpPath }, st, function(m) logs[#logs + 1] = m end, true)
+            T.AssertTrue(st.UtilityOverrideGlobalCooldown)
+            T.AssertNear(st.UtilityGlobalCooldown, 5.5, 1e-6)
+            T.AssertNear(st.UtilityCooldowns["usd_rocksplosion"], 0.0, 1e-6)
+            T.AssertNear(st.UtilityCooldowns["usd_windstep"], 3600.0, 1e-6)
+            T.AssertNil(st.UtilityCooldowns["usd_bad"])
+            T.AssertNear(st.UtilityEffectDurations["usd_speedupstation"], 180.0, 1e-6)
+            T.AssertNear(st.UtilityEffectDurations["usd_tiny"], 0.1, 1e-6)
+            T.AssertNear(st.UtilityEffectDurations["usd_huge"], 36000.0, 1e-6)
+            T.AssertTrue(#logs >= 1)
+        end)
+        pcall(os.remove, tmpPath)
+        if not ok then error(err) end
+    end)
+
+    T.Test("UtilitySpells.SyncUtilitySpellOverrides patches and restores cooldowns & effect durations and preserves base values", function()
+        Mock.Reset()
+        local UtilitySpells = require("utility_spells")
+        UtilitySpells.ClearSnapshots()
+
+        local stationCDO = Mock.MakeUObject(
+            "BP_Magic_SpeedupStation_C /Game/Gameplay/UtilityMagic/BP_Magic_SpeedupStation.Default__BP_Magic_SpeedupStation_C",
+            { EffectDuration = 60.0, StartingDuration = 2.0, EndingDuration = 1.0 }
+        )
+        local stationCls = Mock.MakeUObject(
+            "BlueprintGeneratedClass /Game/Gameplay/UtilityMagic/BP_Magic_SpeedupStation.BP_Magic_SpeedupStation_C",
+            { DefaultObject = stationCDO }
+        )
+        local usdStation = Mock.MakeUObject(
+            "UtilitySpellData /Game/Gameplay/UtilityMagic/USD_SpeedupStation.USD_SpeedupStation",
+            { CooldownDuration = 45.0, UtilitySpellClass = stationCls }
+        )
+        local usdFurnace = Mock.MakeUObject(
+            "UtilitySpellData /Game/Gameplay/UtilityMagic/USD_FerociousFurnace.USD_FerociousFurnace",
+            { Cooldown = 30.0, EffectDuration = 20.0 }
+        )
+
+        local reg = {
+            usd_speedupstation = { shortName = "USD_SpeedupStation", isUtilitySpell = true, spellObj = usdStation },
+            usd_ferociousfurnace = { shortName = "USD_FerociousFurnace", isUtilitySpell = true, spellObj = usdFurnace },
+        }
+
+        -- Base values before patching
+        T.AssertNear(UtilitySpells.GetBaseCooldown(usdStation), 45.0, 1e-6)
+        T.AssertNear(UtilitySpells.GetBaseEffectDuration("USD_SpeedupStation", usdStation, {}), 60.0, 1e-6)
+        T.AssertNear(UtilitySpells.GetBaseEffectDuration("USD_FerociousFurnace", usdFurnace, {}), 20.0, 1e-6)
+
+        -- Global cooldown override (3s) + per-spell 0s cooldown + per-spell effect durations
+        local state = {
+            UtilityOverrideGlobalCooldown = true,
+            UtilityGlobalCooldown = 3.0,
+            UtilityCooldowns = { usd_speedupstation = 0.0 },
+            UtilityEffectDurations = { usd_speedupstation = 180.0, usd_ferociousfurnace = 90.0 },
+        }
+        local stats = UtilitySpells.SyncUtilitySpellOverrides(state, reg)
+        T.AssertEq(stats.cooldownPatched, 2)
+        T.AssertEq(stats.durationPatched, 2)
+        T.AssertNear(usdStation.CooldownDuration, 0.0, 1e-6)
+        T.AssertNear(usdFurnace.Cooldown, 3.0, 1e-6)
+        T.AssertNear(stationCDO.EffectDuration, 180.0, 1e-6)
+        T.AssertNear(usdFurnace.EffectDuration, 90.0, 1e-6)
+
+        -- Base values still report the snapshotted originals even while patched
+        T.AssertNear(UtilitySpells.GetBaseCooldown(usdStation), 45.0, 1e-6)
+        T.AssertNear(UtilitySpells.GetBaseEffectDuration("USD_SpeedupStation", usdStation, state), 60.0, 1e-6)
+        T.AssertNear(UtilitySpells.GetBaseEffectDuration("USD_FerociousFurnace", usdFurnace, state), 20.0, 1e-6)
+
+        -- Clearing overrides restores original base-game values
+        state.UtilityOverrideGlobalCooldown = false
+        state.UtilityCooldowns = {}
+        state.UtilityEffectDurations = {}
+        UtilitySpells.SyncUtilitySpellOverrides(state, reg)
+        T.AssertNear(usdStation.CooldownDuration, 45.0, 1e-6)
+        T.AssertNear(usdFurnace.Cooldown, 30.0, 1e-6)
+        T.AssertNear(stationCDO.EffectDuration, 60.0, 1e-6)
+        T.AssertNear(usdFurnace.EffectDuration, 20.0, 1e-6)
+    end)
+
+    T.Test("UtilitySpells.ApplySpeedIfActive and OnNewUtilitySpell apply effectDurations even at 1.0x speed", function()
+        Mock.Reset()
+        local UtilitySpells = require("utility_spells")
+        UtilitySpells.ClearSnapshots()
+
+        local usdStation = Mock.MakeUObject(
+            "UtilitySpellData /Game/Gameplay/UtilityMagic/USD_SpeedupStation.USD_SpeedupStation"
+        )
+        local utilComp = Mock.MakeUObject("PlayerUtilityMagicComponent /Game/P.UtilComp", {
+            SpellBeingPreparedOrCast = { SpellBeingPreparedOrCastData = usdStation },
+        })
+        local pawn = Mock.MakeUObject("DominionPlayerCharacter /Game/P.Pawn", {
+            BP_Components_PlayerUtilityMagic = utilComp,
+        })
+        local state = {
+            UtilitySpellSpeeds = {},
+            UtilityEffectSpeeds = {},
+            UtilityEffectDurations = { usd_speedupstation = 150.0 },
+        }
+        UtilitySpells.ApplySpeedIfActive({}, state, pawn)
+        T.AssertNotNil(state._ActiveUtilitySpeed)
+        T.AssertNear(state._ActiveUtilitySpeed.effectDuration, 150.0, 1e-6)
+
+        local spawned = Mock.MakeUObject(
+            "BP_Magic_SpeedupStation_C /Game/World.BP_Magic_SpeedupStation_C_1",
+            { EffectDuration = 60.0, StartingDuration = 2.0 }
+        )
+        T.AssertTrue(UtilitySpells.OnNewUtilitySpell(state, spawned))
+        T.AssertNear(spawned.EffectDuration, 150.0, 1e-6)
+        T.AssertNear(spawned.StartingDuration, 2.0, 1e-6)
     end)
 
     T.Test(

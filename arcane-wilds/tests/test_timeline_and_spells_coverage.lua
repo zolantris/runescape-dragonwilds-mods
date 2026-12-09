@@ -2843,6 +2843,91 @@ T.Test("regression: looping SFX auto-stops when timeline finishes or cancels eve
     T.AssertEq(normalFades, 0, "regular one-shot SFX without stopOnRelease was not cut off on hold release")
 end)
 
+T.Test("regression: short SFX duration clips immediately via Stop() and UE5 3-arg FadeOut falls back to Stop()", function()
+    Mock.Reset()
+    local safeName = function(o) return (o and o.GetFullName) and o:GetFullName() or "" end
+    local soundObj = Mock.MakeUObject("SoundWave /Game/Audio/Windstomp.Windstomp", {
+        IsA = function() return true end,
+    })
+    local pawn = Mock.MakeUObject("PlayerPawn", {
+        K2_GetActorLocation = function() return { X = 0, Y = 0, Z = 0 } end,
+        K2_GetActorRotation = function() return { Pitch = 0, Yaw = 0, Roll = 0 } end,
+    })
+    local customSpellsMock = {
+        FindObjectFast = function() return soundObj end,
+    }
+
+    -- 1. Very short explicit duration (0.01s) must call Stop() directly, not FadeOut(0.15)
+    local stopCalls, fadeCalls = 0, 0
+    Mock.RegisterPath("/Script/Engine.Default__GameplayStatics", Mock.MakeUObject("Default__GameplayStatics", {
+        SpawnSoundAtLocation = function()
+            return Mock.MakeUObject("AudioComp_ShortClip", {
+                FadeOut = function() fadeCalls = fadeCalls + 1 end,
+                Stop = function() stopCalls = stopCalls + 1 end,
+            })
+        end,
+    }))
+    local shortDef = {
+        name = "ShortClipSfxTest",
+        rawCues = {
+            { cueType = "sfx", rawVal = "@0 | /Game/Audio/Windstomp.Windstomp | dur=0.01", defaultTarget = "player" },
+        },
+    }
+    local shortTl = TimelineParser.BuildTimeline(shortDef)
+    local shortState = {}
+    local inst1 = TimelineRunner.StartSpellTimeline({}, shortState, pawn, nil,
+        { shortName = "ShortClipSfxTest", timeline = shortTl, customDef = shortDef }, 1.0, customSpellsMock, safeName, function() end)
+    TimelineRunner.Tick(inst1.startedAt + 0.02, {}, shortState, pawn, nil, customSpellsMock, safeName, function() end)
+    T.AssertEq(stopCalls, 1, "dur=0.01 SFX clips immediately via Stop()")
+    T.AssertEq(fadeCalls, 0, "dur=0.01 SFX does not linger with FadeOut")
+
+    -- 2. Longer explicit duration (0.5s) passes 3 args to UE5 FadeOut(dur, vol, curve) and falls back to Stop() if FadeOut errors
+    local fade3Args = nil
+    local fallbackStopCalls = 0
+    Mock.RegisterPath("/Script/Engine.Default__GameplayStatics", Mock.MakeUObject("Default__GameplayStatics", {
+        SpawnSoundAtLocation = function()
+            return Mock.MakeUObject("AudioComp_StrictUE5", {
+                FadeOut = function(_, d, v, curve)
+                    fade3Args = { d = d, v = v, curve = curve }
+                    if curve == nil then error("expected 3 args") end
+                end,
+                Stop = function() fallbackStopCalls = fallbackStopCalls + 1 end,
+            })
+        end,
+    }))
+    local medDef = {
+        name = "MedClipSfxTest",
+        rawCues = {
+            { cueType = "sfx", rawVal = "@0 | /Game/Audio/Windstomp.Windstomp | dur=0.5", defaultTarget = "player" },
+        },
+    }
+    local medTl = TimelineParser.BuildTimeline(medDef)
+    local medState = {}
+    local inst2 = TimelineRunner.StartSpellTimeline({}, medState, pawn, nil,
+        { shortName = "MedClipSfxTest", timeline = medTl, customDef = medDef }, 1.0, customSpellsMock, safeName, function() end)
+    TimelineRunner.Tick(inst2.startedAt + 0.55, {}, medState, pawn, nil, customSpellsMock, safeName, function() end)
+    T.AssertNotNil(fade3Args, "dur=0.5 SFX invokes FadeOut")
+    T.AssertEq(fade3Args.curve, 0, "FadeOut passes UE5 3rd arg FadeCurve=0 (Linear)")
+    T.AssertTrue(fade3Args.d <= 0.05, "FadeOut duration is capped for explicit dur")
+    T.AssertEq(fallbackStopCalls, 0, "Stop fallback not needed when 3-arg FadeOut succeeds")
+
+    -- 3. If FadeOut throws unconditionally, Stop() fallback still cuts off the audio
+    local errStopCalls = 0
+    Mock.RegisterPath("/Script/Engine.Default__GameplayStatics", Mock.MakeUObject("Default__GameplayStatics", {
+        SpawnSoundAtLocation = function()
+            return Mock.MakeUObject("AudioComp_FadeOutThrows", {
+                FadeOut = function() error("simulated FadeOut failure") end,
+                Stop = function() errStopCalls = errStopCalls + 1 end,
+            })
+        end,
+    }))
+    local errState = {}
+    local inst3 = TimelineRunner.StartSpellTimeline({}, errState, pawn, nil,
+        { shortName = "MedClipSfxTest", timeline = medTl, customDef = medDef }, 1.0, customSpellsMock, safeName, function() end)
+    TimelineRunner.Tick(inst3.startedAt + 0.55, {}, errState, pawn, nil, customSpellsMock, safeName, function() end)
+    T.AssertEq(errStopCalls, 1, "Stop() fallback executes when FadeOut throws")
+end)
+
 T.Test("regression: Luminance CurrentAbilityActor + AbilityInstance.Graph impact tracking fires requireImpact cues", function()
     Mock.Reset()
     local isAName = function(want)

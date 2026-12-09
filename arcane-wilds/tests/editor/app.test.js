@@ -102,6 +102,10 @@ function createConnectedFetchMock(overrides = {}) {
         globalSpeed: 1.5,
         speeds: { USD_Splinter: 3.0 },
         effectSpeeds: { USD_Splinter: 2.5 },
+        overrideGlobalCooldown: true,
+        globalCooldown: 5,
+        cooldowns: { USD_Splinter: 0 },
+        effectDurations: { USD_SpeedupStation: 180 },
       });
     }
     if (url === "/api/config" && method === "GET") {
@@ -422,6 +426,10 @@ describe("app.js controller", () => {
         globalSpeed: 2.0,
         speeds: { USD_Splinter: 4.0 },
         effectSpeeds: { USD_Splinter: 3.5 },
+        overrideGlobalCooldown: true,
+        globalCooldown: 5,
+        cooldowns: { USD_Splinter: 0 },
+        effectDurations: { USD_SpeedupStation: 180 },
       },
       modConfig: { EnableMod: false },
       quickCastPresets: [{ id: "imp_p1", name: "Imported Preset", bindings: [] }],
@@ -635,6 +643,10 @@ describe("app.js controller", () => {
       globalSpeed: 1.8,
       speeds: { USD_Splinter: 3.5 },
       effectSpeeds: { USD_Splinter: 2.8 },
+      overrideGlobalCooldown: true,
+      globalCooldown: 3,
+      cooldowns: { USD_Splinter: 1 },
+      effectDurations: { USD_SpeedupStation: 120 },
     }, "merge");
 
     // Save a QC preset twice (1st succeeds, 2nd triggers disk write fail warn toast)

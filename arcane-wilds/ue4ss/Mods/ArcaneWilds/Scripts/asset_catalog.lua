@@ -5,6 +5,7 @@
 local Json = require("json")
 local SchemaMigrator = require("schema_migrator")
 local SpellScanner = require("spell_scanner")
+local UtilitySpells = require("utility_spells")
 
 local AssetCatalog = {}
 
@@ -201,6 +202,8 @@ function AssetCatalog.BuildCatalog(opts)
                 _aliasSeen = {},
                 isModded = entry.isModded == true,
                 isSpecial = entry.isSpecial == true,
+                cooldown = tonumber(entry.cooldown),
+                effectDuration = tonumber(entry.effectDuration),
             }
             spellsByKey[key] = cur
         else
@@ -209,6 +212,8 @@ function AssetCatalog.BuildCatalog(opts)
             if (not cur.montage or cur.montage == "") and entry.montage then cur.montage = entry.montage end
             if entry.isModded == true then cur.isModded = true end
             if entry.isSpecial == true then cur.isSpecial = true end
+            if tonumber(entry.cooldown) ~= nil then cur.cooldown = tonumber(entry.cooldown) end
+            if tonumber(entry.effectDuration) ~= nil then cur.effectDuration = tonumber(entry.effectDuration) end
         end
         if cur.category ~= "" then
             registerCategory(cur.category)
@@ -307,6 +312,8 @@ function AssetCatalog.BuildCatalog(opts)
         for _, entry in pairs(opts.baseSpellRegistry) do
             if type(entry) == "table" and entry.shortName and entry.shortName ~= "" then
                 local aKey = entry.shortName:lower()
+                local baseCd = entry.isUtilitySpell and UtilitySpells.GetBaseCooldown(entry.spellObj) or nil
+                local baseDur = entry.isUtilitySpell and UtilitySpells.GetBaseEffectDuration(entry.shortName, entry.spellObj) or nil
                 registerSpell({
                     shortName = entry.shortName,
                     fullName = entry.fullName or "",
@@ -316,6 +323,8 @@ function AssetCatalog.BuildCatalog(opts)
                     aliases = aliasesBySpell[aKey],
                     isModded = entry.isModded == true,
                     isSpecial = entry.isSpecialSpell == true,
+                    cooldown = baseCd,
+                    effectDuration = baseDur,
                 })
                 if entry.montageName and entry.montageName ~= "" then
                     local mPath = entry.montageObj and IsValidUObject(entry.montageObj)
@@ -402,7 +411,7 @@ function AssetCatalog.BuildCatalog(opts)
     local spellsList = {}
     for _, sp in pairs(spellsByKey) do
         table.sort(sp.aliases, function(a, b) return a:lower() < b:lower() end)
-        spellsList[#spellsList + 1] = {
+        local spellItem = {
             shortName = sp.shortName,
             fullName = sp.fullName,
             category = sp.category,
@@ -412,6 +421,9 @@ function AssetCatalog.BuildCatalog(opts)
             isModded = sp.isModded,
             isSpecial = sp.isSpecial,
         }
+        if sp.cooldown ~= nil then spellItem.cooldown = sp.cooldown end
+        if sp.effectDuration ~= nil then spellItem.effectDuration = sp.effectDuration end
+        spellsList[#spellsList + 1] = spellItem
     end
     table.sort(spellsList, function(a, b)
         local ac, bc = tostring(a.category or ""):lower(), tostring(b.category or ""):lower()
