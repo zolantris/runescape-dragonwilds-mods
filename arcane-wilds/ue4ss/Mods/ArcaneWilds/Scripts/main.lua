@@ -1052,6 +1052,8 @@ local function TickActiveMacro(now, pawn, combatMagic)
 
     if curActor and not SameUObject(curActor, State._LastCompletedSpellActor)
         and curActorData and expectedEntry and expectedEntry.spellObj and SameUObject(curActorData, expectedEntry.spellObj) then
+        State.StepActorSeen = true
+        State._StepRetryCount = 0
         if not State.StepInFlight or not SameUObject(State.InFlightSpellObj, curActorData) then
             State.StepInFlight = true
             State.InFlightSpellObj = curActorData
@@ -1083,6 +1085,15 @@ local function TickActiveMacro(now, pawn, combatMagic)
         local speedScale = math.max(1.0, stageSpeed)
         local minStepElapsed = math.max(0.05, 0.20 / speedScale)
         local recoveryCancelElapsed = math.max(0.08, 0.28 / speedScale)
+        if not isSuppressStep and not isSpecialInFlight and curActor == nil and State.StepActorSeen == false and elapsed >= 0.08 then
+            local retries = (State._StepRetryCount or 0) + 1
+            if retries <= 6 then
+                State._StepRetryCount = retries
+                State.StepInFlight = false
+                State.InFlightSpellObj = nil
+                return
+            end
+        end
         local normalStepReady = (curActor == nil and ((not stillPlayingMontage and elapsed >= minStepElapsed) or (elapsed >= recoveryCancelElapsed)))
             or (elapsed >= minStepElapsed and curActorData ~= nil and not SameUObject(curActorData, State.InFlightSpellObj))
         local castCompleted = suppressStepReady or (not isSuppressStep and (normalStepReady or specialCastReady))
@@ -1097,6 +1108,8 @@ local function TickActiveMacro(now, pawn, combatMagic)
             end
             State._LastCompletedSpellActor = curActor
             State.StepInFlight = false
+            State.StepActorSeen = false
+            State._StepRetryCount = 0
             State.InFlightSpellObj = nil
             State._AppliedPadForCurrentStep = false
             CombatEngine.AdvanceLockedMacro(Config, State, pawn, combatMagic, DebugLog)
@@ -1177,6 +1190,7 @@ local function TickAutoAttack(now, pc, pawn, combatMagic)
             State.LastAutoAttackTime = now
             State.LastTriggeredSpellTime = now
             State.StepInFlight = true
+            State.StepActorSeen = false
             State.InFlightSpellObj = entry.spellObj
             State.InFlightStartedTime = now
         end
@@ -1488,11 +1502,12 @@ EquipmentRunes.InstallEquipmentSwapHooks(State, nil, Log, DebugLog)
 BindDebugHotkey()
 BindWebEditorHotkey()
 
--- Single 25ms (~40Hz) scheduler with re-entrancy lock + 0.50s watchdog so a dropped UE4SS callback can NEVER stall hotkeys.
+-- Single 25ms (~40Hz) scheduler with re-entrancy lock + 5.0s watchdog so slow world-join
+-- scans (e.g. BuildCatalog taking 0.5-1.5s) never double-queue ExecuteInGameThread.
 LoopAsync(25, function()
     local now = os.clock()
     if State._TickInFlight then
-        if (now - (State._TickInFlightAt or 0)) < 0.50 then
+        if (now - (State._TickInFlightAt or 0)) < 5.0 then
             return false
         end
         -- Watchdog recovery: previous ExecuteInGameThread callback was dropped by UE4SS

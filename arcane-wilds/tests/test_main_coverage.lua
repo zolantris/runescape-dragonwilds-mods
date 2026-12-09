@@ -360,9 +360,9 @@ T.Suite("Main Entrypoint & Scheduler", function()
             T.AssertFalse(env.loopCb())
             T.AssertEq(env.calls.LoadConfigFile or 0, before)
 
-            -- Watchdog recovery (>= 0.50s)
+            -- Watchdog recovery (>= 5.0s)
             env.State._TickInFlight = true
-            env.State._TickInFlightAt = env.now - 0.60
+            env.State._TickInFlightAt = env.now - 5.10
             env.now = env.now + 1.0
             T.AssertFalse(env.loopCb())
             T.AssertFalse(env.State._TickInFlight)
@@ -1230,12 +1230,37 @@ T.Suite("Main Combat Ticks (Modifier, AnchorReturn, ActiveMacro, AutoAttack)", f
             T.AssertEq(#firedNames, 1, "must NOT trigger Fire_02 while CurrentAbilityActor is active")
 
             -- 3. Clear CurrentAbilityActor (Fire_01 cast finishes) -> advances to stage 2 and triggers Fire_02
+            -- Simulate UE5 rejecting the first Fire_02 trigger (CurrentAbilityActor remains nil)
+            local rejectNext = true
+            local origWrappedTrigger = package.loaded["combat_engine"].TriggerSpellEntryForPlayer
+            package.loaded["combat_engine"].TriggerSpellEntryForPlayer = function(cfg, st, p, entry, ...)
+                if rejectNext then
+                    rejectNext = false
+                    table.insert(firedNames, entry and entry.shortName or "?")
+                    cm.CurrentAbilityActor = nil
+                    return true
+                end
+                return origWrappedTrigger(cfg, st, p, entry, ...)
+            end
+
             cm.CurrentAbilityActor = nil
             env.now = env.now + 0.20
             env.loopCb()
             T.AssertEq(env.State.StageIndex, 2, "advanced to stage 2 once CurrentAbilityActor cleared")
             T.AssertEq(#firedNames, 2, "Fire_02 triggered cleanly after Fire_01 finished")
             T.AssertEq(firedNames[2], "DA_Spell_Primary_Fire_02")
+
+            -- 4. Since Fire_02 actor never spawned (rejected), after 0.10s it retries stage 2 instead of skipping back to stage 1
+            env.now = env.now + 0.10
+            env.loopCb()
+            T.AssertEq(env.State.StageIndex, 2, "must stay on stage 2 when Fire_02 trigger was rejected")
+            T.AssertFalse(env.State.StepInFlight, "StepInFlight reset for retry")
+
+            env.now = env.now + 0.08
+            env.loopCb()
+            T.AssertEq(env.State.StageIndex, 2, "retried Fire_02 on stage 2")
+            T.AssertEq(#firedNames, 3, "Fire_02 retried and spawned")
+            T.AssertEq(firedNames[3], "DA_Spell_Primary_Fire_02")
 
             package.loaded["combat_engine"].TriggerSpellEntryForPlayer = origTrigger
             package.loaded["combat_engine"].AdvanceLockedMacro = origAdvance

@@ -3029,12 +3029,14 @@ function TimelineRunner.Tick(now, config, state, pawn, combatMagic, customSpells
                         if cs.status == "pending" then
                             local shouldFire, fireAt = EvaluateCueFireTime(tlInst, cue, tNow)
                             local cueMode = cue.timing and cue.timing.mode or "abs"
-                            if shouldFire and cue.type == "spell" and cueMode ~= "after_end" and IsValidUObject(combatMagic) then
+                            if shouldFire and cue.type == "spell" and IsValidUObject(combatMagic) then
                                 -- Dragonwilds rejects TriggerModularAbilityForPlayer while another spell's
-                                -- CurrentSpellActor is still active on the pawn. Defer subsequent spell cues
-                                -- in the same timeline until the previous cast finishes (with a 1.5s safety cap).
+                                -- CurrentAbilityActor/CurrentSpellActor is still active on the pawn. Defer subsequent
+                                -- spell cues until the previous cast finishes (with a 1.5s safety cap), except when
+                                -- an impact-tracking projectile's cast animation is already done and it is just flying.
                                 local hasPriorSpell = false
                                 local priorPendingExec = false
+                                local priorCastDoneFlying = false
                                 for j = 1, i - 1 do
                                     local prevCue = cues[j]
                                     if prevCue and prevCue.type == "spell" then
@@ -3045,10 +3047,14 @@ function TimelineRunner.Tick(now, config, state, pawn, combatMagic, customSpells
                                                 priorPendingExec = true
                                                 break
                                             end
+                                            if prevCs.trackingImpact and prevCs.castDone then
+                                                priorCastDoneFlying = true
+                                            end
                                         end
                                     end
                                 end
-                                if hasPriorSpell and (tNow - (fireAt or tNow)) < 1.5 then
+                                local isParallelTl = ((tlInst.timeline and tlInst.timeline.overlapPolicy) or "replace"):lower() == "parallel"
+                                if (hasPriorSpell or not isParallelTl) and not (cueMode == "after_end" and priorCastDoneFlying) and (tNow - (fireAt or tNow)) < 1.5 then
                                     local castActive = priorPendingExec
                                     if not castActive then
                                         pcall(function()
