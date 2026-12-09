@@ -1,0 +1,11 @@
+Enabled=1
+SkipAnimatedSplashes=1
+SkipTrailer=1
+SkipStartSplash=1
+AutoStartFirstLaunch=0
+AutoStartCharacterIndex=0
+AutoStartCharacterName=
+AutoStartWorldIndex=0
+AutoStartWorldName=
+AutoStartDelayMs=500
+DebugLogging=0
