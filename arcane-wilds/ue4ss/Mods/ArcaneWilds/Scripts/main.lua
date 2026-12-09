@@ -182,6 +182,12 @@ local function GetPlayerPawnAndComponents()
         pcValid = (okV and v == true)
     end
     if not pcValid then
+        local now = os.clock()
+        if (now - (State._LastPcLookupTime or 0)) < 0.50 then
+            State._CachedPlayerController = nil
+            return nil, nil, nil, nil
+        end
+        State._LastPcLookupTime = now
         pc = FindFirstOf("DominionPlayerController") or FindFirstOf("PlayerController")
         if not pc or not pc:IsValid() then
             State._CachedPlayerController = nil
@@ -911,7 +917,7 @@ local function TickAnchorReturn(now, pc, pawn, combatMagic)
 
     local curActor = nil
     pcall(function()
-        local actor = combatMagic.CurrentSpellActor
+        local actor = combatMagic.CurrentAbilityActor or combatMagic.CurrentSpellActor
         if actor and actor:IsValid() then curActor = actor end
     end)
 
@@ -959,7 +965,7 @@ end
 local function TickActiveMacro(now, pawn, combatMagic)
     local curActor, curActorData = nil, nil
     pcall(function()
-        local actor = combatMagic.CurrentSpellActor
+        local actor = combatMagic.CurrentAbilityActor or combatMagic.CurrentSpellActor
         if actor and actor:IsValid() then
             curActor = actor
             if actor.Data and actor.Data:IsValid() then curActorData = actor.Data end
@@ -1118,7 +1124,7 @@ local function TickAutoAttack(now, pc, pawn, combatMagic)
     local isBusy = false
     if combatMagic and combatMagic:IsValid() then
         pcall(function()
-            local actor = combatMagic.CurrentSpellActor
+            local actor = combatMagic.CurrentAbilityActor or combatMagic.CurrentSpellActor
             if actor and actor:IsValid() then
                 isBusy = true
             end
@@ -1424,6 +1430,43 @@ local function RunMainGameThreadTickGuarded()
     end
 end
 
+local function OnDeferredSpellRefreshGameThread()
+    if not State._LastPawnIdentity then return end
+    pcall(RefreshSpells)
+end
+
+local function OnDeferredSpellRefreshDelay()
+    State._PendingSpellScan = false
+    if not State._LastPawnIdentity then return end
+    if type(ExecuteInGameThread) == "function" then
+        pcall(function() ExecuteInGameThread(OnDeferredSpellRefreshGameThread) end)
+    else
+        OnDeferredSpellRefreshGameThread()
+    end
+end
+
+local function OnSpellDataCreated()
+    pcall(function()
+        -- Never trigger a full GUObjectArray spell scan during game boot / main menu
+        -- (before a player pawn exists); RunMainGameThreadTick runs RefreshSpells
+        -- automatically as soon as the player enters a world.
+        if not State._LastPawnIdentity then return end
+        if State._PendingSpellScan then return end
+        State._PendingSpellScan = true
+        ExecuteWithDelay(400, OnDeferredSpellRefreshDelay)
+    end)
+end
+
+pcall(NotifyOnNewObject, "/Script/Dominion.ModularAbilityData", OnSpellDataCreated)
+pcall(NotifyOnNewObject, "/Script/Dominion.DominionSpellData", OnSpellDataCreated)
+
+ConfigManager.LoadConfigFile(Paths, Config, State, Log, true)
+TimelineRunner.LoadVfxCatalogFile(Paths.DETECTED_VFX_PATH, State.VfxPathLookup)
+TimelineRunner.LoadVfxCatalogFile(Paths.VFX_NAMES_PATH, State.VfxPathLookup)
+EquipmentRunes.InstallEquipmentSwapHooks(State, nil, Log, DebugLog)
+BindDebugHotkey()
+BindWebEditorHotkey()
+
 -- Single 25ms (~40Hz) scheduler with re-entrancy lock + 0.50s watchdog so a dropped UE4SS callback can NEVER stall hotkeys.
 LoopAsync(25, function()
     local now = os.clock()
@@ -1445,34 +1488,4 @@ LoopAsync(25, function()
     return false
 end)
 
-local function OnDeferredSpellRefreshGameThread()
-    pcall(RefreshSpells)
-end
-
-local function OnDeferredSpellRefreshDelay()
-    State._PendingSpellScan = false
-    if type(ExecuteInGameThread) == "function" then
-        pcall(function() ExecuteInGameThread(OnDeferredSpellRefreshGameThread) end)
-    else
-        OnDeferredSpellRefreshGameThread()
-    end
-end
-
-local function OnSpellDataCreated()
-    pcall(function()
-        if State._PendingSpellScan then return end
-        State._PendingSpellScan = true
-        ExecuteWithDelay(400, OnDeferredSpellRefreshDelay)
-    end)
-end
-
-pcall(NotifyOnNewObject, "/Script/Dominion.ModularAbilityData", OnSpellDataCreated)
-pcall(NotifyOnNewObject, "/Script/Dominion.DominionSpellData", OnSpellDataCreated)
-
-ConfigManager.LoadConfigFile(Paths, Config, State, Log, true)
-TimelineRunner.LoadVfxCatalogFile(Paths.DETECTED_VFX_PATH, State.VfxPathLookup)
-TimelineRunner.LoadVfxCatalogFile(Paths.VFX_NAMES_PATH, State.VfxPathLookup)
-EquipmentRunes.InstallEquipmentSwapHooks(State, nil, Log, DebugLog)
-BindDebugHotkey()
-BindWebEditorHotkey()
 Log("v" .. MOD_VERSION .. " initialized cleanly (modular architecture).")

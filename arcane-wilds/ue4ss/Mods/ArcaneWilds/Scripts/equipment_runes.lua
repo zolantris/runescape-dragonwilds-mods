@@ -119,8 +119,10 @@ function EquipmentRunes.GetActiveAncientMagicksToggle(pawn, combatMagic)
         pcall(function()
             local asc = pawn.AbilitySystemComponent
             if asc and asc:IsValid() then
-                if combatMagic and combatMagic:IsValid() and combatMagic.CurrentSpellActor and combatMagic.CurrentSpellActor:IsValid() then
-                    local d = combatMagic.CurrentSpellActor.Data
+                local curActor = combatMagic and combatMagic:IsValid()
+                    and (combatMagic.CurrentAbilityActor or combatMagic.CurrentSpellActor)
+                if curActor and curActor:IsValid() then
+                    local d = curActor.Data
                     if d and d:IsValid() then
                         local sName = SpellScanner.ExtractShortObjectName(SpellScanner.SafeGetName(d))
                         if sName:lower():find("^ham_") then
