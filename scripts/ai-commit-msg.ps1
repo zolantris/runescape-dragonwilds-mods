@@ -53,7 +53,7 @@ if ([string]::IsNullOrWhiteSpace($diffStat)) {
     exit 0
 }
 
-$diffBody = (git diff --staged --no-color 2>$null) -join "`n"
+$diffBody = (git diff --staged --no-color -- . ':(exclude)*package-lock.json' ':(exclude)*pnpm-lock.yaml' ':(exclude)*yarn.lock' ':(exclude)*.min.js' ':(exclude)*.min.css' ':(exclude)*.lcov' ':(exclude)*/editor/dist/*' 2>$null) -join "`n"
 if ($diffBody.Length -gt $maxDiffChars) {
     $diffBody = $diffBody.Substring(0, $maxDiffChars) + "`n... [diff truncated at $maxDiffChars chars]"
 }
@@ -83,14 +83,19 @@ if ($isHookMode) {
 
 $systemPrompt = @"
 You are a concise git commit message generator following Conventional Commits (semantic commits).
-Analyze the staged diff and return ONLY valid JSON matching the schema.
+Analyze the staged diff carefully and return ONLY valid JSON matching the schema.
 
 Rules:
 - type: pick the single best Conventional Commit type: feat, fix, refactor, chore, docs, test, build, ci, perf, style.
+  - Use "fix" for bug fixes, broken triggers/combos, nil/crash guards, or correcting wrong behavior. Do NOT label bug fixes as "feat".
+  - Use "feat" ONLY when adding a genuinely new user-facing capability or option.
 - scope: short lowercase scope if changes are focused on one area (e.g. arcane-wilds, agility-adds-stamina, scripts, hooks), or empty string "" if repo-wide.
 - breaking: true ONLY if this introduces a breaking change; otherwise false.
-- subject: ultra-concise imperative summary, <= 60 chars, lowercase start, no trailing period, no type/scope prefix.
-- body: leave as empty string "" for single-purpose commits. Only include 1-3 brief '- ' bullet lines if there are multiple distinct changes that cannot fit in the subject. Never be verbose.
+- subject: specific, concrete imperative summary, <= 65 chars, lowercase start, no trailing period, no type/scope prefix.
+  - Name the actual feature, bug, or behavior changed (e.g. "fix luminance combo trigger failing on active timeline", NOT "enhance combat and timeline handling").
+  - NEVER use vague filler words like "enhance", "improve", "update handling", "refine logic", "adjust functionality", or "various changes".
+  - If a draft commit message is provided, preserve the author's specific bug/feature description instead of generalizing it into file/module names.
+- body: leave as empty string "" for single-purpose commits. Only include 1-3 brief, concrete '- ' bullet lines if there are multiple distinct changes that cannot fit in the subject. Never be verbose or generic.
 "@
 
 if (-not [string]::IsNullOrWhiteSpace($existingMessage)) {

@@ -1,4 +1,4 @@
-<#
+﻿<#
 .SYNOPSIS
 Creates or updates a GitHub Pull Request with AI-generated Description and Risks using a local Ollama Llama model.
 
@@ -354,6 +354,7 @@ function Invoke-OllamaPrSummary {
 You are a senior software engineer writing a concise, accurate GitHub Pull Request summary and risk assessment based strictly on the provided git commits and diff.
 
 These PR notes are used directly to write user-facing update notes / changelogs, so you MUST separate user-facing functionality improvements from internal code/technical changes.
+Treat the git diff as the primary source of truth. Do NOT parrot vague or inaccurate commit messages (e.g., "enhance X handling", "improve Y"); derive the actual concrete behavior/feature/bug fix directly from the diff.
 
 Return ONLY valid JSON matching this exact schema:
 {
@@ -375,6 +376,7 @@ Return ONLY valid JSON matching this exact schema:
 Rules for user_facing_changes:
 - Focus on what players, mod users, or Spell Studio editor users can now do, notice, or configure differently (e.g., new spells/effects, improved reliability/performance, bug fixes, new settings, better editor UX).
 - Write in clear, release-note-ready language without code jargon (avoid naming internal helper functions or file paths unless they are user-facing config files).
+- Be concrete: NEVER write vague filler like "enhanced combat handling" or "various improvements"; state the exact feature added or bug fixed.
 - Do NOT repeat pure code refactors or internal test changes here. If the PR has genuinely no user-facing impact (e.g., pure CI, internal refactor, or test-only PR), return an empty array: [].
 
 Rules for technical_changes:
@@ -557,13 +559,15 @@ You are a senior software engineer writing a single Conventional Commit squash m
 Analyze the full PR diff and commit history, focusing on the net end result (ignoring intermediate WIP/fixup churn), and return ONLY valid JSON matching the schema.
 
 Commit subjects and bodies are used to build user-facing update notes / changelogs, so clearly distinguish user-facing functionality improvements from internal technical changes.
+Treat the git diff as the primary source of truth. Do NOT copy vague or inaccurate original commit messages (e.g., "enhance X handling", "improve Y"); describe the actual concrete feature or bug fix evidenced by the diff.
 
 Rules:
 - type: pick the single best Conventional Commit type: feat, fix, refactor, chore, docs, test, build, ci, perf, style.
+  - Use "fix" for bug fixes, broken triggers/combos, crash guards, or correcting wrong behavior. Do NOT label bug fixes as "feat".
 - scope: short lowercase scope if changes are focused on one area (e.g. arcane-wilds, agility-adds-stamina, scripts, hooks), or empty string "" if repo-wide.
 - breaking: true ONLY if the PR introduces a breaking change; otherwise false.
-- subject: concise imperative summary of the overall PR result, <= 72 chars, lowercase start, no trailing period, no type/scope prefix. When the PR changes user-visible behavior or features, describe the user-facing improvement/fix rather than internal code patterns.
-- user_facing_changes: array of concise plain-language strings explaining what features, gameplay behaviors, UI/editor capabilities, config options, or bug fixes users get (suitable for release/update notes). Return [] if strictly internal/maintenance with no user-facing impact.
+- subject: specific, concrete imperative summary of the overall PR result, <= 72 chars, lowercase start, no trailing period, no type/scope prefix. Describe the actual user-facing improvement or bug fix; NEVER use vague filler like "enhance X handling", "improve Y logic", or "various improvements".
+- user_facing_changes: array of concise plain-language strings explaining what features, gameplay behaviors, UI/editor capabilities, config options, or bug fixes users get (suitable for release/update notes). Be specific; no vague filler. Return [] if strictly internal/maintenance with no user-facing impact.
 - technical_changes: array of concise strings summarizing the key underlying code, architecture, schema, or test changes (or [] if the PR is a single trivial change).
 "@
 
