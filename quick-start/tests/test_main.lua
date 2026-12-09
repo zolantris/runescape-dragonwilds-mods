@@ -464,4 +464,20 @@ T.Test("TrySkipBinkStartupVideo stops startup logo/trailer BinkMediaPlayer and i
     }
     T.AssertFalse(QuickStart.TrySkipBinkStartupVideo(spellPlayer))
     T.AssertEq(stopped, 1)
+
+    -- DomVideoPlayerWidget stops startup video safely via StopVideo()
+    local domStopped = 0
+    local domWidget = {
+        GetAddress = function() return "0xB4" end,
+        VideoToPlay = { URL = "Movies/BNK_DW_JagexLogo_1920x1080_20cbr.bk2" },
+        StopVideo = function() domStopped = domStopped + 1 end,
+    }
+    T.AssertTrue(QuickStart.TrySkipDomVideoPlayerWidget(domWidget))
+    T.AssertEq(domStopped, 1)
+    T.AssertFalse(QuickStart.TrySkipDomVideoPlayerWidget({
+        GetAddress = function() return "0xB5" end,
+        VideoToPlay = { URL = "Movies/Video_Magic_FireMagic.bk2" },
+        StopVideo = function() domStopped = domStopped + 1 end,
+    }))
+    T.AssertEq(domStopped, 1)
 end)
