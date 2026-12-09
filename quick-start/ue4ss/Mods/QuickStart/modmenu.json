@@ -1,0 +1,88 @@
+{
+  "schema": 1,
+  "mod": {
+    "id": "QuickStart",
+    "name": "Quick Start",
+    "author": "Community",
+    "version": "1.0.0",
+    "description": "Skips startup splash screens, intro trailer, and the Press Start screen using pure UE4SS Lua without touching cooked game assets. Optionally auto-loads your character and world on first launch."
+  },
+  "config": {
+    "file": "config.txt",
+    "format": "kv"
+  },
+  "settings": [
+    {
+      "key": "Enabled",
+      "type": "toggle",
+      "label": "Enable Quick Start",
+      "description": "Master toggle for skipping startup screens and optional auto-start.",
+      "default": true
+    },
+    {
+      "key": "SkipAnimatedSplashes",
+      "type": "toggle",
+      "label": "Skip Animated Splash & Warning Screens",
+      "description": "Skips logo, copyright, and autosave warning splash screens (UMainMenuAnimatedSplashScreen).",
+      "default": true
+    },
+    {
+      "key": "SkipTrailer",
+      "type": "toggle",
+      "label": "Skip Intro Trailer Video",
+      "description": "Skips the intro trailer video screen (UMainMenuTrailerScreen).",
+      "default": true
+    },
+    {
+      "key": "SkipStartSplash",
+      "type": "toggle",
+      "label": "Skip Press Start Splash Screen",
+      "description": "Automatically advances past the Press Start / title splash screen to the main menu (UMainMenuSplashScreen).",
+      "default": true
+    },
+    {
+      "key": "AutoStartFirstLaunch",
+      "type": "toggle",
+      "label": "Auto-Start Character & World on First Launch",
+      "description": "Automatically selects a character and starts a saved world once per game launch. Returning to the main menu later will not re-trigger it.",
+      "default": false
+    },
+    {
+      "key": "AutoStartCharacterIndex",
+      "type": "slider",
+      "label": "Auto-Start Character Slot Index",
+      "description": "0-based character slot index to select when AutoStartCharacterName is empty.",
+      "min": 0,
+      "max": 10,
+      "step": 1,
+      "default": 0
+    },
+    {
+      "key": "AutoStartWorldIndex",
+      "type": "slider",
+      "label": "Auto-Start World Slot Index",
+      "description": "0-based saved world index to launch when AutoStartWorldName is empty.",
+      "min": 0,
+      "max": 10,
+      "step": 1,
+      "default": 0
+    },
+    {
+      "key": "AutoStartDelayMs",
+      "type": "slider",
+      "label": "Auto-Start Step Delay (ms)",
+      "description": "Delay in milliseconds before advancing each menu screen during auto-start so save data finishes loading.",
+      "min": 100,
+      "max": 3000,
+      "step": 100,
+      "default": 500
+    },
+    {
+      "key": "DebugLogging",
+      "type": "toggle",
+      "label": "Enable Debug Logging",
+      "description": "Logs detailed screen detection and skip actions to UE4SS.log.",
+      "default": false
+    }
+  ]
+}
