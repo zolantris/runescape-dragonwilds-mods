@@ -17,7 +17,7 @@ A lightweight **UE4SS** Lua mod for *RuneScape: Dragonwilds* that grants bonus *
 
 ## Requirements & Compatibility
 
-* **UE4SS** *(Required)* — Tested on UE4SS `3.0.1-gf6d5f942`.
+* **UE4SS** *(Required)* — Tested on UE4SS `3.0.1-gf6d5f942` and `4.0.0`.
 * **Mod Menu** *(Optional)* — Supported via `modmenu.json` for live in-game configuration (`Esc > MODS > Agility Adds Stamina`).
 * **Game Version** — Tested on *RuneScape: Dragonwilds* `V4.0.0 STEAM 935 1 2026-11-23T02-55Z`.
 
